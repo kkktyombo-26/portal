@@ -12,7 +12,6 @@
 const express = require('express');
 const multer  = require('multer');
 const router  = express.Router();
-
 const { authenticate } = require('../middleware/auth');
 const c = require('../controllers/meetingsController');
  const ca = require('../controllers/meetingsController');

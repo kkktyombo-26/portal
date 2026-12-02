@@ -1,5 +1,7 @@
-const mysql = require('mysql2/promise');
+
 require('dotenv').config();
+const mysql = require('mysql2/promise');
+
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -20,7 +22,7 @@ const pool = mysql.createPool({
   connectTimeout:        30000,
   idleTimeout:           600000,  // 10 min — matches MySQL's default wait_timeout
 
-  ...(isProduction && { ssl: { rejectUnauthorized: false } }),
+   ssl: { rejectUnauthorized: false } ,
 });
 
 // ── Ping pool every 5 minutes to prevent stale connections ──

@@ -4,9 +4,17 @@
  * ─────────────────────────────────────────
  * Wraps every dashboard page with:
  *   • Left sidebar (fixed on desktop, overlay on mobile)
- *   • Right info panel (fixed on xl+, overlay on mobile)
- *   • Mobile top bar with hamburger + church-info toggle
+ *   • Mobile top bar with hamburger
  *   • Auth guard — redirects to /get-account if not logged in
+ *
+ * The right info panel is currently disabled. Nothing in this file
+ * reserves space for it: the centre column runs to the right edge on
+ * every breakpoint, and page content is centred by .page-body's
+ * max-width instead of being balanced by a second fixed column.
+ * To bring the panel back: restore the RightPanel import + render,
+ * the rightPanelOpen state, the topbar toggle button, and re-add
+ * `xl:mr-[260px]` to the centre column (plus the .fab-profile-save
+ * xl offset in globals.css).
  *
  * Auth guard behaviour:
  *   loading=true  → show full-screen spinner (avoids flash of redirect)
@@ -16,8 +24,8 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import Sidebar    from './Sidebar';
-import RightPanel from './RightPanel';
+import Sidebar from './Sidebar';
+// import RightPanel from './RightPanel';   // disabled — see note above
 import { useAuth } from '../../hooks/useAuth';
 
 // ── Full-screen loading spinner shown while auth state resolves ─────────────
@@ -48,10 +56,9 @@ function FullScreenSpinner() {
 }
 
 export default function DashboardShell({ children }) {
-  const [sidebarOpen,    setSidebarOpen]    = useState(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const { user, loading, lang } = useAuth();
+  const { user, loading } = useAuth();
   const router = useRouter();
 
   // Redirect unauthenticated visitors back to the login page.
@@ -78,16 +85,16 @@ export default function DashboardShell({ children }) {
 
       {/* ── Centre column ──
           On desktop (md+) the sidebar is fixed at 280px, so we push
-          the centre column right with margin-left. The right panel is
-          fixed at 260px on xl+, so we also pull the right edge in.
-          On mobile both panels are full-screen overlays — the column
-          fills the full width with no margin.
+          the centre column right with margin-left. Nothing is fixed
+          on the right any more, so the column runs to the viewport
+          edge at every width — no reserved gutter.
+          On mobile the sidebar is a full-screen overlay and the
+          column fills the full width with no margin.
       */}
       <div
         className={[
           'flex flex-col min-h-screen w-full',
           'md:ml-[280px]',    // desktop: clear the fixed sidebar
-          'xl:mr-[260px]',    // desktop xl: clear the fixed right panel
           'overflow-y-auto',
         ].join(' ')}
       >
@@ -99,7 +106,7 @@ export default function DashboardShell({ children }) {
           {/* Hamburger */}
           <button
             onClick={() => setSidebarOpen(true)}
-            className="w-9 h-9 flex items-center justify-center rounded hover:bg-neutral-100 transition-colors"
+            className="w-9 h-9 flex items-center justify-center rounded hover:bg-neutral-100 transition-colors -ml-2"
             aria-label="Fungua menyu"
           >
             <svg width="18" height="13" viewBox="0 0 18 13" fill="none">
@@ -110,21 +117,9 @@ export default function DashboardShell({ children }) {
           </button>
 
           {/* Brand */}
-          <span className="font-display font-bold text-navy-900 flex-1 text-base">
+          <span className="font-display font-bold text-navy-900 flex-1 text-base truncate">
             KKKT DMP Yombo
           </span>
-
-          {/* Church info toggle */}
-          <button
-            onClick={() => setRightPanelOpen(true)}
-            className="w-9 h-9 flex items-center justify-center rounded hover:bg-neutral-100 transition-colors"
-            aria-label="Maelezo ya kanisa"
-          >
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-              <circle cx="9" cy="9" r="7.5" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M9 8v5M9 6.5v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
         </header>
 
         {/* Page content */}
@@ -132,13 +127,6 @@ export default function DashboardShell({ children }) {
           {children}
         </main>
       </div>
-
-      {/* ── Right panel — fixed on xl+, overlay on smaller screens ── */}
-      <RightPanel
-        lang={lang}
-        mobileOpen={rightPanelOpen}
-        onMobileClose={() => setRightPanelOpen(false)}
-      />
     </div>
   );
 }
