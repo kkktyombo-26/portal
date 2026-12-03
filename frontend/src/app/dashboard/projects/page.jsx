@@ -90,7 +90,7 @@ function RowMenu({ project, onDelete, canDelete }) {
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div className="dropdown absolute right-0 top-9 z-20" style={{ minWidth: 160 }}>
             <Link
-              href={`/projects/${project.id}`}
+              href={`/dashboard/projects/${project.id}`}
               className="menu-item"
               onClick={() => setOpen(false)}
             >
@@ -441,7 +441,7 @@ export default function ProjectsPage() {
                 {projects.map(p => (
                   <Link
                     key={p.id}
-                    href={`/projects/${p.id}`}
+                    href={`/dahsboard/projects/${p.id}`}
                     className="flex items-center gap-3 px-4 py-4 hover:bg-neutral-50 transition-colors"
                   >
                     <div className="flex-1 min-w-0">

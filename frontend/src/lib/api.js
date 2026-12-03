@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { SESSION_KEYS } from './auth';
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api',
@@ -15,23 +16,68 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+/**
+ * Error codes that mean "the session itself is stale" — re-authenticating
+ * fixes them, so we clear and bounce to login.
+ *
+ * DEPARTMENT_MISSING is the BSS-KKKT-2026-003 case: role 'admin' is now
+ * scoped to a department, and tokens issued before that migration carry no
+ * `department`, so the server denies everything. It arrives as a 403, not a
+ * 401 — the token is valid, it just no longer says enough. Without this the
+ * user sees "Access denied" on every screen with nothing telling them that
+ * signing in again is the fix.
+ */
+const STALE_SESSION_CODES = new Set(['DEPARTMENT_MISSING']);
+
+function clearSession() {
+  if (typeof window === 'undefined') return;
+  // SESSION_KEYS, not a hand-written pair: this used to remove church_token
+  // and church_user only, so the cached GRANT (church_access) survived a 401.
+  // The next sign-in then restored a stale grant for one frame.
+  for (const key of SESSION_KEYS) {
+    try { localStorage.removeItem(key); } catch { /* nothing to do */ }
+  }
+  window.location.href = '/get-account';
+}
+
 api.interceptors.response.use(
   (res) => res,
   (err) => {
+    const status = err.response?.status;
+    const code   = err.response?.data?.code || null;
+
     const message =
       err.response?.data?.message ||
       err.response?.data?.errors?.[0]?.message ||
       'Something went wrong';
 
-    // 401 = token missing or expired — clear session and send to login.
+    // 401 = token missing or expired.
     // ⚠️  Use /get-account, not /auth/login (that route doesn't exist).
-    if (err.response?.status === 401 && typeof window !== 'undefined') {
-      localStorage.removeItem('church_token');
-      localStorage.removeItem('church_user');
-      window.location.href = '/get-account';
+    if (status === 401) {
+      clearSession();
     }
 
-    return Promise.reject(new Error(message));
+    // A 403 is normally a real "you may not do this" and must NOT clear the
+    // session — only the handful of codes above mean the session is the
+    // problem.
+    if (status === 403 && STALE_SESSION_CODES.has(code)) {
+      clearSession();
+    }
+
+    // Carry status, code and the validation details onto the Error.
+    //
+    // The previous `new Error(message)` threw all of that away, so a caller
+    // could not tell a 403 from a 404, and could not branch on the codes the
+    // API returns — ACCOUNT_PENDING, OTP_WRONG, RATE_LIMITED, SMS_FAILED,
+    // DEPARTMENT_MISSING. Screens were left string-matching the message,
+    // which breaks as soon as wording changes or the message is in Swahili.
+    const error = new Error(message);
+    error.status   = status ?? null;
+    error.code     = code;
+    error.details  = err.response?.data?.errors ?? null;
+    error.response = err.response ?? null;
+
+    return Promise.reject(error);
   }
 );
 
@@ -59,8 +105,16 @@ export const authApi = {
    * @param {string}  params.member_status — hai | amehamia | amefariki
    * @param {number}  params.group_id
    * @param {string}  params.search        — partial match on name / phone / ahadi_number / namba
+   * @param {string}  params.role          — filter by role
    * @param {number}  params.page          — default 1
-   * @param {number}  params.limit         — default 50, max 200
+   * @param {number}  params.limit         — default 100, max 200
+   *
+   * The response is shaped by the caller's own grant, not by these params:
+   *   • columns follow their field tier (full | leader | basic)
+   *   • rows follow their row scope (all | group | own)
+   * meta.access reports both, so render the table from that rather than
+   * assuming every field is present. A group-scoped caller cannot widen
+   * their scope with ?group_id= — it is ANDed with their own group.
    */
   getMembers: (params = {}) => {
     const qs = new URLSearchParams(
@@ -72,15 +126,34 @@ export const authApi = {
   },
 };
 
+/** Largest page GET /api/auth/members will accept — enforced by the route
+ *  validator (query('limit').isInt({ min: 1, max: 200 })) and again by the
+ *  controller. Asking for more is a 400, not a bigger page. */
+export const MEMBERS_PAGE_MAX = 200;
+
 export const userApi = {
   getAll:   ()       => api.get('/users'),
   getOne:   (id)     => api.get(`/users/${id}`),
   update:   (id, d)  => api.put(`/users/${id}`, d),
   delete:   (id)     => api.delete(`/users/${id}`),
   getStats: ()       => api.get('/users/stats'),
-  getMembers: (params) => api.get('/auth/members', {
-    params: { limit: 500, ...params }
+
+  /**
+   * ⚠ This sent `limit: 500`, which express-validator rejects outright — so
+   * every call returned 400 "limit must be between 1 and 200" and the member
+   * list came back empty. It is the same endpoint as authApi.getMembers,
+   * whose own JSDoc already said max 200.
+   *
+   * Prefer authApi.getMembers for new code; this is kept so existing callers
+   * keep working. For more than one page, iterate with `page`.
+   */
+  getMembers: (params = {}) => api.get('/auth/members', {
+    params: {
+      ...params,
+      limit: Math.min(Number(params.limit) || MEMBERS_PAGE_MAX, MEMBERS_PAGE_MAX),
+    },
   }),
+
   changePassword: (userId, data) =>
     api.put(`/users/${userId}/password`, data),
 };
@@ -226,7 +299,7 @@ export const meetingApi = {
   /** PUT /api/meetings/:id */
   update: (id, data) => api.put(`/meetings/${id}`, data),
 
-  /** DELETE /api/meetings/:id  — pastor/elder only */
+  /** DELETE /api/meetings/:id  — requires vikao:delete */
   delete: (id) => api.delete(`/meetings/${id}`),
 
   // ── Attendees ─────────────────────────────────────────────────────────────
@@ -300,7 +373,7 @@ export const meetingApi = {
   updateResolution: (id, resolutionId, data) =>
     api.put(`/meetings/${id}/resolutions/${resolutionId}`, data),
 
-  /** DELETE /api/meetings/:id/resolutions/:resolutionId — pastor/elder only */
+  /** DELETE /api/meetings/:id/resolutions/:resolutionId — requires vikao:delete */
   deleteResolution: (id, resolutionId) =>
     api.delete(`/meetings/${id}/resolutions/${resolutionId}`),
 
@@ -487,8 +560,10 @@ export const dashboardApi = {
   /**
    * GET /api/dashboard/counts
    * Actionable counts for the sidebar badges. The server returns only the
-   * keys the caller's role is entitled to, so a member never receives
-   * pendingMembers at all.
+   * keys the caller's grant entitles them to, so a member never receives
+   * pendingMembers at all. Treat a missing key as "hide the badge" — do not
+   * default it to 0, or every member sees an empty badge for a screen they
+   * cannot open.
    *
    * @returns {Promise<{ data: { success: boolean, counts: {
    *   pendingMembers?: number,

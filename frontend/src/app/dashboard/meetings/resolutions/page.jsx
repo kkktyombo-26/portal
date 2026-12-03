@@ -3,7 +3,14 @@
  * app/dashboard/meetings/resolutions/page.jsx
  * ─────────────────────────────────────────────
  * Cross-meeting open resolutions accountability view.
- * Visible to pastor + elder (all groups), group_leader (their group only).
+ *
+ * Visibility and editability come from the vikao grant (BSS-KKKT-2026-003):
+ *   vikao:read  → see the resolutions inside your row scope
+ *   vikao:write → change implementation_status inline, within that scope
+ *
+ * The row scope for meetings is NOT always the member scope: an elder manages
+ * his own jumuiya's members but, per BSS-KKKT-2026-006, meetings parish-wide.
+ * access.scopeFor('vikao') answers that; access.memberScope does not.
  *
  * Features:
  *   • Stat strip — total / overdue / due soon / on track / no deadline
@@ -14,7 +21,7 @@
  *   • Responsive table with mobile card fallback
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../../../hooks/useAuth';
 import { meetingApi, groupApi } from '../../../../lib/api';
@@ -284,10 +291,30 @@ function GroupHeader({ label, count, openCount, isChurch }) {
 // MAIN PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 export default function ResolutionsPage() {
-  const router    = useRouter();
-  const { user }  = useAuth();
+  const router            = useRouter();
+  const { user, access }  = useAuth();
 
-  const canEdit = user && ['pastor', 'elder', 'group_leader'].includes(user.role);
+  // ⚠ Was `['pastor','elder','group_leader'].includes(user.role)`. After
+  // migration 003 that excluded super_admin, so the Mchungaji and the Katibu
+  // saw read-only badges and could not move a single resolution forward.
+  const canEditAny = access.can('vikao', 'write');
+  const vikaoScope = access.scopeFor('vikao');
+  const myGroupId  = user?.group_id ?? user?.groupId ?? null;
+
+  /**
+   * Per-row editability. A group-scoped manager may change their own
+   * jumuiya's resolutions but not church-level ones — the backend enforces
+   * exactly this, so showing them a picker that 403s on click is worse than
+   * showing a badge.
+   */
+  const canEditRow = (r) => {
+    if (!canEditAny) return false;
+    if (vikaoScope === 'all') return true;
+    if (vikaoScope === 'group') {
+      return r.group_id != null && String(r.group_id) === String(myGroupId);
+    }
+    return false;
+  };
 
   // ── Data ─────────────────────────────────────────────────────────────────
   const [resolutions, setResolutions] = useState([]);
@@ -307,8 +334,14 @@ export default function ResolutionsPage() {
   const fetchData = useCallback(async () => {
     setLoading(true); setError('');
     try {
+      // ⚠ The "Kanisa Lote tu" option has value "church", and this used to
+      // send it as ?group_id=church. The backend builds `m.group_id = ?`, so
+      // MySQL coerced 'church' to 0 and the query matched nothing — the
+      // option returned an empty list instead of the church-level
+      // resolutions. Church-level is a client-side filter on group_id IS
+      // NULL, not a group id.
       const params = {};
-      if (groupFilter) params.group_id = groupFilter;
+      if (groupFilter && groupFilter !== 'church') params.group_id = groupFilter;
 
       const [rRes, gRes] = await Promise.all([
         meetingApi.getOpenResolutions(params),
@@ -333,12 +366,11 @@ export default function ResolutionsPage() {
     setResolutions(prev =>
       prev.map(r => r.id === resId ? { ...r, implementation_status: newStatus } : r)
     );
-    // Refresh summary counts
-    setSummary(prev => {
-      if (!prev) return prev;
-      // Recalculate from updated list (simple approach)
-      return prev;
-    });
+    // The stat strip reads filteredSummary, which is a useMemo over the list
+    // we just updated, so it recounts on its own. `summary` holds only the
+    // server's unfiltered total for the "X zote" sub-label, and that has not
+    // changed — the resolution is still open, just at a different status.
+    // (This used to be a setSummary that returned prev unchanged.)
   }
 
   // ── Derived / filtered list ───────────────────────────────────────────────
@@ -366,8 +398,13 @@ export default function ResolutionsPage() {
       });
     }
 
+    // Church-level only — see the note in fetchData.
+    if (groupFilter === 'church') {
+      list = list.filter(r => r.group_id == null);
+    }
+
     return list;
-  }, [resolutions, search, statusFilter, urgFilter]);
+  }, [resolutions, search, statusFilter, urgFilter, groupFilter]);
 
   // ── Grouped view data ─────────────────────────────────────────────────────
   const grouped = useMemo(() => {
@@ -680,10 +717,14 @@ export default function ResolutionsPage() {
                       const openCount = section.rows.filter(r =>
                         ['pending', 'in_progress'].includes(r.implementation_status)
                       ).length;
+                      // ⚠ This was a bare <> fragment with the key on
+                      // GroupHeader instead. A keyless fragment inside a map
+                      // warns in the console and makes React re-create the
+                      // whole section on every reorder, losing any open
+                      // StatusPicker. Fragment.key is the fix.
                       return (
-                        <>
+                        <Fragment key={section.key}>
                           <GroupHeader
-                            key={`hdr-${section.key}`}
                             label={section.label}
                             count={section.rows.length}
                             openCount={openCount}
@@ -693,20 +734,20 @@ export default function ResolutionsPage() {
                             <ResolutionRow
                               key={r.id}
                               r={r}
-                              canEdit={canEdit}
+                              canEdit={canEditRow(r)}
                               onUpdate={handleStatusUpdate}
                               onNavigate={id => router.push(`/dashboard/meetings/${id}`)}
                               showGroup={false}
                             />
                           ))}
-                        </>
+                        </Fragment>
                       );
                     })
                   : filtered.map(r => (
                       <ResolutionRow
                         key={r.id}
                         r={r}
-                        canEdit={canEdit}
+                        canEdit={canEditRow(r)}
                         onUpdate={handleStatusUpdate}
                         onNavigate={id => router.push(`/dashboard/meetings/${id}`)}
                         showGroup={showGroup}

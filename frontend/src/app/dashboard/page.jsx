@@ -6,6 +6,7 @@ import { useTranslation } from '../../lib/i18n';
 import { userApi, announcementApi, groupApi, eventApi } from '../../lib/api';
 import api                from '../../lib/api';
 import { pledgeApi }      from '../../lib/pledgeApi';
+import { roleLabel }      from '../../lib/permissions';
 
 /* ─── Styling policy ──────────────────────────────────────────────────────────
  * No local design tokens live in this file. Colour, type and component styling
@@ -18,35 +19,72 @@ import { pledgeApi }      from '../../lib/pledgeApi';
  * means the palette now has two sources of truth and they will drift.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-// ─── Role helpers ─────────────────────────────────────────────────────────────
-const isAdmin   = r => ['pastor', 'katibu'].includes(r);
-const isFinance = r => ['pastor', 'katibu', 'mweka_hazina'].includes(r);
-const isLeader  = r => ['pastor', 'katibu', 'elder', 'group_leader'].includes(r);
-const isMember  = r => !isAdmin(r) && !isFinance(r) && !isLeader(r);
-// Sees pledge data: all elevated roles (finance + leader)
-const canSeePledges = r => isFinance(r) || isLeader(r);
+/* ─── Which dashboard, and which panels ───────────────────────────────────────
+ *
+ * ⚠ WHAT WAS HERE BEFORE, AND WHY IT MATTERED
+ *
+ *   const isAdmin   = r => ['pastor', 'katibu'].includes(r);
+ *   const isFinance = r => ['pastor', 'katibu', 'mweka_hazina'].includes(r);
+ *   const isLeader  = r => ['pastor', 'katibu', 'elder', 'group_leader'].includes(r);
+ *   const isMember  = r => !isAdmin(r) && !isFinance(r) && !isLeader(r);
+ *
+ * 'katibu' was never a role value in any version of the schema — the Katibu
+ * is a super_admin, and admin:katibu is a role plus a department, not a role
+ * called 'katibu'. So that branch never matched anything.
+ *
+ * After migration 003 the rest stopped matching too, and because isMember was
+ * defined as "none of the above", every unmatched role fell through to the
+ * MEMBER dashboard. That included super_admin — the Mchungaji and the Katibu
+ * were shown the personal dashboard, with no KPI strip, no projects, no
+ * resolutions and no pledge administration. isAdmin was false for everybody,
+ * so the member-count strip rendered for nobody at all.
+ *
+ * Gating now asks the grant, so adding a role never means editing this file.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Who gets the management dashboard.
+ *
+ * Not "which role" but "can this person see anything beyond their own
+ * records": parish or jumuiya-wide member access, or custody of church
+ * assets. An auditor has member scope 'own' yet belongs here, because the
+ * whole point of the role is reading mali and mikataba.
+ */
+function wantsElevatedDashboard(access) {
+  return access.memberScope !== 'own'
+      || access.has('mali')
+      || access.has('mikataba')
+      || access.can('vikao', 'write');
+}
 
 // ─── Pledge data aggregator ───────────────────────────────────────────────────
 /**
  * Accepts the array returned by pledgeApi.getCampaigns() (v_pledge_summary rows)
  * and returns the four headline figures for the KPI strip.
  */
-function aggregatePledges(campaigns = []) {
-  return campaigns.reduce(
+function aggregatePledges(campaigns = [], pendingPayments = []) {
+  const totals = campaigns.reduce(
     (acc, c) => {
       const pledged   = Number(c.total_pledged    ?? 0);
       const paid      = Number(c.total_paid       ?? 0);
       acc.totalPledged  += pledged;
       acc.confirmedPaid += paid;
       acc.balanceDue    += Math.max(0, pledged - paid);
-      // pending_amount and pendingCount aren't available from getCampaigns;
-      // they'd require a separate getPendingPayments call
-      acc.pendingAmount += 0;
-      acc.pendingCount  += 0;
       return acc;
     },
-    { totalPledged: 0, confirmedPaid: 0, pendingAmount: 0, balanceDue: 0, pendingCount: 0 },
+    { totalPledged: 0, confirmedPaid: 0, balanceDue: 0 },
   );
+
+  // ⚠ These two were hard-coded to 0 with a note saying the figures "would
+  // require a separate getPendingPayments call" — a call this page already
+  // makes, and whose rows it already renders in the Pledges tab. So the
+  // "payments awaiting confirmation" banner could never appear, the KPI cell
+  // always read 0, and the tab badge was always null. The rows were right
+  // there; only the count was missing.
+  totals.pendingCount  = pendingPayments.length;
+  totals.pendingAmount = pendingPayments.reduce((sum, p) => sum + Number(p.amount ?? 0), 0);
+
+  return totals;
 }
 
 // ─── Format helpers ───────────────────────────────────────────────────────────
@@ -624,17 +662,22 @@ function MobileTabs({ tab, setTab, tabs }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  MEMBER DASHBOARD
 // ═══════════════════════════════════════════════════════════════════════════════
-function MemberDashboard({ user, lang, t, announcements, videos, groups, upcomingEvents, memberPledges, loading }) {
+function MemberDashboard({ user, lang, t, access, announcements, videos, groups, upcomingEvents, memberPledges, loading }) {
   const firstName     = user.full_name?.split(' ')[0] ?? '';
   const [tab, setTab] = useState('announcements');
 
+  // Not every role that lands here holds a sadaka grant, so "My Pledges"
+  // cannot be unconditional — the page would show an empty panel for data
+  // the API refused.
+  const seesPledges = access.has('sadaka');
+
   const mobileTabs = [
     { key: 'announcements', label: lang === 'sw' ? 'Matangazo' : 'Announcements' },
-    { key: 'pledges',       label: lang === 'sw' ? 'Ahadi' : 'Pledges' },
+    seesPledges && { key: 'pledges', label: lang === 'sw' ? 'Ahadi' : 'Pledges' },
     { key: 'videos',        label: 'YouTube' },
     { key: 'groups',        label: lang === 'sw' ? 'Vikundi' : 'Groups' },
     { key: 'events',        label: lang === 'sw' ? 'Ratiba' : 'Schedule' },
-  ];
+  ].filter(Boolean);
 
   const activePledges = memberPledges.filter(p => p.pledge_status !== 'rejected');
   const videoCount    = Math.min(videos.length, 6);
@@ -688,7 +731,7 @@ function MemberDashboard({ user, lang, t, announcements, videos, groups, upcomin
                   </div>
           )}
 
-          {tab === 'pledges' && (
+          {tab === 'pledges' && seesPledges && (
             <Panel>
               <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} actionHref="/dashboard/pledges" action={lang === 'sw' ? 'Zote →' : 'All →'} />
               {loading
@@ -766,15 +809,17 @@ function MemberDashboard({ user, lang, t, announcements, videos, groups, upcomin
         {/* Right: pledges + announcements + groups + social */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
 
-          <Panel>
-            <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
-            {loading
-              ? <Loading />
-              : !activePledges.length
-                ? <EmptyState text={lang === 'sw' ? 'Huna ahadi zilizosajiliwa' : 'No pledges registered yet'} />
-                : activePledges.map((p, i) => <MemberPledgeRow key={p.id ?? i} p={p} lang={lang} isLast={i === activePledges.length - 1} />)
-            }
-          </Panel>
+          {seesPledges && (
+            <Panel>
+              <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
+              {loading
+                ? <Loading />
+                : !activePledges.length
+                  ? <EmptyState text={lang === 'sw' ? 'Huna ahadi zilizosajiliwa' : 'No pledges registered yet'} />
+                  : activePledges.map((p, i) => <MemberPledgeRow key={p.id ?? i} p={p} lang={lang} isLast={i === activePledges.length - 1} />)
+              }
+            </Panel>
+          )}
 
           <Panel>
             <PanelHead title={lang === 'sw' ? 'Matangazo' : 'Announcements'} />
@@ -803,43 +848,63 @@ function MemberDashboard({ user, lang, t, announcements, videos, groups, upcomin
 // ═══════════════════════════════════════════════════════════════════════════════
 //  ELEVATED DASHBOARD
 // ═══════════════════════════════════════════════════════════════════════════════
-const ROLE_GREETINGS = {
-  en: { pastor: 'Pastor', elder: 'Elder', group_leader: 'Leader', katibu: 'Secretary', mweka_hazina: 'Treasurer', member: 'Welcome' },
-  sw: { pastor: 'Mchungaji', elder: 'Mzee', group_leader: 'Kiongozi', katibu: 'Katibu', mweka_hazina: 'Mweka Hazina', member: 'Karibu' },
-};
-
-function ElevatedDashboard({ user, lang, t, stats, announcements, projects, resolutions, campaigns, pendingPayments, loading }) {
-  const greeting  = ROLE_GREETINGS[lang]?.[user.role] ?? (lang === 'sw' ? 'Karibu' : 'Welcome');
+// The old ROLE_GREETINGS map held six roles, two of which ('pastor',
+// 'katibu') were not role values, so most people were greeted "Welcome".
+// The title is now a plain greeting — always correct, and warmer — with the
+// role shown in the eyebrow, where roleLabel() covers all eleven.
+function ElevatedDashboard({ user, lang, t, access, stats, announcements, projects, resolutions, campaigns, pendingPayments, loading }) {
   const firstName = user.full_name?.split(' ')[0] ?? '';
-  const [activeTab, setActiveTab] = useState('projects');
   const now = new Date();
 
-  const pledgeTotals = aggregatePledges(campaigns);
+  // What this person can actually see, asked once.
+  const seesMembers    = access.canReadMembers && access.memberScope !== 'own';
+  const seesPledges    = access.has('sadaka');
+  const managesPledges = access.can('sadaka', 'write');
+  const seesProjects   = access.has('miradi');
+  const seesVikao      = access.has('vikao');
+  const seesContracts  = access.has('mikataba');
+
+  const pledgeTotals = aggregatePledges(campaigns, pendingPayments);
+
+  // Open on the first tab this person actually has, not always 'projects' —
+  // an auditor landing on a tab they cannot populate sees an empty panel and
+  // no hint that the other tabs exist.
+  const firstTab = seesProjects ? 'projects'
+                 : seesVikao    ? 'resolutions'
+                 : seesPledges  ? 'pledges'
+                 : 'announcements';
+  const [activeTab, setActiveTab] = useState(firstTab);
 
   // KPI cells — admin sees member counts, finance sees pledge figures
   const kpiCells = [
-    ...(isAdmin(user.role) && stats ? [
+    ...(seesMembers && stats ? [
       { label: lang === 'sw' ? 'Jumla ya Washrika' : 'Total Members', value: stats.totalMembers ?? '—', sub: `${stats.youth ?? 0} ${lang === 'sw' ? 'vijana' : 'youth'}`, primary: true, pct: Math.min(100, (stats.totalMembers ?? 0) / 10) },
       { label: lang === 'sw' ? 'Makundi' : 'Groups', value: stats.totalGroups ?? '—' },
     ] : []),
-    ...(isFinance(user.role) ? [
-      { label: lang === 'sw' ? 'Jumla Iliyoahidiwa' : 'Total Pledged',     value: fmtMoney(pledgeTotals.totalPledged),  primary: !isAdmin(user.role) },
+    ...(seesPledges ? [
+      { label: lang === 'sw' ? 'Jumla Iliyoahidiwa' : 'Total Pledged',     value: fmtMoney(pledgeTotals.totalPledged),  primary: !seesMembers },
       { label: lang === 'sw' ? 'Imethibitishwa' : 'Confirmed Paid',        value: fmtMoney(pledgeTotals.confirmedPaid), sub: pledgeTotals.totalPledged ? `${Math.round((pledgeTotals.confirmedPaid / pledgeTotals.totalPledged) * 100)}% ${lang === 'sw' ? 'ya lengo' : 'of target'}` : undefined, subColor: 'var(--success)' },
       { label: lang === 'sw' ? 'Iliyobaki' : 'Balance Due',                value: fmtMoney(pledgeTotals.balanceDue),    subColor: 'var(--danger)' },
       { label: lang === 'sw' ? 'Zinazosubiri Idhini' : 'Pending Approval', value: pledgeTotals.pendingCount, sub: pledgeTotals.pendingAmount ? fmtMoney(pledgeTotals.pendingAmount) : undefined, subColor: 'var(--warning)' },
     ] : []),
-    ...(isAdmin(user.role) && stats ? [
-      { label: lang === 'sw' ? 'Miradi' : 'Projects',             value: stats.activeProjects ?? '—' },
+    // Split from the member block: a Milki admin sees projects but no member
+    // counts, and getStats only returns activeProjects to callers who may
+    // read miradi — so keying this off member access showed a blank cell.
+    ...(seesProjects && stats ? [
+      { label: lang === 'sw' ? 'Miradi' : 'Projects', value: stats.activeProjects ?? '—' },
+    ] : []),
+    ...(seesVikao ? [
       { label: lang === 'sw' ? 'Maamuzi Wazi' : 'Open Resolutions', value: resolutions.length },
     ] : []),
   ].filter(Boolean);
 
   const tabs = [
-    { key: 'projects',      label: lang === 'sw' ? 'Miradi' : 'Projects' },
-    { key: 'resolutions',   label: lang === 'sw' ? 'Maamuzi' : 'Resolutions' },
-    { key: 'pledges',       label: lang === 'sw' ? 'Ahadi' : 'Pledges', badge: pledgeTotals.pendingCount || null },
+    seesProjects && { key: 'projects',    label: lang === 'sw' ? 'Miradi' : 'Projects' },
+    seesVikao    && { key: 'resolutions', label: lang === 'sw' ? 'Maamuzi' : 'Resolutions' },
+    seesPledges  && { key: 'pledges',     label: lang === 'sw' ? 'Ahadi' : 'Pledges',
+                      badge: managesPledges ? (pledgeTotals.pendingCount || null) : null },
     { key: 'announcements', label: lang === 'sw' ? 'Matangazo' : 'Announcements' },
-  ];
+  ].filter(Boolean);
 
   return (
     <div style={{ background: 'var(--surface-page)', minHeight: '100%' }}>
@@ -855,15 +920,15 @@ function ElevatedDashboard({ user, lang, t, stats, announcements, projects, reso
       `}</style>
 
       <PageHeader
-        eyebrow={lang === 'sw' ? 'Dashibodi' : 'Dashboard'}
-        title={`${greeting}, ${firstName}`}
+        eyebrow={`${lang === 'sw' ? 'Dashibodi' : 'Dashboard'} · ${roleLabel(user, lang, access.label)}`}
+        title={lang === 'sw' ? `Karibu, ${firstName}` : `Welcome, ${firstName}`}
         subtitle={now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' · ' + (lang === 'sw' ? 'Muhtasari wa mwaka hadi sasa' : 'Year-to-date overview')}
       />
 
       {kpiCells.length > 0 && <KpiStrip cells={kpiCells} />}
 
       {/* Member breakdown sub-strip (admin only) */}
-      {isAdmin(user.role) && stats && (
+      {seesMembers && stats && (
         <div className="kpi-responsive" style={{ background: 'var(--surface-card)', borderBottom: '1px solid var(--border-default)', display: 'grid', gridTemplateColumns: 'repeat(6,1fr)' }}>
           {[
             { label: lang === 'sw' ? 'Wanaume'  : 'Men',       value: stats.men      ?? '—' },
@@ -871,8 +936,12 @@ function ElevatedDashboard({ user, lang, t, stats, announcements, projects, reso
             { label: lang === 'sw' ? 'Vijana'   : 'Youth',     value: stats.youth    ?? '—' },
             { label: lang === 'sw' ? 'Watoto'   : 'Children',  value: stats.children ?? '—' },
             { label: lang === 'sw' ? 'Wazee'    : 'Elders',    value: stats.elders   ?? '—' },
-            { label: lang === 'sw' ? 'Mikataba' : 'Contracts', value: stats.activeContracts ?? '—' },
-          ].map((c, i) => (
+            // getStats omits activeContracts entirely for callers without a
+            // mikataba grant, so this cell would read "—" rather than hide.
+            ...(seesContracts
+              ? [{ label: lang === 'sw' ? 'Mikataba' : 'Contracts', value: stats.activeContracts ?? '—' }]
+              : []),
+          ].filter(Boolean).map((c, i) => (
             <div key={i} style={{ padding: '0.875rem 1.25rem', borderRight: i < 5 ? '1px solid var(--border-default)' : 'none' }}>
               <div className="stat-label" style={{ marginBottom: 4 }}>{c.label}</div>
               <div className="stat-value font-display" style={{ fontSize: 22, marginTop: 0, fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
@@ -884,7 +953,7 @@ function ElevatedDashboard({ user, lang, t, stats, announcements, projects, reso
       <div style={{ padding: '1.5rem 2.5rem' }}>
 
         {/* Pending payments alert — .banner is the system's inline alert */}
-        {pledgeTotals.pendingCount > 0 && (
+        {managesPledges && pledgeTotals.pendingCount > 0 && (
           <div className="banner banner-warning" style={{ marginBottom: '1.25rem', alignItems: 'center' }}>
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" style={{ flexShrink: 0 }}>
               <circle cx="7.5" cy="7.5" r="6"/><path d="M7.5 4.5v3.5"/><circle cx="7.5" cy="10.5" r="0.5" fill="currentColor" stroke="none"/>
@@ -1023,7 +1092,7 @@ function ElevatedDashboard({ user, lang, t, stats, announcements, projects, reso
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
 
             {/* Active campaigns sidebar (finance roles) */}
-            {isFinance(user.role) && (
+            {seesPledges && (
               <Panel>
                 <PanelHead title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
                 {loading
@@ -1064,12 +1133,14 @@ function ElevatedDashboard({ user, lang, t, stats, announcements, projects, reso
               <PanelHead title={lang === 'sw' ? 'Viungo vya Haraka' : 'Quick Links'} />
               <div style={{ padding: '0.375rem' }}>
                 {[
-                  { href: '/dashboard/members',       label: lang === 'sw' ? 'Washarika' : 'Members' },
-                  { href: '/dashboard/pledges',       label: lang === 'sw' ? 'Ahadi'     : 'Pledges' },
-                  { href: '/dashboard/groups',        label: lang === 'sw' ? 'Makundi'   : 'Groups' },
+                  // Gated for the same reason the sidebar is: an auditor
+                  // following "Members" from here lands on a 403.
+                  access.canReadMembers && { href: '/dashboard/members',  label: lang === 'sw' ? 'Washarika' : 'Members' },
+                  seesPledges           && { href: '/dashboard/pledges',  label: lang === 'sw' ? 'Ahadi'     : 'Pledges' },
+                  access.canManageOthers && { href: '/dashboard/groups',  label: lang === 'sw' ? 'Makundi'   : 'Groups' },
                   { href: '/dashboard/events',        label: lang === 'sw' ? 'Matukio'   : 'Events' },
                   { href: '/dashboard/announcements', label: lang === 'sw' ? 'Matangazo' : 'Announcements' },
-                ].map(({ href, label }) => (
+                ].filter(Boolean).map(({ href, label }) => (
                   <Link key={href} href={href} className="menu-item" style={{ justifyContent: 'space-between', padding: '11px 16px', fontWeight: 500 }}>
                     {label}
                     {CHEVRON}
@@ -1088,8 +1159,8 @@ function ElevatedDashboard({ user, lang, t, stats, announcements, projects, reso
 //  MAIN PAGE
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function DashboardPage() {
-  const { user, lang } = useAuth();
-  const { t }          = useTranslation(lang);
+  const { user, lang, access } = useAuth();
+  const { t }                  = useTranslation(lang);
 
   const [stats,           setStats]           = useState(null);
   const [announcements,   setAnnouncements]   = useState([]);
@@ -1104,23 +1175,41 @@ export default function DashboardPage() {
   const [memberPledges,   setMemberPledges]   = useState([]);
   const [loading,         setLoading]         = useState(true);
 
-  const memberView = isMember(user.role);
+  // Which dashboard. Derived from the grant, so it is right for roles that
+  // did not exist when this file was written.
+  const elevated   = wantsElevatedDashboard(access);
+  const memberView = !elevated;
 
   useEffect(() => {
     const none = Promise.resolve(null);
 
+    // Every call is gated on the grant that the matching endpoint checks, so
+    // the page stops firing requests it knows will 403. Previously:
+    //   • stats was fetched under isFinance but consumed under isAdmin, so the
+    //     member-count KPIs read from data that was never loaded for them;
+    //   • projects and resolutions were fetched for elder and group_leader,
+    //     neither of whom holds miradi or vikao — three guaranteed 403s per
+    //     page load, swallowed by allSettled and rendered as "no data";
+    //   • pledge calls were fetched for elder and group_leader, who hold no
+    //     sadaka grant at all.
     const load = async () => {
       const calls = [
         /* 0 */ announcementApi.getAll(),
-        /* 1 */ isFinance(user.role)      ? userApi.getStats()                                : none,
-        /* 2 */ isLeader(user.role)       ? api.get('/projects?limit=4')        : none,
-        /* 3 */ isLeader(user.role)       ? api.get('/meetings/dashboard/open-resolutions')    : none,
-        /* 4 */ memberView                ? api.get('/youtube/dashboard')                     : none,
-        /* 5 */ memberView                ? groupApi.getAll()                                 : none,
-        /* 6 */ memberView                ? eventApi.getAll()                                 : none,
-        /* 7 */ canSeePledges(user.role)  ? pledgeApi.getCampaigns()                          : none,
-        /* 8 */ canSeePledges(user.role)  ? pledgeApi.getPendingPayments({ limit: 50 })       : none,
-        /* 9 */ memberView                ? pledgeApi.getMemberPledges(user.id)               : none,
+        /* 1 */ (access.canReadMembers && access.memberScope !== 'own')
+                  ? userApi.getStats()                           : none,
+        /* 2 */ access.has('miradi')
+                  ? api.get('/projects?limit=4')                 : none,
+        /* 3 */ access.has('vikao')
+                  ? api.get('/meetings/dashboard/open-resolutions') : none,
+        /* 4 */ memberView ? api.get('/youtube/dashboard')       : none,
+        /* 5 */ memberView ? groupApi.getAll()                   : none,
+        /* 6 */ memberView ? eventApi.getAll()                   : none,
+        /* 7 */ access.can('sadaka', 'write')
+                  ? pledgeApi.getCampaigns()                     : none,
+        /* 8 */ access.can('sadaka', 'write')
+                  ? pledgeApi.getPendingPayments({ limit: 50 })  : none,
+        /* 9 */ (memberView && access.has('sadaka'))
+                  ? pledgeApi.getMemberPledges(user.id)          : none,
       ];
 
       const all = await Promise.allSettled(calls);
@@ -1156,12 +1245,15 @@ export default function DashboardPage() {
     };
 
     load();
-  }, [user.id, user.role, memberView]);
+    // access.key changes whenever the resolved grant does — including when
+    // /auth/me replaces the cached grant on a reload, which is the moment the
+    // gates above become correct.
+  }, [user.id, access.key, memberView]);
 
   if (memberView) {
     return (
       <MemberDashboard
-        user={user} lang={lang} t={t}
+        user={user} lang={lang} t={t} access={access}
         announcements={announcements}
         videos={videos}
         groups={groups}
@@ -1174,7 +1266,7 @@ export default function DashboardPage() {
 
   return (
     <ElevatedDashboard
-      user={user} lang={lang} t={t}
+      user={user} lang={lang} t={t} access={access}
       stats={stats}
       announcements={announcements}
       projects={projects}

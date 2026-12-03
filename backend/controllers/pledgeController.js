@@ -12,29 +12,67 @@
  *  3. Pledge Payments    — installment payments against a member pledge
  *                          (amount, date, method, receipt number)
  *
- * Access:
- *  - pastor, elder, group_leader can manage campaigns and pledges
- *  - group_leader scope is restricted to their own group's members
- *  - members can view their own pledges (read-only)
+ * Access (rev 2 — BSS-KKKT-2026-003)
+ * ──────────────────────────────────
+ * This module is sadaka/uwakili, and the parish role spec excludes two
+ * roles from it by name:
+ *     Group Leader – Not SADAKA, namba ya ahadi
+ *     Elder        – Not Sadaka
+ *
+ * Rev 1 gave both of them campaign creation, pledge editing and payment
+ * confirmation, and gave elder deletion rights. Neither holds any sadaka
+ * grant now. Who does:
+ *
+ *   super_admin   Mchungaji, Katibu       full   (manage + delete)
+ *   admin:fedha   Fedha na Mipango        full
+ *   mweka_hazina  Treasurer               full
+ *   mhasibu       Accountant              full
+ *   member                                read   own records, self-pledge
+ *
+ * Nothing below names a role. Every check asks config/permissions.js, and
+ * ROW SCOPE comes from the caller's grant rather than from `role ===
+ * 'group_leader'`. That matters: if you later restore group leaders by
+ * adding [MODULES.SADAKA]: 'write' to their grant — the documented
+ * one-line revert — the group scoping in this file starts working for them
+ * again automatically, because it keys off memberView().scope, not a name.
  *
  * Routes wired in pledgeRoutes.js.
  */
 
 const db = require('../config/db');
+const { can, memberView, MODULES } = require('../config/permissions');
 
-// ── Role helper ───────────────────────────────────────────────────────────────
-const MANAGERS = ['pastor', 'elder', 'group_leader'];
+// ── Permission helpers ────────────────────────────────────────────────────────
+// Members hold SADAKA at 'read'; managers hold it at 'full'. So 'write' is
+// what separates "may see my own pledge" from "may administer the campaign",
+// and 'delete' marks the destructive tier that was pastor/elder in rev 1.
 
-function canManage(role) {
-  return MANAGERS.includes(role);
-}
+/** May see pledge data at all (managers and members). */
+const canViewSadaka = (user) => can(user, MODULES.SADAKA, 'read');
 
-// ── Scope guard for group_leader ──────────────────────────────────────────────
-// Ensures a group_leader can only touch members in their own group.
-async function memberInLeaderGroup(memberId, leaderGroupId) {
+/** May administer campaigns, pledges and payment confirmation. */
+const canManageSadaka = (user) => can(user, MODULES.SADAKA, 'write');
+
+/** May delete campaigns, pledges and payments, and change pledge status. */
+const canDeleteSadaka = (user) => can(user, MODULES.SADAKA, 'delete');
+
+/**
+ * Row scope for pledge data: 'all' | 'group' | 'own'.
+ *
+ * Taken from the caller's member grant, because a pledge is reached through
+ * the member it belongs to. A parish-level manager gets 'all'; a member gets
+ * 'own'; a group-scoped role — none today, but see the note above — gets
+ * 'group'.
+ */
+const sadakaScope = (user) => memberView(user).scope;
+
+// ── Scope guard ───────────────────────────────────────────────────────────────
+// Ensures a group-scoped caller can only touch members in their own group.
+async function memberInGroup(memberId, groupId) {
+  if (groupId == null) return false;
   const [rows] = await db.execute(
     'SELECT id FROM users WHERE id = ? AND group_id = ?',
-    [memberId, leaderGroupId]
+    [memberId, groupId]
   );
   return rows.length > 0;
 }
@@ -46,10 +84,17 @@ async function memberInLeaderGroup(memberId, leaderGroupId) {
 
 // ── GET /api/pledges/campaigns ────────────────────────────────────────────────
 // Returns all campaigns visible to the caller.
-// group_leader only sees campaigns scoped to their group or church-wide.
+// A group-scoped caller sees church-wide plus their own group's campaigns.
 exports.getCampaigns = async (req, res, next) => {
   try {
-    const { role, id: userId, groupId } = req.user;
+    const { id: userId, groupId } = req.user;
+
+    // Read gate first. Row scope is derived from the caller's member grant,
+    // and a role with no sadaka grant can still have a member scope of
+    // 'group' (elder does) — so scope branching must never run before this.
+    if (!canViewSadaka(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
 
     let sql = `
       SELECT
@@ -73,16 +118,16 @@ exports.getCampaigns = async (req, res, next) => {
 
     const params = [];
 
-    if (role === 'group_leader') {
+    if (sadakaScope(req.user) === 'group') {
       // Group leaders see church-wide + their own group campaigns
       sql += ` WHERE pc.is_active = 1
                  AND (pc.scope = 'church'
                       OR (pc.scope = 'group' AND pc.group_id = ?))`;
       params.push(groupId);
-    } else if (role === 'member') {
+    } else if (!canManageSadaka(req.user)) {
       // Members see church-wide active campaigns only (so they can self-pledge)
       sql += ` WHERE pc.is_active = 1 AND pc.scope = 'church'`;
-    } else if (!canManage(role)) {
+    } else if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -101,7 +146,14 @@ exports.getCampaigns = async (req, res, next) => {
 // ── GET /api/pledges/campaigns/:id ────────────────────────────────────────────
 exports.getCampaign = async (req, res, next) => {
   try {
-    const { role, groupId } = req.user;
+    const { groupId } = req.user;
+
+    // Read gate first. Row scope is derived from the caller's member grant,
+    // and a role with no sadaka grant can still have a member scope of
+    // 'group' (elder does) — so scope branching must never run before this.
+    if (!canViewSadaka(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
 
     const [rows] = await db.execute(`
       SELECT
@@ -134,19 +186,19 @@ exports.getCampaign = async (req, res, next) => {
     const campaign = rows[0];
 
     // group_leader access check
-    if (role === 'group_leader') {
+    if (sadakaScope(req.user) === 'group') {
       if (campaign.scope === 'group' && campaign.group_id !== groupId) {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
       if (campaign.scope === 'member') {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
-    } else if (role === 'member') {
+    } else if (!canManageSadaka(req.user)) {
       // Members can only view church-wide active campaigns
       if (!campaign.is_active || campaign.scope !== 'church') {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
-    } else if (!canManage(role)) {
+    } else if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -158,8 +210,8 @@ exports.getCampaign = async (req, res, next) => {
 // Admin creates a new pledge campaign.
 exports.createCampaign = async (req, res, next) => {
   try {
-    const { role, id: userId, groupId } = req.user;
-    if (!canManage(role)) {
+    const { id: userId, groupId } = req.user;
+    if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -197,7 +249,7 @@ exports.createCampaign = async (req, res, next) => {
     }
 
     // group_leader can only create group-scoped campaigns for their own group
-    if (role === 'group_leader') {
+    if (sadakaScope(req.user) === 'group') {
       if (scope === 'church') {
         return res.status(403).json({ success: false, message: 'Group leaders cannot create church-wide campaigns.' });
       }
@@ -253,8 +305,8 @@ exports.createCampaign = async (req, res, next) => {
 // ── PUT /api/pledges/campaigns/:id ────────────────────────────────────────────
 exports.updateCampaign = async (req, res, next) => {
   try {
-    const { role, id: userId, groupId } = req.user;
-    if (!canManage(role)) {
+    const { id: userId, groupId } = req.user;
+    if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -269,7 +321,7 @@ exports.updateCampaign = async (req, res, next) => {
     const c = existing[0];
 
     // group_leader scope guard
-    if (role === 'group_leader') {
+    if (sadakaScope(req.user) === 'group') {
       if (c.scope === 'church' || c.scope === 'member') {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
@@ -312,12 +364,11 @@ exports.updateCampaign = async (req, res, next) => {
 };
 
 // ── DELETE /api/pledges/campaigns/:id ─────────────────────────────────────────
-// Soft-delete (set is_active = 0). Pastor/elder only.
+// Soft-delete (set is_active = 0). Requires sadaka:delete.
 exports.deleteCampaign = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!['pastor', 'elder'].includes(role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can delete campaigns.' });
+    if (!canDeleteSadaka(req.user)) {
+      return res.status(403).json({ success: false, message: 'You do not have permission to delete campaigns.' });
     }
 
     const [existing] = await db.execute(
@@ -355,15 +406,18 @@ exports.deleteCampaign = async (req, res, next) => {
 // All member pledges for a specific campaign (with payment summary).
 exports.getCampaignPledges = async (req, res, next) => {
   try {
-    const { role, id: userId, groupId } = req.user;
-    if (!canManage(role)) {
+    const { id: userId, groupId } = req.user;
+    if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
     const campaignId = req.params.id;
+    const scope      = sadakaScope(req.user);
 
-    // group_leader access check
-    if (role === 'group_leader') {
+    const conditions = ['campaign_id = ?'];
+    const params     = [campaignId];
+
+    if (scope === 'group') {
       const [c] = await db.execute(
         'SELECT scope, group_id FROM pledge_campaigns WHERE id = ?', [campaignId]
       );
@@ -371,13 +425,24 @@ exports.getCampaignPledges = async (req, res, next) => {
       if (c[0].scope === 'group' && c[0].group_id !== groupId) {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
+
+      // ⚠ Rev 1 stopped at the check above and then returned every pledge in
+      // the campaign. For a CHURCH-WIDE campaign that check passes for any
+      // group-scoped caller, so they received every member's pledged amount
+      // and payment history across the whole parish — the campaign was in
+      // scope, but its subscribers were not. Filter the rows too.
+      if (groupId == null) {
+        return res.json({ success: true, data: [] });
+      }
+      conditions.push('member_id IN (SELECT id FROM users WHERE group_id = ?)');
+      params.push(groupId);
     }
 
     const [rows] = await db.execute(`
       SELECT * FROM v_pledge_summary
-      WHERE campaign_id = ?
+      WHERE ${conditions.join(' AND ')}
       ORDER BY member_name
-    `, [campaignId]);
+    `, params);
 
     res.json({ success: true, data: rows });
   } catch (err) { next(err); }
@@ -387,15 +452,22 @@ exports.getCampaignPledges = async (req, res, next) => {
 // All pledges for one specific member (across all campaigns).
 exports.getMemberPledges = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
+    const { id: callerId, groupId } = req.user;
     const targetId = parseInt(req.params.userId);
 
-    // Members can view their own; managers can view anyone in scope
-    if (!canManage(role) && callerId !== targetId) {
+    // Read gate first. Row scope is derived from the caller's member grant,
+    // and a role with no sadaka grant can still have a member scope of
+    // 'group' (elder does) — so scope branching must never run before this.
+    if (!canViewSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
-    if (role === 'group_leader') {
-      const inGroup = await memberInLeaderGroup(targetId, groupId);
+
+    // Members can view their own; managers can view anyone in scope
+    if (!canManageSadaka(req.user) && callerId !== targetId) {
+      return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
+    if (sadakaScope(req.user) === 'group') {
+      const inGroup = await memberInGroup(targetId, groupId);
       if (!inGroup && callerId !== targetId) {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
@@ -415,9 +487,9 @@ exports.getMemberPledges = async (req, res, next) => {
 // Subscribe a member to a campaign with their personal pledge details.
 //
 // WHO CAN CALL THIS:
-//   - pastor / elder / group_leader  → can pledge on behalf of any member in scope
-//   - member                         → can only pledge for themselves (self-pledge)
-//                                      on church-wide active campaigns
+//   - sadaka:write  → can pledge on behalf of any member in scope
+//   - member        → can only pledge for themselves (self-pledge) on
+//                     church-wide active campaigns
 //
 // MEMBER SELF-PLEDGE:
 //   - member_id in the body is ignored; the caller's own id is always used.
@@ -426,12 +498,16 @@ exports.getMemberPledges = async (req, res, next) => {
 //
 exports.addMemberPledge = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
+    const { id: callerId, groupId } = req.user;
 
-    const isMember  = role === 'member';
-    const isManager = canManage(role);
+    const isMember  = !canManageSadaka(req.user);
+    const isManager = canManageSadaka(req.user);
 
-    if (!isManager && !isMember) {
+    // isMember is now the complement of isManager, so the old
+    //   if (!isManager && !isMember)
+    // guard could never fire. The real question is whether the caller holds
+    // any sadaka grant at all.
+    if (!canViewSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -474,11 +550,11 @@ exports.addMemberPledge = async (req, res, next) => {
     }
 
     // ── group_leader scope guard ─────────────────────────────────────────────
-    if (role === 'group_leader') {
+    if (sadakaScope(req.user) === 'group') {
       if (campaign.scope === 'group' && campaign.group_id !== groupId) {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
-      const inGroup = await memberInLeaderGroup(member_id, groupId);
+      const inGroup = await memberInGroup(member_id, groupId);
       if (!inGroup) {
         return res.status(403).json({ success: false, message: 'That member is not in your group.' });
       }
@@ -539,10 +615,15 @@ exports.addMemberPledge = async (req, res, next) => {
 // Update a member's pledge details.
 //
 // WHO CAN DO WHAT:
-//   - member          → can edit annual_amount / notes on their OWN pledge,
-//                        but ONLY while status = 'pending' (before admin approval).
-//   - group_leader    → can edit in-scope pledges (amount, card, date, notes).
-//   - pastor / elder  → full update including status (approve / reject) and is_fulfilled.
+//   - member            → can edit annual_amount / notes on their OWN pledge,
+//                          but ONLY while status = 'pending' (before approval).
+//   - sadaka:write      → amount, pledge card, signed date, notes, is_fulfilled.
+//   - sadaka:delete     → the above plus status (approve / reject).
+//
+// Rev 1 had a middle tier for group_leader. There is none now: every role
+// holding sadaka:write also holds sadaka:delete, so the two upper tiers
+// coincide today. They are kept distinct because restoring group leaders at
+// 'write' (see the header) must not hand them pledge approval.
 //
 // STATUS TRANSITIONS (admin-only field):
 //   pending  → active   (admin approves the member's self-pledge)
@@ -551,13 +632,17 @@ exports.addMemberPledge = async (req, res, next) => {
 //
 exports.updateMemberPledge = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
+    const { id: callerId, groupId } = req.user;
 
-    const isMember  = role === 'member';
-    const isSenior  = ['pastor', 'elder'].includes(role);
-    const isManager = canManage(role);
+    const isMember  = !canManageSadaka(req.user);
+    const isSenior  = canDeleteSadaka(req.user);
+    const isManager = canManageSadaka(req.user);
 
-    if (!isManager && !isMember) {
+    // isMember is now the complement of isManager, so the old
+    //   if (!isManager && !isMember)
+    // guard could never fire. The real question is whether the caller holds
+    // any sadaka grant at all.
+    if (!canViewSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -589,8 +674,8 @@ exports.updateMemberPledge = async (req, res, next) => {
     }
 
     // ── group_leader guard ───────────────────────────────────────────────────
-    if (role === 'group_leader') {
-      const inGroup = await memberInLeaderGroup(pledge.member_id, groupId);
+    if (sadakaScope(req.user) === 'group') {
+      const inGroup = await memberInGroup(pledge.member_id, groupId);
       if (!inGroup) return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -600,7 +685,7 @@ exports.updateMemberPledge = async (req, res, next) => {
     const VALID_STATUSES = ['pending', 'active', 'rejected'];
     if (status !== undefined) {
       if (!isSenior) {
-        return res.status(403).json({ success: false, message: 'Only pastor or elder can change pledge status.' });
+        return res.status(403).json({ success: false, message: 'You do not have permission to approve or reject pledges.' });
       }
       if (!VALID_STATUSES.includes(status)) {
         return res.status(400).json({
@@ -657,8 +742,7 @@ exports.updateMemberPledge = async (req, res, next) => {
 
 exports.getPendingPayments = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!canManage(role)) {
+    if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -698,12 +782,11 @@ exports.getPendingPayments = async (req, res, next) => {
 };
 
 // ── DELETE /api/pledges/member-pledges/:pledgeId ──────────────────────────────
-// Hard delete — removes the pledge AND all its payments. Pastor/elder only.
+// Hard delete — removes the pledge AND all its payments. Requires sadaka:delete.
 exports.deleteMemberPledge = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!['pastor', 'elder'].includes(role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can delete pledges.' });
+    if (!canDeleteSadaka(req.user)) {
+      return res.status(403).json({ success: false, message: 'You do not have permission to delete pledges.' });
     }
 
     const [existing] = await db.execute(
@@ -737,8 +820,15 @@ exports.deleteMemberPledge = async (req, res, next) => {
 // ── GET /api/pledges/member-pledges/:pledgeId/payments ────────────────────────
 exports.getPayments = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
+    const { id: callerId, groupId } = req.user;
     const pledgeId = parseInt(req.params.pledgeId);
+
+    // Read gate first. Row scope is derived from the caller's member grant,
+    // and a role with no sadaka grant can still have a member scope of
+    // 'group' (elder does) — so scope branching must never run before this.
+    if (!canViewSadaka(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
 
     const [pledgeRows] = await db.execute(
       'SELECT * FROM member_pledges WHERE id = ?', [pledgeId]
@@ -749,11 +839,11 @@ exports.getPayments = async (req, res, next) => {
     const pledge = pledgeRows[0];
 
     // Access: member sees own, managers see all in scope
-    if (!canManage(role) && callerId !== pledge.member_id) {
+    if (!canManageSadaka(req.user) && callerId !== pledge.member_id) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
-    if (role === 'group_leader') {
-      const inGroup = await memberInLeaderGroup(pledge.member_id, groupId);
+    if (sadakaScope(req.user) === 'group') {
+      const inGroup = await memberInGroup(pledge.member_id, groupId);
       if (!inGroup) return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -775,22 +865,26 @@ exports.getPayments = async (req, res, next) => {
 // Record a new installment payment.
 //
 // WHO CAN CALL THIS:
-//   - member   → can submit a payment against their OWN pledge (pledge must be
-//                 'active'). Payment is created with status = 'pending_confirmation'
-//                 so an admin must confirm it. receipt_number is optional for members.
-//   - managers → record confirmed payments on behalf of anyone in scope.
-//                Payment is created with status = 'confirmed' immediately.
+//   - member       → can submit a payment against their OWN pledge (pledge must
+//                     be 'active'). Created as status = 'pending_confirmation' so
+//                     a manager must confirm it. receipt_number optional.
+//   - sadaka:write → record confirmed payments on behalf of anyone in scope.
+//                    Created as status = 'confirmed' immediately.
 //
 // Auto-marks pledge as fulfilled when confirmed total_paid >= annual_amount.
 //
 exports.addPayment = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
+    const { id: callerId, groupId } = req.user;
 
-    const isMember  = role === 'member';
-    const isManager = canManage(role);
+    const isMember  = !canManageSadaka(req.user);
+    const isManager = canManageSadaka(req.user);
 
-    if (!isManager && !isMember) {
+    // isMember is now the complement of isManager, so the old
+    //   if (!isManager && !isMember)
+    // guard could never fire. The real question is whether the caller holds
+    // any sadaka grant at all.
+    if (!canViewSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -842,8 +936,8 @@ exports.addPayment = async (req, res, next) => {
     }
 
     // ── group_leader scope guard ─────────────────────────────────────────────
-    if (role === 'group_leader') {
-      const inGroup = await memberInLeaderGroup(pledge.member_id, groupId);
+    if (sadakaScope(req.user) === 'group') {
+      const inGroup = await memberInGroup(pledge.member_id, groupId);
       if (!inGroup) return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -915,8 +1009,8 @@ exports.addPayment = async (req, res, next) => {
 // Admin confirms or updates a pending installment submitted by a member.
 //
 // WHO CAN CALL THIS:
-//   - pastor / elder  → can confirm, reject, or correct any payment field.
-//   - group_leader    → can confirm payments for members in their group.
+//   - sadaka:write    → can confirm, reject, or correct any payment field,
+//                        within the caller's row scope.
 //
 // STATUS TRANSITIONS:
 //   pending_confirmation → confirmed  (admin verifies the payment)
@@ -925,8 +1019,8 @@ exports.addPayment = async (req, res, next) => {
 //
 exports.updatePayment = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
-    if (!canManage(role)) {
+    const { id: callerId, groupId } = req.user;
+    if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -945,8 +1039,8 @@ exports.updatePayment = async (req, res, next) => {
     const existing = existingRows[0];
 
     // group_leader scope guard
-    if (role === 'group_leader') {
-      const inGroup = await memberInLeaderGroup(existing.member_id, groupId);
+    if (sadakaScope(req.user) === 'group') {
+      const inGroup = await memberInGroup(existing.member_id, groupId);
       if (!inGroup) return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -1059,13 +1153,12 @@ exports.updatePayment = async (req, res, next) => {
 };
 
 // ── DELETE /api/pledges/payments/:paymentId ───────────────────────────────────
-// Remove a payment (e.g. data-entry error). Pastor/elder only.
+// Remove a payment (e.g. data-entry error). Requires sadaka:delete.
 // Automatically un-fulfills the pledge if it was auto-marked.
 exports.deletePayment = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!['pastor', 'elder'].includes(role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can delete payments.' });
+    if (!canDeleteSadaka(req.user)) {
+      return res.status(403).json({ success: false, message: 'You do not have permission to delete payments.' });
     }
 
     const [existing] = await db.execute(
@@ -1079,9 +1172,17 @@ exports.deletePayment = async (req, res, next) => {
 
     await db.execute('DELETE FROM pledge_payments WHERE id = ?', [req.params.paymentId]);
 
-    // Re-check fulfillment after deletion
+    // Re-check fulfillment after deletion.
+    //
+    // ⚠ Rev 1 summed EVERY payment row here, while addPayment and
+    // updatePayment both count only status = 'confirmed'. So a pledge with
+    // pending or rejected installments stayed marked fulfilled after a
+    // confirmed payment was deleted: the leftover unconfirmed rows made up
+    // the difference. The three places that compute this must agree.
     const [[{ total_paid }]] = await db.execute(
-      'SELECT COALESCE(SUM(amount), 0) AS total_paid FROM pledge_payments WHERE pledge_id = ?',
+      `SELECT COALESCE(SUM(amount), 0) AS total_paid
+         FROM pledge_payments
+        WHERE pledge_id = ? AND status = 'confirmed'`,
       [pledgeId]
     );
     const [pledgeRows] = await db.execute(
@@ -1110,8 +1211,8 @@ exports.deletePayment = async (req, res, next) => {
 // Returns totals + per-member breakdown.
 exports.getReport = async (req, res, next) => {
   try {
-    const { role, id: userId, groupId } = req.user;
-    if (!canManage(role)) {
+    const { id: userId, groupId } = req.user;
+    if (!canManageSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -1133,7 +1234,7 @@ exports.getReport = async (req, res, next) => {
     if (scope)       { conditions.push('campaign_scope = ?');      params.push(scope); }
 
     // group_leader is restricted to their own group's members
-    if (role === 'group_leader') {
+    if (sadakaScope(req.user) === 'group') {
       conditions.push(`member_id IN (
         SELECT id FROM users WHERE group_id = ?
       )`);

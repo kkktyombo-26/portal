@@ -104,13 +104,27 @@ function generatePassword() {
   return chars.join('');
 }
 
+/**
+ * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
+ * `department` must be in the payload. Role 'admin' is scoped to one of
+ * milki / tehama / fedha / katibu, and permissionKey() returns null without
+ * it — denying everything. An admin who signs in by phone would otherwise
+ * get a token that unlocks nothing, with no clue why.
+ *
+ * The SELECT in verifyPhoneOTP that feeds this was widened to include the
+ * column; a missing field here silently becomes undefined, not an error.
+ *
+ * Kept in step with generateToken() in authController.js. If you change one,
+ * change both — or better, move both to a shared module.
+ */
 function generateToken(user) {
   return jwt.sign(
     {
-      id:      user.id,
-      role:    user.role,
-      name:    user.full_name,
-      groupId: user.group_id,
+      id:         user.id,
+      role:       user.role,
+      name:       user.full_name,
+      department: user.department ?? null,
+      groupId:    user.group_id,
     },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
@@ -433,8 +447,8 @@ exports.verifyPhoneOTP = async (req, res, next) => {
 
     // ── 5. Check whether a user account exists for this phone ────────────────
     const [userRows] = await db.execute(
-      `SELECT id, full_name, email, role, group_id, phone,
-              namba_ya_usharika, profile_photo_url,
+      `SELECT id, full_name, email, role, department, group_id, phone,
+              namba_ya_usharika, ahadi_number, profile_photo_url,
               is_active, is_verified, created_at
        FROM   users
        WHERE  phone IN (${placeholders})

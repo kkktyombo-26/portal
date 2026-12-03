@@ -8,19 +8,58 @@
  *   meetings.group_id IS NULL     → Church-level
  *   meetings.group_id IS NOT NULL → Group-scoped
  *
- * Access model:
- *   pastor / elder     — full CRUD on all meetings
- *   group_leader       — full CRUD on their own group's meetings only
- *   member             — read-only on church-level + their own groups' meetings
+ * Access model (rev 2 — BSS-KKKT-2026-003)
+ *   vikao:full   — super_admin, admin:katibu. CRUD plus deletion.
+ *   vikao:write  — elder, group_leader. CRUD within their row scope.
+ *   vikao:read   — member and the admins who only need visibility.
+ *
+ * ⚠ WHAT REV 1 DID, AND WHY IT BROKE
+ *
+ *   const MANAGERS     = ['pastor', 'elder'];
+ *   const ALL_MANAGERS = ['pastor', 'elder', 'group_leader'];
+ *
+ * After migration 003 no row holds 'pastor', so super_admin matched neither
+ * list. That did not merely deny the Mchungaji — buildScopeCondition falls
+ * through to its "regular member" branch, so the Mchungaji and the Katibu
+ * read the meetings module AS A PLAIN MEMBER: church-level meetings plus
+ * whichever groups they happen to belong to. They could not create a
+ * meeting, delete one, send invites or confirm attendance. Meanwhile the
+ * sidebar showed them "Open Resolutions", because that item is gated on
+ * vikao:write — which they hold. Frontend and backend disagreed completely.
+ *
+ * Scope model:
+ *   meetings.group_id IS NULL     → Church-level
+ *   meetings.group_id IS NOT NULL → Group-scoped
+ *
+ * Row scope now comes from the caller's member grant, not their role name, so
+ * it keeps working for roles added later.
  */
 
 const db  = require('../config/db');
 const { uploadFileStreamToR2, deleteImageFromR2 } = require('../utils/r2');
+const { can, moduleScope, MODULES } = require('../config/permissions');
 
-// ── Constants ─────────────────────────────────────────────────────────────────
+// ── Permission helpers ────────────────────────────────────────────────────────
 
-const MANAGERS     = ['pastor', 'elder'];
-const ALL_MANAGERS = ['pastor', 'elder', 'group_leader'];
+/** May see meeting data at all. */
+const canViewVikao   = (user) => can(user, MODULES.VIKAO, 'read');
+/** May create and edit meetings, attendees, resolutions and documents. */
+const canManageVikao = (user) => can(user, MODULES.VIKAO, 'write');
+/** May delete meetings and resolutions — destroys the minutes record. */
+const canDeleteVikao = (user) => can(user, MODULES.VIKAO, 'delete');
+
+/**
+ * Row scope for meetings: 'all' | 'group' | 'own'.
+ *
+ * moduleScope, not memberView, because the two differ here: an elder manages
+ * his own jumuiya's MEMBERS but, per BSS-KKKT-2026-006, meetings parish-wide.
+ * The grant carries that as a scopes override rather than this file knowing
+ * about it.
+ */
+const vikaoScope = (user) => moduleScope(user, MODULES.VIKAO);
+
+const denied = (res, message = 'Access denied.') =>
+  res.status(403).json({ success: false, message });
 
 const VALID_STATUSES      = ['scheduled', 'held', 'cancelled', 'postponed'];
 const VALID_ATTENDANCE    = ['present', 'apology', 'absent'];
@@ -56,21 +95,34 @@ const MEETING_SELECT = `
 `;
 
 // ── Helper: may a user manage this meeting? ───────────────────────────────────
+// Two questions, kept separate: does the caller hold a write grant at all,
+// and does this particular meeting fall inside their row scope.
 function canManageMeeting(user, meeting) {
-  if (MANAGERS.includes(user.role)) return true;
-  if (user.role === 'group_leader' && meeting.group_id) {
-    return user.group_id === meeting.group_id;
+  if (!canManageVikao(user)) return false;
+
+  const scope = vikaoScope(user);
+  if (scope === 'all') return true;
+
+  if (scope === 'group') {
+    // A group-scoped manager runs their own jumuiya's meetings and not the
+    // church-level ones (meeting.group_id IS NULL).
+    if (!meeting || meeting.group_id == null) return false;
+    if (user.group_id == null) return false;
+    return Number(user.group_id) === Number(meeting.group_id);
   }
-  return false;
+
+  return false;   // scope 'own' — a plain member manages nothing
 }
 
 // ── Helper: build scope WHERE clause for a user ───────────────────────────────
 async function buildScopeCondition(user) {
-  if (MANAGERS.includes(user.role)) {
+  const scope = vikaoScope(user);
+
+  if (scope === 'all') {
     return { condition: '1=1', params: [] };
   }
 
-  if (user.role === 'group_leader' && user.group_id) {
+  if (scope === 'group' && user.group_id != null) {
     return {
       condition: '(m.group_id IS NULL OR m.group_id = ?)',
       params: [user.group_id],
@@ -94,6 +146,36 @@ async function buildScopeCondition(user) {
     condition: `(m.group_id IS NULL OR m.group_id IN (${ph}))`,
     params: groupIds,
   };
+}
+
+/**
+ * Can this caller see this meeting at all?
+ *
+ * ⚠ getAttendees, getResolutions, getDocuments and getRsvpSummary had NO
+ * authorisation check of any kind in rev 1 — not a role test, not a scope
+ * test. Any authenticated user could read the attendee list of ANY meeting id
+ * (including every attendee's phone number and gender), its resolutions
+ * (including the responsible member's phone) and its document register
+ * (including the minutes PDF URLs). Those are the §15 "confidentiality level"
+ * records from the database spec, readable by anyone with a login.
+ *
+ * Returns { ok } or { notFound }.
+ */
+async function reachMeeting(user, meetingId) {
+  if (!canViewVikao(user)) return { ok: false };
+
+  const [rows] = await db.execute(
+    'SELECT id, group_id FROM meetings WHERE id = ?', [meetingId]
+  );
+  if (!rows.length) return { ok: false, notFound: true };
+
+  const { condition, params } = await buildScopeCondition(user);
+  const [visible] = await db.execute(
+    `SELECT m.id FROM meetings m WHERE m.id = ? AND (${condition})`,
+    [meetingId, ...params]
+  );
+
+  return { ok: visible.length > 0, meeting: rows[0] };
 }
 
 // ── Helper: build WhatsApp invite message ─────────────────────────────────────
@@ -210,7 +292,9 @@ exports.getMeeting = async (req, res, next) => {
 
     const meeting = rows[0];
 
-    if (!MANAGERS.includes(req.user.role)) {
+    if (!canViewVikao(req.user)) return denied(res);
+
+    if (vikaoScope(req.user) !== 'all') {
       const { condition, params } = await buildScopeCondition(req.user);
       const [check] = await db.execute(
         `SELECT id FROM meetings m WHERE m.id = ? AND (${condition})`,
@@ -227,11 +311,7 @@ exports.getMeeting = async (req, res, next) => {
 
 exports.createMeeting = async (req, res, next) => {
   try {
-    const { role } = req.user;
-
-    if (!ALL_MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    if (!canManageVikao(req.user)) return denied(res);
 
     const {
       group_id, meeting_type_id, title, meeting_date,
@@ -259,18 +339,13 @@ exports.createMeeting = async (req, res, next) => {
       });
     }
 
-    if (role === 'group_leader') {
+    // A group-scoped manager may only create meetings for their own jumuiya.
+    if (vikaoScope(req.user) === 'group') {
       if (!group_id) {
-        return res.status(403).json({
-          success: false,
-          message: 'Group leaders cannot create church-level meetings.',
-        });
+        return denied(res, 'You cannot create church-level meetings.');
       }
-      if (Number(group_id) !== req.user.group_id) {
-        return res.status(403).json({
-          success: false,
-          message: 'You can only create meetings for your own group.',
-        });
+      if (req.user.group_id == null || Number(group_id) !== Number(req.user.group_id)) {
+        return denied(res, 'You can only create meetings for your own group.');
       }
     }
 
@@ -394,8 +469,10 @@ exports.updateMeeting = async (req, res, next) => {
 
 exports.deleteMeeting = async (req, res, next) => {
   try {
-    if (!MANAGERS.includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can delete meetings.' });
+    // Deleting a meeting destroys its minutes and document record, so this is
+    // the delete tier — not every role that can run a meeting can erase one.
+    if (!canDeleteVikao(req.user)) {
+      return denied(res, 'You do not have permission to delete meetings.');
     }
 
     const [existing] = await db.execute(
@@ -432,6 +509,12 @@ exports.deleteMeeting = async (req, res, next) => {
 
 exports.getAttendees = async (req, res, next) => {
   try {
+    // Rev 1 had no check here at all. This query returns u.phone for every
+    // attendee.
+    const reach = await reachMeeting(req.user, req.params.id);
+    if (reach.notFound) return res.status(404).json({ success: false, message: 'Meeting not found.' });
+    if (!reach.ok) return denied(res);
+
     const [rows] = await db.execute(`
       SELECT
         ma.id               AS attendance_id,
@@ -473,7 +556,7 @@ exports.getAttendees = async (req, res, next) => {
       absent:           rows.filter(r => r.attendance_type === 'absent').length,
       // Convenience roll-ups
       confirmed_total:  rows.filter(r => r.confirmed_at).length,
-      awaiting_confirm: rows.filter(r => r.attendance_type.startsWith('rsvp_') && !r.confirmed_at).length,
+      awaiting_confirm: rows.filter(r => String(r.attendance_type ?? '').startsWith('rsvp_') && !r.confirmed_at).length,
     };
 
     res.json({ success: true, summary, data: rows });
@@ -562,6 +645,26 @@ exports.bulkSyncAttendees = async (req, res, next) => {
     }
 
     const meetingId = parseInt(req.params.id);
+
+    // ⚠ This replaces the whole attendee list, which also erases every
+    // member's self-reported RSVP along with rsvp_at, confirmed_at and
+    // confirmed_by_id. A manager pressing "save" after invites have gone out
+    // silently destroys the RSVP record. Guard the common accident: refuse
+    // when confirmed attendance exists and the caller did not say overwrite.
+    const [[{ confirmed }]] = await db.execute(
+      `SELECT COUNT(*) AS confirmed FROM meeting_attendees
+        WHERE meeting_id = ? AND (confirmed_at IS NOT NULL OR rsvp_at IS NOT NULL)`,
+      [meetingId]
+    );
+    if (confirmed > 0 && req.body.overwrite_rsvps !== true) {
+      return res.status(409).json({
+        success: false,
+        code:    'RSVP_DATA_PRESENT',
+        message: `${confirmed} attendee record(s) already carry an RSVP or a confirmation. ` +
+                 `Replacing the list would erase them. Send overwrite_rsvps: true to proceed.`,
+        affected: confirmed,
+      });
+    }
 
     await db.execute('DELETE FROM meeting_attendees WHERE meeting_id = ?', [meetingId]);
 
@@ -674,6 +777,11 @@ exports.removeAttendee = async (req, res, next) => {
 
 exports.getResolutions = async (req, res, next) => {
   try {
+    // Rev 1 had no check here at all. Returns responsible_phone.
+    const reach = await reachMeeting(req.user, req.params.id);
+    if (reach.notFound) return res.status(404).json({ success: false, message: 'Meeting not found.' });
+    if (!reach.ok) return denied(res);
+
     const { status } = req.query;
     const conditions = ['mr.meeting_id = ?'];
     const params     = [req.params.id];
@@ -833,8 +941,8 @@ exports.updateResolution = async (req, res, next) => {
 
 exports.deleteResolution = async (req, res, next) => {
   try {
-    if (!MANAGERS.includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can delete resolutions.' });
+    if (!canDeleteVikao(req.user)) {
+      return denied(res, 'You do not have permission to delete resolutions.');
     }
 
     const [existing] = await db.execute(
@@ -858,6 +966,11 @@ exports.deleteResolution = async (req, res, next) => {
 
 exports.getDocuments = async (req, res, next) => {
   try {
+    // Rev 1 had no check here at all. Returns the minutes PDF URLs.
+    const reach = await reachMeeting(req.user, req.params.id);
+    if (reach.notFound) return res.status(404).json({ success: false, message: 'Meeting not found.' });
+    if (!reach.ok) return denied(res);
+
     const [rows] = await db.execute(`
       SELECT md.*, u.full_name AS uploaded_by_name
       FROM meeting_documents md
@@ -1044,10 +1157,7 @@ exports.getUpcomingMeetings = async (req, res, next) => {
 
 exports.sendInvites = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!ALL_MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    if (!canManageVikao(req.user)) return denied(res);
 
     const meetingId = parseInt(req.params.id);
 
@@ -1063,11 +1173,19 @@ exports.sendInvites = async (req, res, next) => {
     }
     const meeting = meetingRows[0];
 
-    if (role === 'group_leader' && meeting.group_id && meeting.group_id !== req.user.group_id) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    // ⚠ Rev 1 wrote: `role === 'group_leader' && meeting.group_id && ...`
+    // The middle clause meant a CHURCH-LEVEL meeting (group_id IS NULL) fell
+    // straight through the check — so a group leader who could not create a
+    // church meeting could still blast WhatsApp invites for one to every
+    // member of the parish. canManageMeeting has no such hole.
+    if (!canManageMeeting(req.user, meeting)) return denied(res);
 
     const { member_ids, scope, jumuiya_name, resend = false } = req.body;
+
+    // A group-scoped manager cannot address the parish, whatever they ask for.
+    if (vikaoScope(req.user) === 'group' && (scope === 'church' || scope === 'jumuiya')) {
+      return denied(res, 'You can only invite members of your own group.');
+    }
 
     let targetMembers = [];
 
@@ -1088,8 +1206,13 @@ exports.sendInvites = async (req, res, next) => {
       );
       targetMembers = rows;
     } else if (scope === 'church') {
+      // ⚠ `role != 'admin'` used to be a no-op: no row held 'admin' before
+      // migration 003. It is now a real role — the four committee admins —
+      // so the clause silently dropped them from church-wide invites. Invite
+      // every active member; is_active excludes accounts pending approval.
       const [rows] = await db.execute(
-        `SELECT id, full_name, phone FROM users WHERE member_status = 'hai' AND role != 'admin'`
+        `SELECT id, full_name, phone FROM users
+          WHERE member_status = 'hai' AND is_active = 1`
       );
       targetMembers = rows;
     } else if (scope === 'jumuiya' && jumuiya_name) {
@@ -1204,6 +1327,12 @@ exports.getRsvpSummary = async (req, res, next) => {
   try {
     const meetingId = req.params.id;
 
+    // Rev 1 had no check here either. Counts only, but still a meeting the
+    // caller may have no business knowing about.
+    const reach = await reachMeeting(req.user, meetingId);
+    if (reach.notFound) return res.status(404).json({ success: false, message: 'Meeting not found.' });
+    if (!reach.ok) return denied(res);
+
     const [[inviteSummary]] = await db.execute(
       `SELECT
          COUNT(*)                          AS total_invited,
@@ -1257,6 +1386,12 @@ exports.getMyRsvp = async (req, res, next) => {
   try {
     const meetingId = req.params.id;
     const memberId  = req.user.id;
+
+    const reach = await reachMeeting(req.user, meetingId);
+    if (reach.notFound) {
+      return res.status(404).json({ success: false, message: 'Kikao hakikupatikana.' });
+    }
+    if (!reach.ok) return denied(res);
 
     const [meetingRows] = await db.execute(
       `SELECT id, title, meeting_date, start_time, end_time, venue,
@@ -1312,12 +1447,19 @@ exports.submitRsvp = async (req, res, next) => {
       });
     }
 
+    // ⚠ Rev 1 checked only that the meeting existed. Any authenticated user
+    // could RSVP to any meeting id — inserting themselves into
+    // meeting_attendees for a council meeting they cannot even see. This is a
+    // write, so the visibility check matters more here than on the reads.
+    const reach = await reachMeeting(req.user, meetingId);
+    if (reach.notFound) {
+      return res.status(404).json({ success: false, message: 'Kikao hakikupatikana.' });
+    }
+    if (!reach.ok) return denied(res);
+
     const [meetingRows] = await db.execute(
       'SELECT id, title, status FROM meetings WHERE id = ?', [meetingId]
     );
-    if (!meetingRows.length) {
-      return res.status(404).json({ success: false, message: 'Kikao hakikupatikana.' });
-    }
     if (meetingRows[0].status === 'cancelled') {
       return res.status(400).json({ success: false, message: 'Kikao hiki kimefutwa.' });
     }
@@ -1373,12 +1515,19 @@ exports.submitRsvp = async (req, res, next) => {
 
 exports.confirmAttendee = async (req, res, next) => {
   try {
-    if (!ALL_MANAGERS.includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    if (!canManageVikao(req.user)) return denied(res);
 
     const meetingId    = parseInt(req.params.id);
     const attendanceId = parseInt(req.params.attendanceId);
+
+    // ⚠ Rev 1 checked the role list and nothing else, so a group leader could
+    // confirm attendance on ANY meeting — including church-level ones they
+    // cannot manage. canManageMeeting applies the row scope.
+    const [mtg] = await db.execute('SELECT id, group_id FROM meetings WHERE id = ?', [meetingId]);
+    if (!mtg.length) {
+      return res.status(404).json({ success: false, message: 'Kikao hakikupatikana.' });
+    }
+    if (!canManageMeeting(req.user, mtg[0])) return denied(res);
 
     const [existing] = await db.execute(
       `SELECT ma.*, u.full_name
@@ -1427,12 +1576,18 @@ exports.confirmAttendee = async (req, res, next) => {
 
 exports.confirmAll = async (req, res, next) => {
   try {
-    if (!ALL_MANAGERS.includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    if (!canManageVikao(req.user)) return denied(res);
 
     const meetingId = parseInt(req.params.id);
-    const now       = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+    // Same gap as confirmAttendee, over every attendee at once.
+    const [mtg] = await db.execute('SELECT id, group_id FROM meetings WHERE id = ?', [meetingId]);
+    if (!mtg.length) {
+      return res.status(404).json({ success: false, message: 'Kikao hakikupatikana.' });
+    }
+    if (!canManageMeeting(req.user, mtg[0])) return denied(res);
+
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     const [result] = await db.execute(
       `UPDATE meeting_attendees

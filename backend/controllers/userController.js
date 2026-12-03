@@ -1,86 +1,148 @@
+/**
+ * controllers/userController.js
+ * ─────────────────────────────
+ * Ref: BSS-KKKT-2026-003
+ *
+ * What changed in 003
+ * ───────────────────
+ * • Column sets are no longer two hard-coded strings. config/permissions.js
+ *   returns the column list for the caller's field tier, with ahadi_number
+ *   stripped for roles that may not see it (group_leader).
+ * • Row scoping is applied for every group-scoped role, not just
+ *   group_leader. Elders were previously unscoped on GET /users/:id and
+ *   received the full pastor column set for any member in the parish.
+ * • Dependant reads and writes now verify ownership. getDependants and
+ *   addDependant took the member id straight from the URL, so any
+ *   logged-in member could read or write another member's dependants.
+ * • marital_status accepts 'Anaishi na mtu' (added by migration 002).
+ *   push() was silently dropping it, so the cohabiting branch saved
+ *   nothing and reported success.
+ * • The sacrament and membership fields from migration 002 are now in the
+ *   update whitelist: is_baptized, is_confirmed, member_since,
+ *   baptism_date, confirmation_date, takes_communion, ahadi_number.
+ * • role and department are validated against the real role list, and
+ *   only a super_admin may change them. Previously any pastor could write
+ *   an arbitrary string into role, locking that user out of every check.
+ */
+
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 
+const {
+  ROLES,
+  ROLE_LIST,
+  DEPARTMENT_LIST,
+  MODULES,
+  can,
+  memberView,
+  memberColumns,
+} = require('../config/permissions');
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-/**
- * Columns visible to pastor (full profile).
- * No SQL comments inside this string — they break MySQL when interpolated.
- * Excludes `slp` — removed per BSS-KKKT-2026-001 review.
- */
-const PASTOR_COLUMNS = `
-  u.id, u.full_name, u.email, u.role, u.phone,
-  u.avatar, u.profile_photo_url,
-  u.is_active, u.created_at,
-  u.gender, u.date_of_birth, u.place_of_birth, u.member_status,
-  u.marital_status, u.marriage_type, u.marriage_date, u.marriage_place,
-  u.spouse_name, u.spouse_phone, u.cohabiting_partner_name,
-  u.occupation, u.workplace, u.education, u.profession,
-  u.willing_to_volunteer,
-  u.jumuiya, u.block_no, u.area_name,
-  u.neighbour_member_name, u.neighbour_member_phone,
-  u.elder_name, u.elder_phone, u.previous_church,
-  u.baptism_date, u.confirmation_date, u.takes_communion,
-  u.cv_url,
-  g.name AS group_name
-`.trim();
+const GROUP_JOIN = 'FROM users u LEFT JOIN `groups` g ON u.group_id = g.id';
 
 /**
- * Reduced column set for elder / group_leader.
- * No SQL comments inside this string.
+ * Allowed values for ENUM fields — validated server-side to prevent bad data.
+ * marital_status mirrors the ENUM as it stands after migration 002.
  */
-const LEADER_COLUMNS = `
-  u.id, u.full_name, u.role, u.phone,
-  u.avatar, u.profile_photo_url,
-  u.is_active, u.created_at,
-  u.gender, u.member_status,
-  u.occupation, u.workplace,
-  u.jumuiya, u.block_no, u.area_name,
-  g.name AS group_name
-`.trim();
-
-// Allowed values for ENUM fields — validated server-side to prevent bad data
 const ALLOWED = {
   gender:         new Set(['Male', 'Female']),
   member_status:  new Set(['hai', 'amehamia', 'amefariki']),
   marital_status: new Set([
     'Ameoa', 'Hajaoa', 'Ameolewa', 'Hajaolewa',
     'Mjane', 'Mgane', 'Talikiwa', 'Tengana',
+    'Anaishi na mtu',
   ]),
   marriage_type:  new Set(['Kikristo', 'Siya Kikristo']),
+  role:           new Set(ROLE_LIST),
+  department:     new Set(DEPARTMENT_LIST),
 };
+
+// TINYINT(1) columns the profile screen sends as Ndio / Hapana.
+const BOOLEAN_FIELDS = new Set([
+  'is_baptized', 'is_confirmed', 'takes_communion', 'willing_to_volunteer',
+]);
 
 /**
  * Append a field/value pair to a dynamic UPDATE builder only when the value
  * is present and (for ENUMs) is a valid option.
+ *
+ * Booleans are normalised rather than dropped: the screen may send true,
+ * 'true', 1 or '1', and a raw 'true' string lands in TINYINT(1) as 0.
  */
 function push(fields, params, column, value, allowedSet = null) {
   if (value === undefined) return;
+
   if (allowedSet && !allowedSet.has(value)) return;
+
+  let out = value;
+  if (BOOLEAN_FIELDS.has(column) && value !== null) {
+    if (value === true  || value === 1 || value === '1' || value === 'true')  out = 1;
+    else if (value === false || value === 0 || value === '0' || value === 'false') out = 0;
+    else return;
+  }
+
   fields.push(`${column} = ?`);
-  params.push(value);
+  params.push(out);
 }
 
+/**
+ * Resolve whether the caller may touch one specific member row, honouring
+ * the row scope of their grant. Returns the caller's member view alongside,
+ * so handlers do not have to look it up twice.
+ */
+async function reachMember(user, targetId, action = 'read') {
+  const view = memberView(user);
+
+  const need = { read: 'canRead', write: 'canWrite', delete: 'canDelete' }[action];
+  if (!need || !view[need]) return { ok: false, view };
+
+  if (view.scope === 'own') {
+    return { ok: user.id === targetId, view };
+  }
+
+  if (view.scope === 'group') {
+    const [rows] = await db.execute('SELECT group_id FROM users WHERE id = ?', [targetId]);
+    if (rows.length === 0) return { ok: false, notFound: true, view };
+    // A caller with no group of their own reaches nobody.
+    if (user.groupId == null) return { ok: false, view };
+    return { ok: rows[0].group_id === user.groupId, view };
+  }
+
+  return { ok: true, view };   // scope 'all'
+}
+
+const denied = (res) =>
+  res.status(403).json({ success: false, message: 'Access denied.' });
 
 // ─── Users ──────────────────────────────────────────────────────────────────
 
 exports.getUsers = async (req, res, next) => {
   try {
-    const { role, groupId } = req.user;
+    const view = memberView(req.user);
+    if (!view.canRead) return denied(res);
+
+    const columns = memberColumns(req.user);
     let sql, params = [];
 
-    if (role === 'pastor') {
-      sql = `SELECT ${PASTOR_COLUMNS}
-             FROM users u LEFT JOIN \`groups\` g ON u.group_id = g.id
-             ORDER BY u.created_at DESC`;
-    } else if (['elder', 'group_leader'].includes(role)) {
-      sql = `SELECT ${LEADER_COLUMNS}
-             FROM users u LEFT JOIN \`groups\` g ON u.group_id = g.id
+    if (view.scope === 'own') {
+      sql = `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN} WHERE u.id = ?`;
+      params = [req.user.id];
+
+    } else if (view.scope === 'group') {
+      if (req.user.groupId == null) {
+        // No group assigned — an empty list, not the whole parish.
+        return res.json({ success: true, data: [] });
+      }
+      sql = `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN}
              WHERE u.group_id = ?
              ORDER BY u.created_at DESC`;
-      params = [groupId];
+      params = [req.user.groupId];
+
     } else {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+      sql = `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN}
+             ORDER BY u.created_at DESC`;
     }
 
     const [rows] = await db.execute(sql, params);
@@ -91,85 +153,153 @@ exports.getUsers = async (req, res, next) => {
 
 exports.getUser = async (req, res, next) => {
   try {
-    const { role, id: callerId, groupId } = req.user;
     const targetId = parseInt(req.params.id, 10);
+    if (Number.isNaN(targetId))
+      return res.status(400).json({ success: false, message: 'Invalid user id.' });
 
-    // Members may only fetch their own profile
-    if (role === 'member' && callerId !== targetId) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    const { ok, notFound } = await reachMember(req.user, targetId, 'read');
+    if (notFound)
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    if (!ok) return denied(res);
+
+    // A member viewing their own record sees everything; everyone else is
+    // capped at their field tier. This is the leak that let elders read the
+    // full profile of any member in the parish.
+    const own = req.user.id === targetId;
+    const columns = own
+      ? memberColumns({ ...req.user, role: ROLES.MEMBER, department: null })
+      : memberColumns(req.user);
 
     const [rows] = await db.execute(
-      `SELECT ${PASTOR_COLUMNS},
-              u.group_id,
-              g.type AS group_type
-       FROM users u LEFT JOIN \`groups\` g ON u.group_id = g.id
-       WHERE u.id = ?`,
+      `SELECT ${columns}, g.name AS group_name, g.type AS group_type
+       ${GROUP_JOIN} WHERE u.id = ?`,
       [targetId]
     );
 
     if (rows.length === 0)
       return res.status(404).json({ success: false, message: 'User not found.' });
 
-    const user = rows[0];
-
-    if (role === 'group_leader' && user.group_id !== groupId)
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-
-    delete user.group_id;
-
-    res.json({ success: true, data: user });
+    res.json({ success: true, data: rows[0] });
   } catch (err) { next(err); }
 };
 
+
 exports.updateUser = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    const targetId = parseInt(req.params.id);
+    const targetId = parseInt(req.params.id, 10);
+    if (Number.isNaN(targetId))
+      return res.status(400).json({ success: false, message: 'Invalid user id.' });
 
-    if (role !== 'pastor' && req.user.id !== targetId)
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    // Row visibility and field writability are separate questions. The
+    // finance roles may write a pledge number onto a member whose record
+    // they may otherwise only READ — ahadi_number sits on the users table
+    // but is not theirs to rename or re-house. So: resolve the row at read
+    // level, then gate each field group on its own grant.
+    const view            = memberView(req.user);
+    const canWriteProfile = view.canWrite;
+    const canWriteAhadi   = can(req.user, MODULES.AHADI_NUMBER, 'write');
+
+    if (!canWriteProfile && !canWriteAhadi) return denied(res);
+
+    const { ok, notFound } = await reachMember(req.user, targetId, 'read');
+    if (notFound)
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    if (!ok) return denied(res);
 
     const body = req.body;
     const fields = [], params = [];
 
-    push(fields, params, 'full_name', body.full_name);
-    push(fields, params, 'phone',     body.phone);
+    if (canWriteProfile) {
+      push(fields, params, 'full_name', body.full_name);
+      push(fields, params, 'phone',     body.phone);
+      push(fields, params, 'email',     body.email);
 
-    push(fields, params, 'gender',         body.gender,         ALLOWED.gender);
-    push(fields, params, 'date_of_birth',  body.date_of_birth);
-    push(fields, params, 'place_of_birth', body.place_of_birth);
+      push(fields, params, 'gender',         body.gender,         ALLOWED.gender);
+      push(fields, params, 'date_of_birth',  body.date_of_birth);
+      push(fields, params, 'place_of_birth', body.place_of_birth);
 
-    push(fields, params, 'marital_status',         body.marital_status,         ALLOWED.marital_status);
-    push(fields, params, 'marriage_type',           body.marriage_type,           ALLOWED.marriage_type);
-    push(fields, params, 'marriage_date',           body.marriage_date);
-    push(fields, params, 'marriage_place',          body.marriage_place);
-    push(fields, params, 'spouse_name',             body.spouse_name);
-    push(fields, params, 'spouse_phone',            body.spouse_phone);
-    push(fields, params, 'cohabiting_partner_name', body.cohabiting_partner_name);
+      push(fields, params, 'marital_status',          body.marital_status, ALLOWED.marital_status);
+      push(fields, params, 'marriage_type',           body.marriage_type,  ALLOWED.marriage_type);
+      push(fields, params, 'marriage_date',           body.marriage_date);
+      push(fields, params, 'marriage_place',          body.marriage_place);
+      push(fields, params, 'spouse_name',             body.spouse_name);
+      push(fields, params, 'spouse_phone',            body.spouse_phone);
+      push(fields, params, 'cohabiting_partner_name', body.cohabiting_partner_name);
 
-    push(fields, params, 'occupation',           body.occupation);
-    push(fields, params, 'workplace',            body.workplace);
-    push(fields, params, 'education',            body.education);
-    push(fields, params, 'profession',           body.profession);
-    push(fields, params, 'willing_to_volunteer', body.willing_to_volunteer);
+      push(fields, params, 'occupation',           body.occupation);
+      push(fields, params, 'workplace',            body.workplace);
+      push(fields, params, 'education',            body.education);
+      push(fields, params, 'profession',           body.profession);
+      push(fields, params, 'willing_to_volunteer', body.willing_to_volunteer);
 
-    push(fields, params, 'jumuiya',                body.jumuiya);
-    push(fields, params, 'block_no',               body.block_no);
-    push(fields, params, 'area_name',              body.area_name);
-    push(fields, params, 'neighbour_member_name',  body.neighbour_member_name);
-    push(fields, params, 'neighbour_member_phone', body.neighbour_member_phone);
-    push(fields, params, 'elder_name',             body.elder_name);
-    push(fields, params, 'elder_phone',            body.elder_phone);
-    push(fields, params, 'previous_church',        body.previous_church);
-    push(fields, params, 'profile_photo_url', body.profile_photo_url);
-    push(fields, params, 'cv_url',            body.cv_url);
+      push(fields, params, 'jumuiya',                body.jumuiya);
+      push(fields, params, 'block_no',               body.block_no);
+      push(fields, params, 'area_name',              body.area_name);
+      push(fields, params, 'neighbour_member_name',  body.neighbour_member_name);
+      push(fields, params, 'neighbour_member_phone', body.neighbour_member_phone);
+      push(fields, params, 'elder_name',             body.elder_name);
+      push(fields, params, 'elder_phone',            body.elder_phone);
+      push(fields, params, 'previous_church',        body.previous_church);
+      push(fields, params, 'profile_photo_url',      body.profile_photo_url);
+      push(fields, params, 'cv_url',                 body.cv_url);
 
-    if (role === 'pastor') {
-      push(fields, params, 'role',          body.role);
-      push(fields, params, 'group_id',      body.group_id);
+      // ── Sacraments (migration 002) — Ndio / Hapana plus optional date ──
+      push(fields, params, 'is_baptized',       body.is_baptized);
+      push(fields, params, 'baptism_date',      body.baptism_date);
+      push(fields, params, 'is_confirmed',      body.is_confirmed);
+      push(fields, params, 'confirmation_date', body.confirmation_date);
+      push(fields, params, 'takes_communion',   body.takes_communion);
+      push(fields, params, 'member_since',      body.member_since);
+    }   // end canWriteProfile
+
+    // ── Pledge number — issued by the finance roles, not by the member ──
+    // Deliberately outside the block above: a Fedha admin writes this one
+    // field and nothing else on the record.
+    if (canWriteAhadi) {
+      push(fields, params, 'ahadi_number', body.ahadi_number);
+    }
+
+    // ── Membership status — administrative, never self-service ──
+    if (can(req.user, MODULES.TEHAMA, 'manage') || req.user.role === ROLES.SUPER_ADMIN) {
       push(fields, params, 'is_active',     body.is_active);
       push(fields, params, 'member_status', body.member_status, ALLOWED.member_status);
+      push(fields, params, 'group_id',      body.group_id);
+    }
+
+    // ── Role and department — super_admin only ──
+    // Deliberately not granted to admin:tehama: a role you can edit is a
+    // role you can escalate, and ICT holding that key defeats the point of
+    // separating Fedha from Milki in the first place.
+    if (req.user.role === ROLES.SUPER_ADMIN) {
+      if (body.role !== undefined && !ALLOWED.role.has(body.role)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid role. Allowed: ${ROLE_LIST.join(', ')}`,
+        });
+      }
+      if (body.department !== undefined &&
+          body.department !== null &&
+          !ALLOWED.department.has(body.department)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid department. Allowed: ${DEPARTMENT_LIST.join(', ')}`,
+        });
+      }
+      // An admin without a department is denied everything, so refuse the
+      // combination outright rather than creating a dead account.
+      const nextRole = body.role !== undefined ? body.role : null;
+      if (nextRole === ROLES.ADMIN && !body.department) {
+        return res.status(400).json({
+          success: false,
+          message: "Role 'admin' requires a department.",
+        });
+      }
+
+      push(fields, params, 'role', body.role, ALLOWED.role);
+      if (body.department !== undefined) {
+        fields.push('department = ?');
+        params.push(body.department || null);
+      }
     }
 
     if (fields.length === 0)
@@ -178,22 +308,48 @@ exports.updateUser = async (req, res, next) => {
     params.push(targetId);
     await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
 
-const [rows] = await db.execute(
-  `SELECT ${PASTOR_COLUMNS}, u.group_id
-   FROM users u LEFT JOIN \`groups\` g ON u.group_id = g.id
-   WHERE u.id = ?`,
-  [targetId]
-);
+    // Echo back at the caller's own field tier, not the full profile.
+    const own = req.user.id === targetId;
+    const columns = own
+      ? memberColumns({ ...req.user, role: ROLES.MEMBER, department: null })
+      : memberColumns(req.user);
+
+    const [rows] = await db.execute(
+      `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN} WHERE u.id = ?`,
+      [targetId]
+    );
+
     res.json({ success: true, data: rows[0], message: 'User updated.' });
-  } catch (err) { next(err); }
+  } catch (err) {
+    // 1062 = duplicate key — almost always a reused ahadi_number
+    if (err.errno === 1062) {
+      return res.status(409).json({
+        success: false,
+        message: 'That pledge number (namba ya ahadi) is already in use.',
+      });
+    }
+    next(err);
+  }
 };
+
 
 exports.deleteUser = async (req, res, next) => {
   try {
-    if (req.user.role !== 'pastor')
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    if (req.user.role !== ROLES.SUPER_ADMIN) return denied(res);
 
-    const [result] = await db.execute('DELETE FROM users WHERE id = ?', [req.params.id]);
+    const targetId = parseInt(req.params.id, 10);
+    if (Number.isNaN(targetId))
+      return res.status(400).json({ success: false, message: 'Invalid user id.' });
+
+    // Deleting yourself leaves the parish with one fewer Super Admin and
+    // possibly none at all.
+    if (targetId === req.user.id)
+      return res.status(400).json({
+        success: false,
+        message: 'You cannot delete your own account.',
+      });
+
+    const [result] = await db.execute('DELETE FROM users WHERE id = ?', [targetId]);
     if (result.affectedRows === 0)
       return res.status(404).json({ success: false, message: 'User not found.' });
 
@@ -201,175 +357,183 @@ exports.deleteUser = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// ─── GET /api/users/stats  (pastor only) ─────────────────────────────────────
-// Drop-in replacement for the existing exports.getStats in userController.js.
-//
-// Added fields (all new DB queries run in parallel via Promise.all):
-//   men              — active users with gender = 'Male'
-//   women            — active users with gender = 'Female'
-//   youth            — active users aged 15–35 (date_of_birth present)
-//   children         — active users aged < 15
-//   elders           — active users aged > 60
-//   activeContracts  — rows in project_contracts where status = 'active'
-//   activeProjects   — rows in projects where status = 'active'
-//
-// Existing fields preserved unchanged:
-//   totalMembers, activeMembers, totalGroups,
-//   recentAnnouncements, transferredMembers, deceasedMembers
+// ─── GET /api/users/stats ────────────────────────────────────────────────────
+// Counts only, no personal data, so this is open to any role that may read
+// member records at all. Finance and project tiles are added only for roles
+// that may read those modules — the dashboard shapes itself to the caller
+// rather than the client hiding tiles it was still sent.
 
 exports.getStats = async (req, res, next) => {
   try {
-    if (req.user.role !== 'pastor')
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    const view = memberView(req.user);
+    const seesProjects = can(req.user, MODULES.MIRADI, 'read');
+    const seesContracts = can(req.user, MODULES.MIKATABA, 'read');
 
-    // Run all queries concurrently — none depend on each other
-    const [
-      [totalRow],
-      [activeRow],
-      [groupsRow],
-      [annRow],
-      [transferredRow],
-      [deceasedRow],
-      [menRow],
-      [womenRow],
-      [youthRow],
-      [childrenRow],
-      [eldersRow],
-      [contractsRow],
-      [projectsRow],
-    ] = await Promise.all([
+    if (!view.canRead && !seesProjects && !seesContracts) return denied(res);
 
-      // ── existing ──────────────────────────────────────────────────────────
-      db.execute('SELECT COUNT(*) AS count FROM users'),
-      db.execute('SELECT COUNT(*) AS count FROM users WHERE is_active = 1'),
+    // Members see their own record, not parish-wide counts.
+    if (view.scope === 'own') return denied(res);
+
+    const groupScoped = view.scope === 'group' && req.user.groupId != null;
+    const scopeParams = groupScoped ? [req.user.groupId] : [];
+
+    const countUsers = (extra = '', params = []) => {
+      const clauses = [groupScoped ? 'u.group_id = ?' : null, extra || null]
+        .filter(Boolean);
+      const sql = `SELECT COUNT(*) AS count FROM users u${
+        clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''
+      }`;
+      return db.execute(sql, [...scopeParams, ...params]);
+    };
+
+    const queries = [
+      countUsers(),
+      countUsers('u.is_active = 1'),
       db.execute('SELECT COUNT(*) AS count FROM `groups`'),
       db.execute(
         'SELECT COUNT(*) AS count FROM announcements WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)'
       ),
-      db.execute("SELECT COUNT(*) AS count FROM users WHERE member_status = 'amehamia'"),
-      db.execute("SELECT COUNT(*) AS count FROM users WHERE member_status = 'amefariki'"),
+      countUsers("u.member_status = 'amehamia'"),
+      countUsers("u.member_status = 'amefariki'"),
 
-      // ── gender (active members only) ──────────────────────────────────────
-      db.execute(
-        "SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND gender = 'Male'"
+      // ── gender (active members only) ──
+      countUsers("u.is_active = 1 AND u.gender = 'Male'"),
+      countUsers("u.is_active = 1 AND u.gender = 'Female'"),
+
+      // ── age groups (active, date_of_birth present) ──
+      countUsers(
+        "u.is_active = 1 AND u.date_of_birth IS NOT NULL AND TIMESTAMPDIFF(YEAR, u.date_of_birth, CURDATE()) BETWEEN 15 AND 35"
       ),
-      db.execute(
-        "SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND gender = 'Female'"
+      countUsers(
+        "u.is_active = 1 AND u.date_of_birth IS NOT NULL AND TIMESTAMPDIFF(YEAR, u.date_of_birth, CURDATE()) < 15"
+      ),
+      countUsers(
+        "u.is_active = 1 AND u.date_of_birth IS NOT NULL AND TIMESTAMPDIFF(YEAR, u.date_of_birth, CURDATE()) > 60"
       ),
 
-      // ── age groups (active, date_of_birth present) ────────────────────────
-      // Youth: 15–35 inclusive
-      db.execute(`
-        SELECT COUNT(*) AS count
-        FROM users
-        WHERE is_active = 1
-          AND date_of_birth IS NOT NULL
-          AND TIMESTAMPDIFF(YEAR, date_of_birth, CURDATE()) BETWEEN 15 AND 35
-      `),
-      // Children: under 15
-      db.execute(`
-        SELECT COUNT(*) AS count
-        FROM users
-        WHERE is_active = 1
-          AND date_of_birth IS NOT NULL
-          AND TIMESTAMPDIFF(YEAR, date_of_birth, CURDATE()) < 15
-      `),
-      // Elders: over 60
-      db.execute(`
-        SELECT COUNT(*) AS count
-        FROM users
-        WHERE is_active = 1
-          AND date_of_birth IS NOT NULL
-          AND TIMESTAMPDIFF(YEAR, date_of_birth, CURDATE()) > 60
-      `),
+      // ── sacraments answered (migration 002) ──
+      countUsers('u.is_baptized IS NOT NULL'),
+      countUsers('u.is_confirmed IS NOT NULL'),
+    ];
 
-      // ── projects (safe: returns [[{count:0}]] if table missing) ──────────
-      db.execute(
-        "SELECT COUNT(*) AS count FROM project_contracts WHERE status = 'active'"
-      ).catch(() => [[{ count: 0 }]]),
-      db.execute(
-        "SELECT COUNT(*) AS count FROM projects WHERE status = 'active'"
-      ).catch(() => [[{ count: 0 }]]),
-    ]);
+    // Tables may not exist yet — a missing module must not 500 the dashboard.
+    const zero = [[{ count: 0 }]];
+    queries.push(
+      seesContracts
+        ? db.execute("SELECT COUNT(*) AS count FROM project_contracts WHERE status = 'active'").catch(() => zero)
+        : Promise.resolve(zero)
+    );
+    queries.push(
+      seesProjects
+        ? db.execute("SELECT COUNT(*) AS count FROM projects WHERE status = 'active'").catch(() => zero)
+        : Promise.resolve(zero)
+    );
 
-    res.json({
-      success: true,
-      data: {
-        // ── existing fields (unchanged) ──────────────────────────────────
-        totalMembers:        totalRow[0].count,
-        activeMembers:       activeRow[0].count,
-        totalGroups:         groupsRow[0].count,
-        recentAnnouncements: annRow[0].count,
-        transferredMembers:  transferredRow[0].count,
-        deceasedMembers:     deceasedRow[0].count,
+    const [
+      [totalRow], [activeRow], [groupsRow], [annRow],
+      [transferredRow], [deceasedRow],
+      [menRow], [womenRow],
+      [youthRow], [childrenRow], [eldersRow],
+      [baptizedRow], [confirmedRow],
+      [contractsRow], [projectsRow],
+    ] = await Promise.all(queries);
 
-        // ── gender ───────────────────────────────────────────────────────
-        men:   menRow[0].count,
-        women: womenRow[0].count,
+    const data = {
+      scope: groupScoped ? 'group' : 'parish',
 
-        // ── age groups ───────────────────────────────────────────────────
-        youth:    youthRow[0].count,
-        children: childrenRow[0].count,
-        elders:   eldersRow[0].count,
+      totalMembers:        totalRow[0].count,
+      activeMembers:       activeRow[0].count,
+      totalGroups:         groupsRow[0].count,
+      recentAnnouncements: annRow[0].count,
+      transferredMembers:  transferredRow[0].count,
+      deceasedMembers:     deceasedRow[0].count,
 
-        // ── projects ─────────────────────────────────────────────────────
-        activeContracts: contractsRow[0].count,
-        activeProjects:  projectsRow[0].count,
-      },
-    });
+      men:   menRow[0].count,
+      women: womenRow[0].count,
+
+      youth:    youthRow[0].count,
+      children: childrenRow[0].count,
+      elders:   eldersRow[0].count,
+
+      baptismAnswered:      baptizedRow[0].count,
+      confirmationAnswered: confirmedRow[0].count,
+    };
+
+    if (seesContracts) data.activeContracts = contractsRow[0].count;
+    if (seesProjects)  data.activeProjects  = projectsRow[0].count;
+
+    res.json({ success: true, data });
   } catch (err) { next(err); }
 };
 
 // ─── Dependants (Feature 5) ──────────────────────────────────────────────────
+// Every handler here resolves the parent member through reachMember first.
+// getDependants and addDependant previously used req.params.id unchecked,
+// so any logged-in member could read or write another member's dependants.
 
-exports.getDependants = async (req, res) => {
+exports.getDependants = async (req, res, next) => {
   try {
+    const memberId = parseInt(req.params.id, 10);
+    if (Number.isNaN(memberId))
+      return res.status(400).json({ success: false, message: 'Invalid member id.' });
+
+    const { ok, notFound } = await reachMember(req.user, memberId, 'read');
+    if (notFound)
+      return res.status(404).json({ success: false, message: 'Member not found.' });
+    if (!ok) return denied(res);
+
     const [rows] = await db.execute(
-      'SELECT * FROM member_dependants WHERE member_id = ? ORDER BY id ASC',
-      [req.params.id]
+      `SELECT id, member_id, full_name, relationship, date_of_birth, created_at
+         FROM member_dependants
+        WHERE member_id = ?
+        ORDER BY date_of_birth IS NULL, date_of_birth ASC, id ASC`,
+      [memberId]
     );
     res.json({ success: true, data: rows });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
+  } catch (err) { next(err); }
 };
 
-exports.addDependant = async (req, res) => {
+exports.addDependant = async (req, res, next) => {
   try {
+    const memberId = parseInt(req.params.id, 10);
+    if (Number.isNaN(memberId))
+      return res.status(400).json({ success: false, message: 'Invalid member id.' });
+
+    const { ok, notFound } = await reachMember(req.user, memberId, 'write');
+    if (notFound)
+      return res.status(404).json({ success: false, message: 'Member not found.' });
+    if (!ok) return denied(res);
+
     const { full_name, relationship, date_of_birth } = req.body;
+    if (!full_name || !String(full_name).trim())
+      return res.status(400).json({ success: false, message: 'Full name is required.' });
+
     const [result] = await db.execute(
-      'INSERT INTO member_dependants (member_id, full_name, relationship, date_of_birth) VALUES (?, ?, ?, ?)',
-      [req.params.id, full_name, relationship, date_of_birth || null]
+      `INSERT INTO member_dependants (member_id, full_name, relationship, date_of_birth)
+       VALUES (?, ?, ?, ?)`,
+      [memberId, String(full_name).trim(), relationship || null, date_of_birth || null]
     );
+
     const [rows] = await db.execute(
-      'SELECT * FROM member_dependants WHERE id = ?',
+      `SELECT id, member_id, full_name, relationship, date_of_birth, created_at
+         FROM member_dependants WHERE id = ?`,
       [result.insertId]
     );
     res.status(201).json({ success: true, data: rows[0] });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
+  } catch (err) { next(err); }
 };
 
-exports.removeDependant = async (req, res) => {
-  try {
-    await db.execute(
-      'DELETE FROM member_dependants WHERE id = ? AND member_id = ?',
-      [req.params.depId, req.params.id]
-    );
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-};
 exports.updateDependant = async (req, res, next) => {
   try {
-    const { role, id: userId } = req.user;
-    const memberId = parseInt(req.params.id);
-    const depId    = parseInt(req.params.depId);
+    const memberId = parseInt(req.params.id, 10);
+    const depId    = parseInt(req.params.depId, 10);
+    if (Number.isNaN(memberId) || Number.isNaN(depId))
+      return res.status(400).json({ success: false, message: 'Invalid id.' });
 
-    if (role !== 'pastor' && userId !== memberId)
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    const { ok, notFound } = await reachMember(req.user, memberId, 'write');
+    if (notFound)
+      return res.status(404).json({ success: false, message: 'Member not found.' });
+    if (!ok) return denied(res);
 
     const [dep] = await db.execute(
       'SELECT id FROM member_dependants WHERE id = ? AND member_id = ?',
@@ -394,7 +558,8 @@ exports.updateDependant = async (req, res, next) => {
     );
 
     const [rows] = await db.execute(
-      'SELECT id, full_name, date_of_birth, relationship, created_at FROM member_dependants WHERE id = ?',
+      `SELECT id, member_id, full_name, relationship, date_of_birth, created_at
+         FROM member_dependants WHERE id = ?`,
       [depId]
     );
     res.json({ success: true, data: rows[0], message: 'Dependant updated.' });
@@ -403,13 +568,17 @@ exports.updateDependant = async (req, res, next) => {
 
 exports.deleteDependant = async (req, res, next) => {
   try {
-    const { role, id: userId } = req.user;
-    const memberId = parseInt(req.params.id);
-    const depId    = parseInt(req.params.depId);
+    const memberId = parseInt(req.params.id, 10);
+    const depId    = parseInt(req.params.depId, 10);
+    if (Number.isNaN(memberId) || Number.isNaN(depId))
+      return res.status(400).json({ success: false, message: 'Invalid id.' });
 
-    // Members may delete their own dependants; pastors may delete anyone's
-    if (role !== 'pastor' && userId !== memberId)
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    // Members may delete their own dependants; super_admin anyone's. This is
+    // what the route comment always said; the route itself said pastor only.
+    const { ok, notFound } = await reachMember(req.user, memberId, 'write');
+    if (notFound)
+      return res.status(404).json({ success: false, message: 'Member not found.' });
+    if (!ok) return denied(res);
 
     const [result] = await db.execute(
       'DELETE FROM member_dependants WHERE id = ? AND member_id = ?',
@@ -422,27 +591,36 @@ exports.deleteDependant = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// ── Add this to the bottom of userController.js ──────────────────────────────
-// Requires: const bcrypt = require('bcryptjs');  ← already at the top of your file
+// Retained for backward compatibility with any client still calling the
+// older endpoint name. Delegates to deleteDependant.
+exports.removeDependant = exports.deleteDependant;
+
+// ─── Password ────────────────────────────────────────────────────────────────
 
 exports.changePassword = async (req, res, next) => {
   try {
-    const { role, id: callerId } = req.user;
-    const targetId = parseInt(req.params.id);
+    const callerId = req.user.id;
+    const targetId = parseInt(req.params.id, 10);
+    if (Number.isNaN(targetId))
+      return res.status(400).json({ success: false, message: 'Invalid user id.' });
 
-    // Members may only change their own password
-    if (role !== 'pastor' && callerId !== targetId)
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    const isSelf  = callerId === targetId;
+    const isSuper = req.user.role === ROLES.SUPER_ADMIN;
+
+    // Everyone may change their own password. Only a super_admin may reset
+    // someone else's. The old route allowed 'pastor' and 'member' only,
+    // which locked elders, group leaders and all staff roles out of
+    // changing even their own.
+    if (!isSelf && !isSuper) return denied(res);
 
     const { current_password, new_password } = req.body;
 
-    if (!new_password || new_password.length < 8)
+    if (!new_password || String(new_password).length < 8)
       return res.status(400).json({
         success: false,
         message: 'New password must be at least 8 characters.',
       });
 
-    // Fetch current hash
     const [rows] = await db.execute(
       'SELECT password FROM users WHERE id = ?',
       [targetId]
@@ -450,8 +628,9 @@ exports.changePassword = async (req, res, next) => {
     if (rows.length === 0)
       return res.status(404).json({ success: false, message: 'User not found.' });
 
-    // Pastors resetting another user's password skip the current-password check
-    if (role !== 'pastor' || callerId === targetId) {
+    // Changing your own password always requires the current one — including
+    // for a super_admin. Only resetting someone else's skips the check.
+    if (isSelf) {
       if (!current_password)
         return res.status(400).json({
           success: false,

@@ -1,5 +1,25 @@
+/**
+ * routes/users.js
+ * ───────────────
+ * Ref: BSS-KKKT-2026-003
+ *
+ * Guards are stated as what the route touches (requirePermission /
+ * requireMemberAccess) rather than as a list of who happens to be allowed
+ * today. Adding a role now means one line in config/permissions.js, not an
+ * edit to every route file.
+ *
+ * Row and field scoping still happen in the controller — it is the only
+ * layer that knows the target id. The middleware is the coarse gate.
+ */
+
 const router = require('express').Router();
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
+const {
+  requireMemberAccess,
+  requireSuperAdmin,
+  blockReadOnly,
+} = require('../middleware/permissions');
+
 const {
   // Users
   getUsers,
@@ -18,25 +38,54 @@ const {
 router.use(authenticate);
 
 // ── Stats ────────────────────────────────────────────────────────────────────
-// Role check is also enforced inside the controller, but kept here too so the
-// middleware rejects unauthorized requests before they hit the DB.
-router.get('/stats', authorize('pastor'), getStats);
+// Counts only, no personal data. The controller decides which tiles the
+// caller gets and whether they are parish-wide or scoped to one jumuiya.
+router.get('/stats', requireMemberAccess('read'), getStats);
 
 // ── Users ────────────────────────────────────────────────────────────────────
-router.get('/',     authorize('pastor', 'elder', 'group_leader'), getUsers);
-router.get('/:id',  authorize('pastor', 'elder', 'group_leader','member'), getUser);
-router.put('/:id',  authorize('pastor', 'elder', 'group_leader', 'member'), updateUser);
-router.delete('/:id', authorize('pastor'), deleteUser);
+router.get('/',    requireMemberAccess('read'),  getUsers);
+router.get('/:id', requireMemberAccess('read'),  getUser);
 
-router.put('/:id/password',   authorize('pastor', 'member'), changePassword);
+router.put('/:id',
+  blockReadOnly,
+  requireMemberAccess('write'),
+  updateUser);
+
+// Super Admin only — enforced in the controller, which also refuses
+// self-deletion so the parish cannot be left without a Super Admin.
+router.delete('/:id',
+  blockReadOnly,
+  requireSuperAdmin,
+  deleteUser);
+
+// ── Password ─────────────────────────────────────────────────────────────────
+// Every authenticated role may change their OWN password; the controller
+// enforces self-or-super_admin. No role list here: the previous
+// authorize('pastor','member') locked elders, group leaders and every staff
+// role out of changing even their own password.
+router.put('/:id/password', blockReadOnly, changePassword);
 
 // ── Dependants ───────────────────────────────────────────────────────────────
-// pastor  → full access
-// elder / group_leader → read only (getDependants enforces group scope)
-// member  → may read and manage their own dependants
-router.get('/:id/dependants',           authorize('pastor', 'elder', 'group_leader', 'member'), getDependants);
-router.post('/:id/dependants',          authorize('pastor', 'member'), addDependant);
-router.patch('/:id/dependants/:depId',  authorize('pastor', 'member'), updateDependant);
-router.delete('/:id/dependants/:depId', authorize('pastor'), deleteDependant);
+// All four handlers resolve the parent member through reachMember(), so a
+// member reaches only their own dependants, a group-scoped role only their
+// jumuiya's, and a Super Admin everyone's.
+router.get('/:id/dependants',
+  requireMemberAccess('read'),
+  getDependants);
+
+router.post('/:id/dependants',
+  blockReadOnly,
+  requireMemberAccess('write'),
+  addDependant);
+
+router.patch('/:id/dependants/:depId',
+  blockReadOnly,
+  requireMemberAccess('write'),
+  updateDependant);
+
+router.delete('/:id/dependants/:depId',
+  blockReadOnly,
+  requireMemberAccess('write'),
+  deleteDependant);
 
 module.exports = router;

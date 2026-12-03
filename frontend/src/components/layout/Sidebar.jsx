@@ -2,21 +2,30 @@
 import { useAuth } from '../../hooks/useAuth';
 import { useTranslation } from '../../lib/i18n';
 import { useSidebarCounts } from '../../hooks/useSidebarCounts';
-import {
-  canManageMembers, canManageGroups, canBroadcast,
-  canManageContent, canManageSocialMedia,
-} from '../../lib/auth';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { roleLabel } from '../../lib/permissions';
 
-// ─── Role labels ──────────────────────────────────────────────────────────────
-const ROLE_LABELS = {
-  pastor:       { en: 'Pastor',       sw: 'Mchungaji' },
-  elder:        { en: 'Elder',        sw: 'Mzee'      },
-  group_leader: { en: 'Group Leader', sw: 'Kiongozi'  },
-  member:       { en: 'Member',       sw: 'Msharika'  },
-};
+/**
+ * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
+ * The role-list helpers from lib/auth (canManageMembers, canManageGroups,
+ * canBroadcast, canManageContent, canManageSocialMedia) are no longer
+ * imported. They test role NAMES, and after migration 003 no row holds
+ * 'pastor' — so every one of them returned false for the Mchungaji and the
+ * nav items they gated vanished.
+ *
+ * Gating now asks the grant the server resolved: access.can(module, action)
+ * and access.has(module), from useAuth(). See lib/permissions.js.
+ *
+ * ⚠ Those five helpers are now unused HERE but may still be imported
+ * elsewhere, where they are silently returning false. Grep for them and
+ * delete them from lib/auth once the last call site is converted.
+ */
+
+// Role and department labels live in lib/permissions.js, next to the access
+// helper, because the dashboard header needs the same strings. Two copies of
+// this map is how the first version ended up with four of the eleven roles.
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 const ICONS = {
@@ -273,25 +282,35 @@ function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMo
 
 // ─── Sidebar ──────────────────────────────────────────────────────────────────
 export default function Sidebar({ mobileOpen, onMobileClose }) {
-  const { user, logout, lang, switchLang } = useAuth();
+  const { user, logout, lang, switchLang, access } = useAuth();
   const { t } = useTranslation(lang);
   const pathname = usePathname();
 
-  // Hooks must run unconditionally, so this sits above the `!user` return.
-  const { counts } = useSidebarCounts({ enabled: !!user, pollMs: 60000 });
+  // ⚠ EVERY hook must sit above the `!user` return.
+  //
+  // useSidebarCounts was correctly placed, but useState and useEffect were
+  // added BELOW it further down the file. React counts hooks per render, so a
+  // render that returns early registers fewer than one that does not, and the
+  // next render throws "Rendered more hooks than during the previous render."
+  // It has not fired yet only because DashboardLayout refuses to mount this
+  // component until `user` is set — i.e. the guard that makes the bug latent
+  // is in a different file, and one refactor there turns it into a crash.
+  // grantKey refetches the badges when the resolved grant changes — useAuth
+  // restores a cached grant first and replaces it once /auth/me answers, and
+  // the counts endpoint returns different keys for different grants.
+  const { counts } = useSidebarCounts({
+    enabled:  !!user,
+    pollMs:   60000,
+    grantKey: access.key,
+  });
 
-  if (!user) return null;
-
-  const canManagePledges = (role) =>
-    ['pastor', 'elder', 'group_leader'].includes(role);
-
-  const canManageResolutions = (role) =>
-    ['pastor', 'elder'].includes(role);
-
-  const canManageProjects = (role) =>
-    role === 'pastor';
-
-  const navSections = [
+  // ── Nav gating ────────────────────────────────────────────────────────────
+  // Rebuilt when the grant or the counts change. Was: role-name lists, three
+  // of them inline. canManageProjects was `role === 'pastor'`, so after
+  // migration 003 the Projects item disappeared for everyone including the
+  // Mchungaji, and canManagePledges listed exactly the two roles the parish
+  // spec excludes from sadaka.
+  const navSections = useMemo(() => [
     {
       key: 'overview',
       labelEn: 'Overview', labelSw: 'Jumla',
@@ -304,8 +323,8 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
       key: 'people',
       labelEn: 'Parish Members', labelSw: 'Washarika',
       items: [
-        canManageMembers(user.role) && { href: '/dashboard/members',         labelEn: 'Members',          labelSw: 'Washarika',   icon: ICONS.members },
-        canManageMembers(user.role) && {
+        access.canReadMembers && { href: '/dashboard/members',         labelEn: 'Members',          labelSw: 'Washarika',   icon: ICONS.members },
+        access.can('usajili', 'write') && {
           href:    '/dashboard/pending-members',
           labelEn: 'Pending Approval',
           labelSw: 'Wanaosubiri',
@@ -315,7 +334,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleEn: 'awaiting approval',
           badgeTitleSw: 'wanaosubiri kuidhinishwa',
         },
-        canManageGroups(user.role)  && { href: '/dashboard/groups',          labelEn: 'Groups',           labelSw: 'Vikundi',     icon: ICONS.groups  },
+        access.canManageOthers && { href: '/dashboard/groups',          labelEn: 'Groups',           labelSw: 'Vikundi',     icon: ICONS.groups  },
       ].filter(Boolean),
     },
     {
@@ -346,7 +365,10 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
       key: 'church',
       labelEn: 'Parish', labelSw: 'Usharika',
       items: [
-        {
+        // Ungated until now, so roles with no vikao grant (mweka_hazina,
+        // mhasibu, auditor, the pastoral staff) saw this item and landed on
+        // a page where all four of its fetches 403.
+        access.has('vikao') && {
           href:    '/dashboard/meetings',
           labelEn: 'Meetings',
           labelSw: 'Vikao',
@@ -355,7 +377,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleEn: 'scheduled',
           badgeTitleSw: 'vilivyopangwa',
         },
-        canManageResolutions(user.role) && {
+        access.can('vikao', 'write') && {
           href:    '/dashboard/meetings/resolutions',
           labelEn: 'Open Resolutions',
           labelSw: 'Maazimio',
@@ -366,7 +388,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleEn: 'still open',
           badgeTitleSw: 'ambayo hayajakamilika',
         },
-        canManageProjects(user.role) && {
+        access.has('miradi') && {
           href:    '/dashboard/projects',
           labelEn: 'Projects and Assets',
           labelSw: 'Miradi na Mali',
@@ -378,7 +400,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
       key: 'finance',
       labelEn: 'Finance', labelSw: 'Fedha',
       items: [
-        canManagePledges(user.role) && {
+        access.can('sadaka', 'write') && {
           href:    '/dashboard/pledges',
           labelEn: 'Pledges',
           labelSw: 'Ahadi Washarika',
@@ -388,7 +410,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleEn: 'payments to confirm',
           badgeTitleSw: 'malipo yanayosubiri kuthibitishwa',
         },
-        {
+        access.has('sadaka') && {
           href:    '/dashboard/my-pledges',
           labelEn: 'My Pledges',
           labelSw: 'Ahadi Zangu',
@@ -400,9 +422,9 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
       key: 'it',
       labelEn: 'IT Desk', labelSw: 'Dawati la IT',
       items: [
-        canBroadcast(user.role)         && { href: '/dashboard/it',             labelEn: 'IT Dashboard',   labelSw: 'Dashibodi ya IT',    icon: ICONS.it     },
-        canManageContent(user.role)     && { href: '/dashboard/content-editor', labelEn: 'Content Editor', labelSw: 'Hariri Maudhui',     icon: ICONS.it     },
-        canManageSocialMedia(user.role) && { href: '/dashboard/youtube/trim',   labelEn: 'Trim Video',     labelSw: 'Kata Video YouTube', icon: ICONS.upload },
+        access.can('tehama', 'read')  && { href: '/dashboard/it',             labelEn: 'IT Dashboard',   labelSw: 'Dashibodi ya IT',    icon: ICONS.it     },
+        access.can('tehama', 'write') && { href: '/dashboard/content-editor', labelEn: 'Content Editor', labelSw: 'Hariri Maudhui',     icon: ICONS.it     },
+        access.can('tehama', 'write') && { href: '/dashboard/youtube/trim',   labelEn: 'Trim Video',     labelSw: 'Kata Video YouTube', icon: ICONS.upload },
       ].filter(Boolean),
     },
     {
@@ -412,34 +434,52 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
         { href: '/dashboard/forms', labelEn: 'Forms', labelSw: 'Fomu', icon: ICONS.forms },
       ],
     },
-  ].filter(s => s.items.length > 0);
+  ].filter(s => s.items.length > 0),
+  [access, counts]);
 
   // Determine which section contains the active route (auto-open it)
   const activeSection = navSections.find(s => s.items.some(i => i.href === pathname));
 
-  const [openSections, setOpenSections] = useState(() => {
-    const initial = {};
-    navSections.forEach(s => {
-      // Open the active section by default; collapse everything else
-      initial[s.key] = s.items.some(i => i.href === pathname);
-    });
-    // If nothing matched (e.g. /dashboard exactly), open 'overview'
-    if (!activeSection) initial['overview'] = true;
-    return initial;
-  });
+  // Holds only EXPLICIT toggles. "Open because it contains the active route"
+  // is derived at render time by sectionOpen() below, so this state no longer
+  // has to be seeded from navSections — which is what forced the useState
+  // initializer to sit below the early return in the first place.
+  const [openSections, setOpenSections] = useState({});
 
-  // When the route changes (navigation), ensure the matching section opens
+  // Navigating should reveal the section owning the new route even if the user
+  // had collapsed it, so drop that section's override and let the derived
+  // default take over.
   useEffect(() => {
-    const matched = navSections.find(s => s.items.some(i => i.href === pathname));
-    if (matched) {
-      setOpenSections(prev => ({ ...prev, [matched.key]: true }));
-    }
+    setOpenSections(prev => {
+      const next = { ...prev };
+      let changed = false;
+      for (const s of navSections) {
+        if (s.items.some(i => i.href === pathname) && next[s.key] !== undefined) {
+          delete next[s.key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
-  const toggleSection = (key) => {
-    setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
+  const sectionOpen = (section) => {
+    if (openSections[section.key] !== undefined) return openSections[section.key];
+    if (section.items.some(i => i.href === pathname)) return true;
+    // Nothing matched (e.g. /dashboard exactly) — fall back to 'overview'.
+    return !activeSection && section.key === 'overview';
   };
+
+  const toggleSection = (key) => {
+    setOpenSections(prev => ({
+      ...prev,
+      [key]: !sectionOpen(navSections.find(s => s.key === key) ?? { key, items: [] }),
+    }));
+  };
+
+  // Every hook is above this line.
+  if (!user) return null;
 
   const initials = user.full_name
     ?.split(' ')
@@ -530,7 +570,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
                 className="font-sans font-medium truncate"
                 style={{ fontSize: '0.6875rem', color: 'var(--gold-dark)', marginTop: '1px' }}
               >
-                {ROLE_LABELS[user.role]?.[lang] ?? user.role}
+                {roleLabel(user, lang, access.label)}
               </p>
             </div>
 
@@ -550,7 +590,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
                 key={section.key}
                 label={sectionLabel}
                 items={section.items}
-                isOpen={!!openSections[section.key]}
+                isOpen={sectionOpen(section)}
                 onToggle={() => toggleSection(section.key)}
                 lang={lang}
                 pathname={pathname}

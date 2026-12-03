@@ -1,8 +1,37 @@
 // routes/auth.js
+// Ref: BSS-KKKT-2026-003 (rev 2 — role model expansion)
+//
+// ⚠ SECURITY FIX IN REV 2 — PUBLIC REGISTRATION
+// ─────────────────────────────────────────────
+// Rev 1 accepted a `role` field on POST /register, an unauthenticated
+// endpoint, validated against ['pastor','elder','group_leader','member'].
+// Anyone who could reach the API could register themselves as pastor. Even
+// if authController currently ignores the field, the validator advertised
+// it, and one refactor that starts trusting req.body.role turns it into a
+// full takeover of the parish database.
+//
+// Self-registration now takes no role at all. The field is rejected rather
+// than ignored, so a client sending one gets told instead of silently
+// receiving a member account. Roles are assigned afterwards, by the Katibu,
+// through PUT /api/users/:id — which is super_admin-gated.
+//
+// ⚠ authController STILL NEEDS A PASS:
+//   • register()   must hard-code role = 'member' and ignore req.body.role.
+//   • adminCreateUser() / adminBulkCreateUsers() must refuse to set any
+//     role above 'member' unless the caller is super_admin, and must
+//     require a department when role === 'admin'. The validators below
+//     accept the full list; only the controller knows who is calling.
+//     The same check already exists in userController.updateUser — reuse it.
+//   • generateToken() must include `department` in the JWT payload.
+//   • Any role string compared against 'pastor' must be updated.
+
 const router   = require('express').Router();
 const { body, query } = require('express-validator');
 
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate }            = require('../middleware/auth');
+const { requireMemberAccess, requireRegistryAdmin, blockReadOnly } =
+  require('../middleware/permissions');
+const { ROLE_LIST, DEPARTMENT_LIST } = require('../config/permissions');
 const validate                    = require('../middleware/validate');
 
 const {
@@ -20,6 +49,15 @@ const {
 const { requestOTP, verifyOTP, resetPassword }       = require('../controllers/forgotPasswordController');
 const { sendVerificationOTP, verifyEmailOTP }         = require('../controllers/emailVerificationController');
 
+// Marital statuses, mirroring the ENUM after migration 002. 'Anaishi na mtu'
+// was missing from the rev 1 filter, so filtering members by cohabiting
+// status returned a 400 for a value the database happily stores.
+const MARITAL_STATUSES = [
+  'Ameoa', 'Hajaoa', 'Ameolewa', 'Hajaolewa',
+  'Mjane', 'Mgane', 'Talikiwa', 'Tengana',
+  'Anaishi na mtu',
+];
+
 // ── Email verification (pre-registration) ────────────────
 router.post('/send-verification-otp', [
   body('email').isEmail().withMessage('Valid email is required.'),
@@ -31,11 +69,20 @@ router.post('/verify-email-otp', [
 ], validate, verifyEmailOTP);
 
 // ── Public ────────────────────────────────────────────────
+// No `role` field. See the note at the top of this file.
 router.post('/register', [
   body('full_name').trim().notEmpty().withMessage('Full name is required'),
   body('email').isEmail().withMessage('Valid email is required'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
-  body('role').optional().isIn(['pastor','elder','group_leader','member']).withMessage('Invalid role'),
+
+  body('role').not().exists()
+    .withMessage('Roles are assigned by the parish office, not at registration.'),
+  body('department').not().exists()
+    .withMessage('Departments are assigned by the parish office, not at registration.'),
+  body('is_active').not().exists()
+    .withMessage('Account activation is handled by the parish office.'),
+  body('ahadi_number').not().exists()
+    .withMessage('Pledge numbers are issued by the Fedha committee.'),
 ], validate, register);
 
 router.post('/login', [
@@ -59,11 +106,14 @@ router.post('/reset-password', [
 ], validate, resetPassword);
 
 
-// ── Admin direct-add — pastor / elder only ────────────────
+// ── Admin direct-add — registry admins only ───────────────
+// Was authorize('pastor', 'elder'). Elder is a jumuiya-level role; admitting
+// someone to the parish register is a parish-level act.
 router.post(
   '/admin-create',
   authenticate,
-  authorize('pastor', 'elder'),
+  blockReadOnly,
+  requireRegistryAdmin,
   [
     body('full_name')
       .trim().notEmpty()
@@ -82,10 +132,18 @@ router.post(
       .optional({ checkFalsy: true })
       .trim(),
 
+    // Full role list. The CONTROLLER must still refuse anything above
+    // 'member' unless the caller is super_admin — the validator cannot
+    // see who is calling.
     body('role')
       .optional()
-      .isIn(['pastor', 'elder', 'group_leader', 'member'])
-      .withMessage('Invalid role.'),
+      .isIn(ROLE_LIST)
+      .withMessage(`Invalid role. Allowed: ${ROLE_LIST.join(', ')}`),
+
+    body('department')
+      .optional({ nullable: true })
+      .isIn(DEPARTMENT_LIST)
+      .withMessage(`Invalid department. Allowed: ${DEPARTMENT_LIST.join(', ')}`),
 
     body('password')
       .optional()
@@ -96,11 +154,12 @@ router.post(
   adminCreateUser
 );
 
-// ── Admin bulk-create — pastor / elder only ───────────────
+// ── Admin bulk-create — registry admins only ──────────────
 router.post(
   '/admin-bulk-create',
   authenticate,
-  authorize('pastor', 'elder'),
+  blockReadOnly,
+  requireRegistryAdmin,
   [
     body('users')
       .isArray({ min: 1, max: 1200 })
@@ -121,8 +180,13 @@ router.post(
 
     body('users.*.role')
       .optional()
-      .isIn(['pastor', 'elder', 'group_leader', 'member'])
+      .isIn(ROLE_LIST)
       .withMessage('Invalid role in row.'),
+
+    body('users.*.department')
+      .optional({ nullable: true })
+      .isIn(DEPARTMENT_LIST)
+      .withMessage('Invalid department in row.'),
 
     body('users.*.password')
       .optional()
@@ -133,11 +197,23 @@ router.post(
   adminBulkCreateUsers
 );
 
-// ── Get members — pastor / elder only ────────────────────
+// ── Get members ───────────────────────────────────────────
+// Was authorize('pastor', 'elder'). Now any role holding member read, which
+// adds the pastoral staff (muinjilisti, mtheolojia, parish_worker) and the
+// admins — each at their own field tier.
+//
+// ⚠ getMembers must apply the caller's field tier and row scope. It is a
+// separate query from userController.getUsers and does NOT currently use
+// memberColumns() or memberView(), so a group_leader calling this endpoint
+// may receive the whole parish at full width. Port it to:
+//     const view    = memberView(req.user);
+//     const columns = memberColumns(req.user);
+// and apply the same group-scope WHERE as getUsers. Until then this
+// endpoint is the widest remaining read path.
 router.get(
   '/members',
   authenticate,
-  authorize('pastor', 'elder'),
+  requireMemberAccess('read'),
   [
     query('sortBy')
       .optional()
@@ -174,11 +250,13 @@ router.get(
 
     query('marital_status')
       .optional({ checkFalsy: true })
-      .isIn([
-        'Ameoa', 'Hajaoa', 'Ameolewa', 'Hajaolewa',
-        'Mjane', 'Mgane', 'Talikiwa', 'Tengana',
-      ])
+      .isIn(MARITAL_STATUSES)
       .withMessage('Invalid marital_status.'),
+
+    query('role')
+      .optional({ checkFalsy: true })
+      .isIn(ROLE_LIST)
+      .withMessage('Invalid role filter.'),
 
     query('page')
       .optional({ checkFalsy: true })
@@ -208,15 +286,20 @@ router.get(
 
 
 // ── Authenticated ─────────────────────────────────────────
+// ⚠ me() should return role AND department, or the frontend cannot tell an
+// admin:fedha from an admin:milki and will render the wrong navigation.
 router.get('/me', authenticate, me);
 
-// ── Member approval — pastor or elder only ────────────────
-router.get('/pending', authenticate, authorize('pastor', 'elder'), getPendingUsers);
+// ── Member approval — registry admins only ────────────────
+router.get('/pending', authenticate, requireRegistryAdmin, getPendingUsers);
 
-router.patch('/approve/:id', authenticate, authorize('pastor', 'elder'), approveUser);
+router.patch('/approve/:id',
+  authenticate, blockReadOnly, requireRegistryAdmin,
+  approveUser
+);
 
 router.patch('/reject/:id',
-  authenticate, authorize('pastor', 'elder'),
+  authenticate, blockReadOnly, requireRegistryAdmin,
   [body('reason').optional().trim()],
   validate,
   rejectUser

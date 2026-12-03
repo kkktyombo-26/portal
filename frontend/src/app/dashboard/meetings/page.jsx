@@ -90,7 +90,18 @@ const IconSearch = ({ className = '' }) => (
 // ─────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────
-const MANAGERS = ['pastor', 'elder'];
+/*
+ * ⚠ `const MANAGERS = ['pastor', 'elder'];` used to live here and gated
+ * three things. After migration 003 no row holds 'pastor', so:
+ *   • canManage was false for everyone, hiding the entire "Maazimio" open
+ *     resolutions panel from the whole parish;
+ *   • canCreate excluded super_admin, so the Mchungaji had no "Kikao Kipya"
+ *     button;
+ *   • inside MeetingModal, isManager was false for everyone, which hid the
+ *     "Kanisa Lote" option — nobody could create a church-level meeting from
+ *     the UI at all.
+ * Gating now comes from the grant via useAuth().access.
+ */
 
 function formatDate(dateStr) {
   if (!dateStr) return '—';
@@ -206,15 +217,13 @@ function UpcomingCard({ meeting, onClick }) {
 function ResolutionRow({ res, onClick }) {
   const urg = urgencyConfig(res.urgency);
   const st  = resolutionStatusConfig(res.implementation_status);
+  // ⚠ This <tr> was wrapped in a <div className="data-table"
+  // style={{display:'contents'}}>. A div is not valid inside <tbody>: the
+  // HTML parser hoists it out of the table, so the row's cells lose their
+  // table context and the layout collapses. `display: contents` was papering
+  // over the symptom. The wrapper is gone; the <tr> is the root.
   return (
-    <div
-      className="data-table"
-      style={{ display: 'contents' }}
-    >
-      <tr
-        className="cursor-pointer"
-        onClick={onClick}
-      >
+    <tr className="cursor-pointer" onClick={onClick}>
         <td className="py-3 px-4">
           <div className="flex items-start gap-2">
             <span className={`status-dot mt-1.5 flex-shrink-0 ${urg.dot}`} />
@@ -254,8 +263,7 @@ function ResolutionRow({ res, onClick }) {
             </span>
           )}
         </td>
-      </tr>
-    </div>
+    </tr>
   );
 }
 
@@ -333,7 +341,7 @@ function MeetingRow({ meeting, onClick }) {
 }
 
 // ── Create / Edit Meeting Modal ───────────────────────────────
-function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
+function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser, access }) {
   const isEdit = !!meeting?.id;
 
   const [form, setForm] = useState({
@@ -355,27 +363,38 @@ function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
   const [groups,       setGroups]       = useState([]);
   const [groupsLoading,setGroupsLoading]= useState(false);
 
-  const isManager     = MANAGERS.includes(currentUser?.role);
-  // group_leader gets a scoped list; pastor/elder get everything
-  const isGroupLeader = currentUser?.role === 'group_leader';
+  // Can this caller reach beyond their own jumuiya? Meetings carry their own
+  // row scope, which for an elder is parish-wide even though his member scope
+  // is his jumuiya — so ask scopeFor('vikao'), not memberScope.
+  const vikaoScope  = access.scopeFor('vikao');
+  const isParishWide = vikaoScope === 'all';
+  const isGroupScoped = vikaoScope === 'group';
+  const canPickScope  = isParishWide || isGroupScoped;
+
+  // ⚠ The group filter read `currentUser?.groupId`. That field exists on the
+  // JWT payload, not on the user object the client holds: /auth/me, /login and
+  // the OTP verify all return the users row, where the column is `group_id`.
+  // So the comparison was against undefined and a group leader was offered an
+  // EMPTY group list — they could not create a meeting at all.
+  const myGroupId = currentUser?.group_id ?? currentUser?.groupId ?? null;
 
   // Fetch available groups when the modal opens
   useEffect(() => {
-    if (!isManager && !isGroupLeader) return; // member — no group select shown
+    if (!canPickScope) return;   // no scope selector to populate
 
     setGroupsLoading(true);
     groupApi.getAll({ is_archived: 0 })
       .then(res => {
         const all = res.data.data || [];
-        // group_leader: only their own group (matched by groupId from JWT)
-        const filtered = isGroupLeader
-          ? all.filter(g => g.id === currentUser?.groupId)
+        const filtered = isGroupScoped
+          ? all.filter(g => String(g.id) === String(myGroupId))
           : all;
         setGroups(filtered);
       })
       .catch(() => setGroups([]))
       .finally(() => setGroupsLoading(false));
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canPickScope, isGroupScoped, myGroupId]);
 
   function set(field, value) {
     setForm(f => ({ ...f, [field]: value }));
@@ -386,6 +405,14 @@ function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
     setError('');
     setSaving(true);
     try {
+      // A group-scoped caller cannot create a church-level meeting; the
+      // backend refuses it, so say so here rather than round-tripping a 403.
+      if (isGroupScoped && !form.group_id) {
+        setError('Lazima uchague kikundi — hauwezi kuunda kikao cha kanisa lote.');
+        setSaving(false);
+        return;
+      }
+
       const payload = {
         ...form,
         group_id:        form.group_id        || null,
@@ -451,7 +478,7 @@ function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
                 </select>
               </div>
 
-              {(isManager || isGroupLeader) && (
+              {canPickScope && (
                 <div className="form-group">
                   <label className="form-label">Kikundi / Ngazi</label>
                   <select
@@ -460,8 +487,9 @@ function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
                     onChange={e => set('group_id', e.target.value)}
                     disabled={groupsLoading}
                   >
-                    {/* pastor/elder can create church-level meetings; group_leader cannot */}
-                    {isManager && (
+                    {/* Only a parish-wide caller may create a church-level
+                        meeting; a group-scoped one must pick their jumuiya. */}
+                    {isParishWide && (
                       <option value="">Kanisa Lote</option>
                     )}
                     {groupsLoading ? (
@@ -474,7 +502,7 @@ function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
                       ))
                     )}
                   </select>
-                  {isManager && (
+                  {isParishWide && (
                     <span className="form-hint">Acha wazi kwa kikao cha kanisa lote</span>
                   )}
                 </div>
@@ -619,11 +647,11 @@ function MeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser }) {
 // ─────────────────────────────────────────────────────────────
 export default function MeetingsPage() {
   const router       = useRouter();
-  const { user, lang } = useAuth();
+  const { user, lang, access } = useAuth();
   const { t }        = useTranslation(lang);
 
-  const canManage    = user && MANAGERS.includes(user.role);
-  const canCreate    = user && ['pastor', 'elder', 'group_leader'].includes(user.role);
+  const canManage = access.can('vikao', 'write');   // was MANAGERS — see above
+  const canCreate = access.can('vikao', 'write');
 
   // ── Data ─────────────────────────────────────────────────
   const [meetings,     setMeetings]     = useState([]);
@@ -650,23 +678,36 @@ export default function MeetingsPage() {
     setLoading(true);
     setError('');
     try {
-      const [meetRes, upRes, resRes, typesRes] = await Promise.all([
+      // allSettled, not all: open-resolutions and types are secondary, and a
+      // single 403 on either used to reject the whole batch and render an
+      // error banner with no meetings at all. Each result is now independent.
+      const [meetRes, upRes, resRes, typesRes] = await Promise.allSettled([
         meetingApi.getAll({ status: statusFilter || undefined }),
         meetingApi.getUpcomingMeetings({ limit: 5 }),
-        meetingApi.getOpenResolutions(),
+        canManage ? meetingApi.getOpenResolutions() : Promise.resolve(null),
         meetingApi.getTypes(),
       ]);
-      setMeetings(meetRes.data.data   || []);
-      setUpcoming(upRes.data.data     || []);
-      setOpenRes(resRes.data.data     || []);
-      setResSummary(resRes.data.summary || { total: 0, overdue: 0, due_soon: 0 });
-      setMeetingTypes(typesRes.data.data || []);
+
+      if (meetRes.status === 'rejected') throw meetRes.reason;
+
+      setMeetings(meetRes.value?.data?.data || []);
+      setUpcoming(upRes.status === 'fulfilled' ? (upRes.value?.data?.data || []) : []);
+
+      if (resRes.status === 'fulfilled' && resRes.value) {
+        setOpenRes(resRes.value.data?.data || []);
+        setResSummary(resRes.value.data?.summary || { total: 0, overdue: 0, due_soon: 0 });
+      } else {
+        setOpenRes([]);
+        setResSummary({ total: 0, overdue: 0, due_soon: 0 });
+      }
+
+      setMeetingTypes(typesRes.status === 'fulfilled' ? (typesRes.value?.data?.data || []) : []);
     } catch (err) {
       setError(err.message || 'Imeshindwa kupakia vikao.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, canManage]);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
@@ -1074,6 +1115,7 @@ export default function MeetingsPage() {
           meeting={editTarget}
           meetingTypes={meetingTypes}
           currentUser={user}
+          access={access}
           onClose={() => { setShowCreate(false); setEditTarget(null); }}
           onSave={() => {
             setShowCreate(false);

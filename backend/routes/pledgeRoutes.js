@@ -2,7 +2,53 @@
  * pledgeRoutes.js
  * ───────────────
  * Pledge Campaign module routes
- * Ref: BSS-KKKT-2026-003  (rev 2 — member self-pledge + payment confirmation workflow)
+ * Ref: BSS-KKKT-2026-003  (rev 3 — role model expansion)
+ *
+ * ⚠ BEHAVIOUR CHANGE IN REV 3 — READ THIS FIRST
+ * ─────────────────────────────────────────────
+ * Elder and Group Leader have been REMOVED from every route in this file.
+ *
+ * This module is sadaka/uwakili. The parish role spec says, verbatim:
+ *     Group Leader – Not SADAKA, namba ya ahadi
+ *     Elder        – Not Sadaka
+ *
+ * Rev 2 gave both roles campaign creation, pledge editing, payment
+ * confirmation and (for elder) deletion of pledges, campaigns and
+ * payments. That is the opposite of the spec, so the conversion to the
+ * new role model could not be mechanical.
+ *
+ * Who manages offerings now:
+ *     super_admin     Mchungaji, Katibu          full
+ *     admin:fedha     Fedha na Mipango cttee     full
+ *     mweka_hazina    Treasurer                  full
+ *     mhasibu         Accountant                 full
+ *     member                                     own records, self-pledge
+ *
+ * THE WORKFLOW THIS BREAKS: group leaders can no longer confirm payments
+ * for their jumuiya members. If that collection route matters in practice,
+ * the fix is one line in config/permissions.js — add
+ *     [MODULES.SADAKA]: 'write'
+ * to the group_leader grant — NOT an edit to this file. Confirm before
+ * deploying; this is the one decision in rev 3 that contradicts working
+ * practice rather than just tightening it.
+ *
+ * Why 'write' is the manager test
+ * ───────────────────────────────
+ * Members hold SADAKA at 'read'. Managers hold it at 'full'. So
+ * requirePermission(SADAKA, 'write') is what separates "may see my own
+ * pledge" from "may administer the campaign", and a GET can legitimately
+ * require 'write' when what it returns is an administrative aggregate.
+ *
+ * Row scoping for members stays in pledgeController — it is the only layer
+ * that knows which pledge belongs to whom.
+ *
+ * ⚠ pledgeController STILL NEEDS A PASS. Its per-role field restrictions
+ * in updateMemberPledge reference 'pastor', 'elder' and 'group_leader'.
+ * 'pastor' no longer exists as a role value (migration 003), and the other
+ * two now hold no sadaka grant at all. The replacement should be:
+ *     can(req.user, MODULES.SADAKA, 'write')  → all fields incl. status
+ *     member, own pledge, status 'pending'    → annual_amount, notes
+ * There is no middle tier any more.
  *
  * Mount in app.js / server.js:
  *   const pledgeRoutes = require('./routes/pledgeRoutes');
@@ -11,60 +57,68 @@
  * Route overview
  * ──────────────────────────────────────────────────────────────────
  * Pledge Types (catalogue)
- *   GET    /api/pledges/types
+ *   GET    /api/pledges/types                  any authenticated user
  *
  * Campaigns
- *   GET    /api/pledges/campaigns            list campaigns
- *                                              (managers: all in scope;
- *                                               members:  church-wide active only)
- *   POST   /api/pledges/campaigns            create a campaign         [managers only]
- *   GET    /api/pledges/campaigns/:id        get one campaign
- *   PUT    /api/pledges/campaigns/:id        update campaign meta      [managers only]
- *   DELETE /api/pledges/campaigns/:id        soft-delete campaign      [pastor|elder]
+ *   GET    /api/pledges/campaigns              sadaka:read
+ *                                                (managers: all in scope;
+ *                                                 members:  church-wide active only)
+ *   POST   /api/pledges/campaigns              sadaka:write
+ *   GET    /api/pledges/campaigns/:id          sadaka:read
+ *   PUT    /api/pledges/campaigns/:id          sadaka:write
+ *   DELETE /api/pledges/campaigns/:id          sadaka:delete
  *
  * Member pledges (subscriptions to a campaign)
- *   GET    /api/pledges/campaigns/:id/members  list all pledges in campaign [managers]
- *   POST   /api/pledges/campaigns/:id/members  subscribe to campaign
- *                                               managers → any member_id
- *                                               members  → self only (pending)
- *   GET    /api/pledges/members/:userId         all pledges for one member
- *   PUT    /api/pledges/member-pledges/:pledgeId  edit pledge
- *                                               pastor|elder → all fields incl. status
- *                                               group_leader → amount/card/date/notes
- *                                               member       → amount|notes (pending only)
- *   DELETE /api/pledges/member-pledges/:pledgeId  delete pledge [pastor|elder]
+ *   GET    /api/pledges/campaigns/:id/members    sadaka:write
+ *   POST   /api/pledges/campaigns/:id/members    sadaka:read
+ *                                                 managers → any member_id
+ *                                                 members  → self only (pending)
+ *   GET    /api/pledges/members/:userId          sadaka:read  (controller scopes)
+ *   PUT    /api/pledges/member-pledges/:pledgeId sadaka:read  (controller gates fields)
+ *   DELETE /api/pledges/member-pledges/:pledgeId sadaka:delete
  *
  * Payments (installments)
- *   GET    /api/pledges/member-pledges/:pledgeId/payments  list payments
- *   POST   /api/pledges/member-pledges/:pledgeId/payments  record/submit payment
- *                                               managers → confirmed immediately
- *                                               members  → pending_confirmation
- *   PUT    /api/pledges/payments/:paymentId     confirm/update a payment [managers]
- *   DELETE /api/pledges/payments/:paymentId     delete a payment         [pastor|elder]
+ *   GET    /api/pledges/payments/pending                  sadaka:write
+ *   GET    /api/pledges/member-pledges/:pledgeId/payments sadaka:read
+ *   POST   /api/pledges/member-pledges/:pledgeId/payments sadaka:read
+ *                                                 managers → confirmed immediately
+ *                                                 members  → pending_confirmation
+ *   PUT    /api/pledges/payments/:paymentId      sadaka:write
+ *   DELETE /api/pledges/payments/:paymentId      sadaka:delete
  *
  * Reporting
  *   GET    /api/pledges/report   ?year=&campaign_id=&group_id=&is_fulfilled=&scope=
- *                                                                        [managers]
+ *                                                sadaka:write
  * ──────────────────────────────────────────────────────────────────
  */
 
 const router  = require('express').Router();
 const { body, param, query } = require('express-validator');
 const validate   = require('../middleware/validate');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
+const { requirePermission, blockReadOnly } = require('../middleware/permissions');
+const { MODULES } = require('../config/permissions');
 const ctrl = require('../controllers/pledgeController');
+
+// Local aliases — the whole file is one module, so name the three tiers once.
+const SADAKA = MODULES.SADAKA;
+const canReadSadaka   = requirePermission(SADAKA, 'read');
+const canManageSadaka = requirePermission(SADAKA, 'write');
+const canDeleteSadaka = requirePermission(SADAKA, 'delete');
 
 // ── All pledge routes require authentication ──────────────────────────────────
 router.use(authenticate);
 
 // ── Pledge types (catalogue) ──────────────────────────────────────────────────
-// No role restriction: any authenticated user can read the types list.
+// No permission check: the catalogue is just the list of things one may pledge
+// to, and a member needs it to fill in the form. Carries no amounts.
 router.get('/types', ctrl.getPledgeTypes);
 
 // ── Reporting ─────────────────────────────────────────────────────────────────
+// Aggregate across members, so manager-level even though it is a GET.
 router.get(
   '/report',
-  authorize('pastor', 'elder', 'group_leader'),
+  canManageSadaka,
   [
     query('year').optional().isInt({ min: 2000, max: 2100 }).withMessage('year must be a valid year'),
     query('campaign_id').optional().isInt({ min: 1 }).withMessage('campaign_id must be a positive integer'),
@@ -80,16 +134,13 @@ router.get(
 
 // Members can list campaigns so they know what to pledge to.
 // The controller restricts them to church-wide active campaigns only.
-router.get(
-  '/campaigns',
-  authorize('pastor', 'elder', 'group_leader', 'member'),
-  ctrl.getCampaigns
-);
+router.get('/campaigns', canReadSadaka, ctrl.getCampaigns);
 
 // Only managers create campaigns.
 router.post(
   '/campaigns',
-  authorize('pastor', 'elder', 'group_leader'),
+  blockReadOnly,
+  canManageSadaka,
   [
     body('name').trim().notEmpty().withMessage('Campaign name is required'),
     body('pledge_type_id').isInt({ min: 1 }).withMessage('pledge_type_id must be a positive integer'),
@@ -127,7 +178,7 @@ router.post(
 // Members can fetch a single campaign (controller restricts to church-wide active).
 router.get(
   '/campaigns/:id',
-  authorize('pastor', 'elder', 'group_leader', 'member'),
+  canReadSadaka,
   [param('id').isInt({ min: 1 }).withMessage('Campaign id must be a positive integer')],
   validate,
   ctrl.getCampaign
@@ -135,7 +186,8 @@ router.get(
 
 router.put(
   '/campaigns/:id',
-  authorize('pastor', 'elder', 'group_leader'),
+  blockReadOnly,
+  canManageSadaka,
   [
     param('id').isInt({ min: 1 }).withMessage('Campaign id must be a positive integer'),
     body('target_amount').optional().isFloat({ min: 0 }).withMessage('target_amount must be a non-negative number'),
@@ -149,7 +201,8 @@ router.put(
 
 router.delete(
   '/campaigns/:id',
-  authorize('pastor', 'elder'),
+  blockReadOnly,
+  canDeleteSadaka,
   [param('id').isInt({ min: 1 }).withMessage('Campaign id must be a positive integer')],
   validate,
   ctrl.deleteCampaign
@@ -157,9 +210,10 @@ router.delete(
 
 // ── Member pledges per campaign ───────────────────────────────────────────────
 
+// Every pledge in the campaign, across members — manager-level.
 router.get(
   '/campaigns/:id/members',
-  authorize('pastor', 'elder', 'group_leader'),
+  canManageSadaka,
   [param('id').isInt({ min: 1 })],
   validate,
   ctrl.getCampaignPledges
@@ -170,7 +224,8 @@ router.get(
 // member_id validation is therefore optional here.
 router.post(
   '/campaigns/:id/members',
-  authorize('pastor', 'elder', 'group_leader', 'member'),
+  blockReadOnly,
+  canReadSadaka,
   [
     param('id').isInt({ min: 1 }).withMessage('Campaign id must be a positive integer'),
     body('member_id')
@@ -194,24 +249,25 @@ router.post(
 );
 
 // ── All pledges for one member ────────────────────────────────────────────────
-// No explicit authorize() here — the controller enforces:
-//   member → own records only; managers → scoped access.
+// Rev 2 had no guard at all here, relying entirely on the controller. The
+// coarse gate is now explicit; the controller still does the row scoping
+// (member → own records only).
 router.get(
   '/members/:userId',
+  canReadSadaka,
   [param('userId').toInt().isInt({ min: 1 }).withMessage('userId must be a positive integer')],
   validate,
   ctrl.getMemberPledges
 );
 
-// ── Edit / delete a specific member pledge ────────────────────────────────────
-// authorize() allows both managers and members.
-// The controller enforces the per-role field restrictions internally:
-//   pastor|elder  → all fields including status
-//   group_leader  → amount, pledge_number, signed_date, notes
-//   member        → annual_amount and notes only (and only while status = 'pending')
+// ── Edit a specific member pledge ─────────────────────────────────────────────
+// Read-level gate: members reach their own pending pledge through here.
+// The controller enforces the per-role field restrictions — see the warning
+// at the top of this file, it still references retired role names.
 router.put(
   '/member-pledges/:pledgeId',
-  authorize('pastor', 'elder', 'group_leader', 'member'),
+  blockReadOnly,
+  canReadSadaka,
   [
     param('pledgeId').isInt({ min: 1 }),
     body('annual_amount')
@@ -232,7 +288,7 @@ router.put(
       .optional({ nullable: true })
       .isString(),
     // Status is accepted at the route level; the controller rejects it
-    // if the caller is not pastor|elder.
+    // unless the caller holds sadaka:write.
     body('status')
       .optional()
       .isIn(['pending', 'active', 'rejected'])
@@ -242,11 +298,10 @@ router.put(
   ctrl.updateMemberPledge
 );
 
-
-// GET /api/pledges/payments/pending — list all pending_confirmation payments [managers]
+// Pending confirmations across all members — manager-level.
 router.get(
   '/payments/pending',
-  authorize('pastor', 'elder', 'group_leader'),
+  canManageSadaka,
   [
     query('limit').optional().isInt({ min: 1, max: 200 }).withMessage('limit must be 1–200'),
     query('campaign_id').optional().isInt({ min: 1 }),
@@ -257,7 +312,8 @@ router.get(
 
 router.delete(
   '/member-pledges/:pledgeId',
-  authorize('pastor', 'elder'),
+  blockReadOnly,
+  canDeleteSadaka,
   [param('pledgeId').isInt({ min: 1 })],
   validate,
   ctrl.deleteMemberPledge
@@ -265,9 +321,10 @@ router.delete(
 
 // ── Payments (installments) ───────────────────────────────────────────────────
 
-// No explicit authorize(): controller allows members to view their own payments.
+// Read-level: members view their own payments; the controller scopes.
 router.get(
   '/member-pledges/:pledgeId/payments',
+  canReadSadaka,
   [param('pledgeId').isInt({ min: 1 })],
   validate,
   ctrl.getPayments
@@ -278,7 +335,8 @@ router.get(
 // Managers record them as status = 'confirmed' immediately.
 router.post(
   '/member-pledges/:pledgeId/payments',
-  authorize('pastor', 'elder', 'group_leader', 'member'),
+  blockReadOnly,
+  canReadSadaka,
   [
     param('pledgeId').isInt({ min: 1 }).withMessage('pledgeId must be a positive integer'),
     body('amount').isFloat({ min: 0.01 }).withMessage('amount must be greater than 0'),
@@ -294,12 +352,12 @@ router.post(
   ctrl.addPayment
 );
 
-// Confirm, reject, or correct a payment.
-// group_leader can confirm payments for their group members.
-// pastor|elder can also reject and edit all payment fields.
+// Confirm, reject, or correct a payment — manager-level.
+// Rev 2 let group_leader confirm for their group; see the warning at the top.
 router.put(
   '/payments/:paymentId',
-  authorize('pastor', 'elder', 'group_leader'),
+  blockReadOnly,
+  canManageSadaka,
   [
     param('paymentId').isInt({ min: 1 }).withMessage('paymentId must be a positive integer'),
     body('status')
@@ -327,7 +385,8 @@ router.put(
 
 router.delete(
   '/payments/:paymentId',
-  authorize('pastor', 'elder'),
+  blockReadOnly,
+  canDeleteSadaka,
   [param('paymentId').isInt({ min: 1 })],
   validate,
   ctrl.deletePayment

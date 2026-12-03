@@ -1,0 +1,205 @@
+/**
+ * lib/permissions.js
+ * ──────────────────
+ * Client-side reader for the grant the server sends from GET /api/auth/me.
+ * Ref: BSS-KKKT-2026-003
+ *
+ * This file holds NO RULES. It reads the resolved answers the server already
+ * computed (config/permissions.js, serializeGrant) and exposes them to
+ * components. A second copy of the matrix in the browser drifts out of step
+ * with the server's the first time one is edited and the other is not, and
+ * the drift shows up as a menu item that 403s when clicked — so the only
+ * things duplicated here are module NAMES, which are just object keys.
+ *
+ * ⚠ This decides what to DRAW, never what is allowed. The server re-checks
+ * every request. Hiding a button is a courtesy to the user, not a security
+ * boundary — treat a bypass of anything here as a cosmetic bug.
+ *
+ * Usage:
+ *     const { access } = useAuth();
+ *     if (access.can('sadaka', 'write')) { ...show the confirm button... }
+ *     if (access.has('mali'))            { ...show the assets nav item...  }
+ */
+
+// Module keys, mirroring MODULES in config/permissions.js. Names only.
+export const MODULES = {
+  WASHARIKA:     'washarika',
+  AHADI_NUMBER:  'ahadi_number',
+  SADAKA:        'sadaka',
+  HUDUMA:        'huduma',
+  FEDHA:         'fedha',
+  MALI:          'mali',
+  ARDHI:         'ardhi',
+  MIRADI:        'miradi',
+  MIKATABA:      'mikataba',
+  VITEGA_UCHUMI: 'vitega_uchumi',
+  VIKAO:         'vikao',
+  NYARAKA:       'nyaraka',
+  VIONGOZI:      'viongozi',
+  USAJILI:       'usajili',
+  TEHAMA:        'tehama',
+};
+
+/**
+ * Bilingual role labels — all eleven roles.
+ *
+ * Lives here rather than in a component because more than one screen needs
+ * them (the sidebar identity strip, the dashboard header) and two copies
+ * drift: the first version of this map had four roles, so every role added
+ * by migration 003 rendered as a raw slug like "mweka_hazina".
+ */
+export const ROLE_LABELS = {
+  super_admin:   { en: 'Super Admin',   sw: 'Msimamizi Mkuu'       },
+  admin:         { en: 'Admin',         sw: 'Msimamizi'            },
+  mweka_hazina:  { en: 'Treasurer',     sw: 'Mweka Hazina'         },
+  mhasibu:       { en: 'Accountant',    sw: 'Mhasibu'              },
+  auditor:       { en: 'Auditor',       sw: 'Mkaguzi'              },
+  elder:         { en: 'Elder',         sw: 'Mzee wa Kanisa'       },
+  group_leader:  { en: 'Group Leader',  sw: 'Kiongozi wa Jumuiya'  },
+  muinjilisti:   { en: 'Evangelist',    sw: 'Muinjilisti'          },
+  mtheolojia:    { en: 'Theologian',    sw: 'Mtheolojia'           },
+  parish_worker: { en: 'Parish Worker', sw: 'Mtumishi wa Usharika' },
+  member:        { en: 'Member',        sw: 'Msharika'             },
+};
+
+/**
+ * Role 'admin' says nothing on its own — a Milki admin and a Fedha admin are
+ * the same role and must not read the same in the UI.
+ */
+export const DEPARTMENT_LABELS = {
+  milki:  { en: 'Property',            sw: 'Milki'            },
+  tehama: { en: 'ICT',                 sw: 'Tehama'           },
+  fedha:  { en: 'Finance & Planning',  sw: 'Fedha na Mipango' },
+  katibu: { en: 'Assistant Secretary', sw: 'Katibu Msaidizi'  },
+};
+
+/** "Admin — Fedha na Mipango", "Mweka Hazina", "Msharika". */
+export function roleLabel(user, lang = 'en', fallback = null) {
+  const role = ROLE_LABELS[user?.role]?.[lang];
+  if (!role) return fallback ?? user?.role ?? '';
+
+  const dept = user?.department ? DEPARTMENT_LABELS[user.department]?.[lang] : null;
+  return dept ? `${role} — ${dept}` : role;
+}
+
+const LEVELS = ['none', 'read', 'write', 'full'];
+const RANK = LEVELS.reduce((a, l, i) => { a[l] = i; return a; }, {});
+
+const ACTION_LEVEL = {
+  read: 'read', list: 'read',
+  create: 'write', update: 'write', write: 'write',
+  delete: 'full', manage: 'full',
+};
+
+/**
+ * Retired role names, for the window after migration 003 in which a browser
+ * still holds `church_user` from before it. The optimistic session restore in
+ * useAuth reads that cached user, so without this a returning pastor renders
+ * one frame as a role that no longer exists — any `role === 'pastor'` check
+ * in a component passes, any `role === 'super_admin'` check fails, and the
+ * menu flickers.
+ *
+ * Delete this once no cached session can predate the migration (after the
+ * JWT TTL, JWT_EXPIRES_IN, has elapsed for everyone — 7d by default).
+ */
+const LEGACY_ROLES = { pastor: 'super_admin' };
+
+/** Normalise a cached user object. Returns a new object; never mutates. */
+export function normaliseCachedUser(user) {
+  if (!user || !user.role) return user;
+  const mapped = LEGACY_ROLES[user.role];
+  if (!mapped) return user;
+  return { ...user, role: mapped, _roleWasLegacy: true };
+}
+
+/**
+ * Deny-everything grant. Used before /auth/me resolves and whenever the
+ * server sends nothing usable, so the UI fails closed rather than briefly
+ * rendering screens the user cannot open.
+ */
+const DENY_ALL = {
+  key: null,
+  label: null,
+  readOnly: true,
+  scopes: {},
+  members: {
+    access: 'none', fields: 'basic', scope: 'own',
+    canRead: false, canWrite: false, canDelete: false,
+  },
+  modules: {},
+};
+
+/**
+ * Wrap a serialized grant in the helpers components use.
+ * Pass the `access` object from GET /api/auth/me, or null/undefined.
+ */
+export function createAccess(grant) {
+  const g = grant && typeof grant === 'object'
+    ? { ...DENY_ALL, ...grant, members: { ...DENY_ALL.members, ...(grant.members || {}) } }
+    : DENY_ALL;
+
+  const modules = g.modules || {};
+
+  /** Level held on a module: none | read | write | full. */
+  const level = (module) => modules[module] || 'none';
+
+  /** The question components should ask. */
+  const can = (module, action = 'read') => {
+    const needed = ACTION_LEVEL[action];
+    if (!needed) return false;
+    if (g.readOnly && RANK[needed] > RANK.read) return false;
+    return RANK[level(module)] >= RANK[needed];
+  };
+
+  /** Any access at all — for showing or hiding a nav item. */
+  const has = (module) => level(module) !== 'none';
+
+  /**
+   * Row scope for a module: 'all' | 'group' | 'own'.
+   *
+   * Usually the caller's member scope, but a grant may override it per module
+   * — an elder manages his own jumuiya's MEMBERS yet runs meetings
+   * parish-wide. Use this, not memberScope, when deciding whether a specific
+   * row is editable.
+   */
+  const scopeFor = (module) =>
+    (g.scopes && g.scopes[module]) || g.members.scope;
+
+  return {
+    // Raw, for debugging and for passing on
+    raw:        g,
+    key:        g.key,
+    label:      g.label,
+    role:       g.role ?? null,
+    department: g.department ?? null,
+    readOnly:   Boolean(g.readOnly),
+
+    // Member records are gated on three axes, not one
+    members: g.members,
+    memberFields: g.members.fields,   // full | leader | basic | own
+    memberScope:  g.members.scope,    // all  | group  | own
+    canReadMembers:   g.members.canRead,
+    canWriteMembers:  g.members.canWrite,
+    canDeleteMembers: g.members.canDelete,
+
+    /**
+     * Writes to OTHER people's records — a jumuiya's or the whole parish's.
+     *
+     * canWriteMembers alone is true for a plain member, because everyone may
+     * edit their own profile. Use this for anything that administers people
+     * rather than yourself (the Groups screen, bulk actions), or a member
+     * gets a nav item to a screen that shows them one row: themselves.
+     */
+    canManageOthers: g.members.canWrite && g.members.scope !== 'own',
+
+    level,
+    can,
+    has,
+    scopeFor,
+
+    /** True once a real grant has arrived — use to defer rendering. */
+    loaded: Boolean(grant && typeof grant === 'object'),
+  };
+}
+
+export const DENY_ALL_ACCESS = createAccess(null);

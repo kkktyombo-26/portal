@@ -6,12 +6,74 @@ const { broadcast, notifyUser } = require('../socket/index');
 const { sendNotification, sendWelcomeEmail } = require('../services/emailService');
 const { requestPhoneOTP, verifyPhoneOTP } =
   require('../controllers/phoneLoginController');
-  
+
+const {
+  ROLES,
+  ROLE_LIST,
+  DEPARTMENT_LIST,
+  memberView,
+  memberColumns,
+  serializeGrant,
+} = require('../config/permissions');
+
+/**
+ * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
+ * `department` is now part of every access decision: role 'admin' is scoped
+ * to one of milki / tehama / fedha / katibu, and permissionKey() returns
+ * null without it — denying everything. It MUST be in the token.
+ *
+ * phoneLoginController.js has its own generateToken. Patch it identically,
+ * or members who sign in by phone get a departmentless token.
+ */
 const generateToken = (user) => jwt.sign(
-  { id: user.id, role: user.role, name: user.full_name, groupId: user.group_id },
+  {
+    id:         user.id,
+    role:       user.role,
+    name:       user.full_name,
+    department: user.department ?? null,
+    groupId:    user.group_id,
+  },
   process.env.JWT_SECRET,
   { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
 );
+
+/**
+ * Resolve the role and department a caller is permitted to assign.
+ *
+ * Only a super_admin may create an account with any role above 'member'.
+ * Registry admins (admin:katibu, admin:tehama) add members to the register;
+ * handing out elevated roles is the Katibu's own act. Without this, any
+ * registry admin could create a super_admin and take over the parish.
+ *
+ * Returns { role, department } or { error } for the caller to 400 on.
+ */
+function resolveAssignedRole(caller, wantedRole, wantedDepartment) {
+  if (wantedRole === undefined || wantedRole === null || wantedRole === '') {
+    return { role: ROLES.MEMBER, department: null };
+  }
+
+  if (!ROLE_LIST.includes(wantedRole)) {
+    return { error: `Invalid role. Allowed: ${ROLE_LIST.join(', ')}` };
+  }
+
+  if (wantedRole !== ROLES.MEMBER && caller.role !== ROLES.SUPER_ADMIN) {
+    return {
+      error: 'Only a Super Admin may assign a role other than member. ' +
+             'Create the account as a member, then change the role from the members screen.',
+    };
+  }
+
+  if (wantedRole === ROLES.ADMIN) {
+    if (!wantedDepartment || !DEPARTMENT_LIST.includes(wantedDepartment)) {
+      return {
+        error: `Role 'admin' requires a department. Allowed: ${DEPARTMENT_LIST.join(', ')}`,
+      };
+    }
+    return { role: wantedRole, department: wantedDepartment };
+  }
+
+  return { role: wantedRole, department: null };
+}
 
 function generateTempPassword(length = 10) {
   const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#';
@@ -76,11 +138,23 @@ function phoneVariants(canonical) {
 // ═══════════════════════════════════════════════════════════
 exports.register = async (req, res, next) => {
   try {
+    // ⚠ role and department are deliberately NOT read from req.body.
+    //
+    // This is an unauthenticated endpoint. Rev 1 destructured
+    // `role = 'member'` out of the body and inserted it, so a registration
+    // POST carrying role:'pastor' created a pastor account — a full takeover
+    // of the parish database from a public endpoint. The route validator now
+    // rejects the field as well; this is the second lock on the same door,
+    // because the route file and this controller can be deployed separately.
+    //
+    // New accounts are always members, inactive and unverified, pending
+    // approval. Roles are assigned afterwards by the Katibu.
+    const SELF_REGISTER_ROLE = ROLES.MEMBER;
+
     const {
       full_name,
       email,
       password,
-      role              = 'member',
       group_id,
       phone,
       namba_ya_usharika,
@@ -212,7 +286,7 @@ exports.register = async (req, res, next) => {
         full_name,
         email             || null,
         hashed,
-        role,
+        SELF_REGISTER_ROLE,
         group_id          || null,
         phone             || null,
         namba_ya_usharika || null,
@@ -279,7 +353,8 @@ exports.adminCreateUser = async (req, res, next) => {
       full_name,
       email,
       phone,
-      role              = 'member',
+      role: wantedRole,
+      department: wantedDepartment,
       group_id,
       namba_ya_usharika,
       password: suppliedPassword,
@@ -334,6 +409,16 @@ exports.adminCreateUser = async (req, res, next) => {
       ministries  = [],
     } = req.body;
 
+    // ── Role assignment gate ──────────────────────────────────
+    // The route lets registry admins (admin:katibu, admin:tehama) through,
+    // but only a super_admin may hand out a role above 'member'. Without
+    // this, a registry admin could create themselves a super_admin account.
+    const assigned = resolveAssignedRole(req.user, wantedRole, wantedDepartment);
+    if (assigned.error) {
+      return res.status(403).json({ success: false, message: assigned.error });
+    }
+    const { role, department } = assigned;
+
     // ── Require at least email or phone ──────────────────────
     if (!email && !phone) {
       return res.status(400).json({
@@ -375,7 +460,7 @@ exports.adminCreateUser = async (req, res, next) => {
     // ── INSERT user ───────────────────────────────────────────
     const [result] = await db.execute(
       `INSERT INTO users (
-        full_name, email, password, role, group_id,
+        full_name, email, password, role, department, group_id,
         phone, namba_ya_usharika, profile_photo_url, cv_url,
 
         gender, date_of_birth, place_of_birth,
@@ -395,7 +480,7 @@ exports.adminCreateUser = async (req, res, next) => {
 
         is_active, is_verified
       ) VALUES (
-        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
 
         ?, ?, ?,
@@ -420,6 +505,7 @@ exports.adminCreateUser = async (req, res, next) => {
         email                    || null,
         hashed,
         role,
+        department,
         group_id                 || null,
 
         phone                    || null,
@@ -554,7 +640,8 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         marital_status,
         occupation,
         jumuiya,
-        role     = 'member',
+        role: wantedRole,
+        department: wantedDepartment,
         group_id,
         password: suppliedPassword,
       } = users[i];
@@ -563,6 +650,21 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         results.push({ row, status: 'skipped', reason: 'Missing full_name.' });
         continue;
       }
+
+      // Same gate as adminCreateUser, per row. A spreadsheet of 1200 rows
+      // is the easiest place to slip a role:'super_admin' past a reviewer,
+      // so the row is skipped with a reason rather than silently downgraded.
+      const assigned = resolveAssignedRole(req.user, wantedRole, wantedDepartment);
+      if (assigned.error) {
+        results.push({
+          row,
+          status: 'skipped',
+          name:   String(full_name).trim(),
+          reason: assigned.error,
+        });
+        continue;
+      }
+      const { role, department } = assigned;
       if (!phone && !ahadi_number) {
         results.push({
           row,
@@ -630,12 +732,12 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           `INSERT INTO users (
             full_name, phone, ahadi_number,
             gender, marital_status, occupation, jumuiya,
-            role, group_id, password,
+            role, department, group_id, password,
             is_active, is_verified
           ) VALUES (
             ?, ?, ?,
             ?, ?, ?, ?,
-            ?, ?, ?,
+            ?, ?, ?, ?,
             1, 1
           )`,
           [
@@ -647,6 +749,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
             occupation     || null,
             jumuiya        || null,
             role,
+            department,
             group_id       || null,
             hashed,
           ]
@@ -861,8 +964,10 @@ exports.getPendingUsers = async (req, res, next) => {
 exports.me = async (req, res, next) => {
   try {
     const [rows] = await db.execute(
-      `SELECT u.id, u.full_name, u.email, u.role, u.phone, u.namba_ya_usharika,
+      `SELECT u.id, u.full_name, u.email, u.role, u.department, u.phone,
+              u.namba_ya_usharika, u.ahadi_number,
               u.profile_photo_url, u.is_active, u.is_verified, u.created_at,
+              u.group_id,
               g.name as group_name
        FROM users u
        LEFT JOIN \`groups\` g ON u.group_id = g.id
@@ -872,25 +977,73 @@ exports.me = async (req, res, next) => {
     if (rows.length === 0) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
-    res.json({ success: true, user: rows[0] });
+
+    // The frontend decides which navigation and screens to render from this
+    // payload, so it needs the RESOLVED grant, not just the role name — an
+    // admin:fedha and an admin:milki are both role 'admin' and must not see
+    // the same menu.
+    //
+    // serializeGrant() hands over the answers rather than the rules, so the
+    // client never carries a second copy of the matrix that can drift out of
+    // step with this one. It decides what to draw; the server still re-checks
+    // every request.
+    res.json({
+      success: true,
+      user: rows[0],
+      access: {
+        role:       rows[0].role,
+        department: rows[0].department || null,
+        ...serializeGrant(req.user),
+      },
+    });
   } catch (err) { next(err); }
 };
 
 
 // ═══════════════════════════════════════════════════════════
-// GET /api/auth/members          — pastor / elder only
+// GET /api/auth/members
+// Ref: BSS-KKKT-2026-003
+//
+// ⚠ This was the widest read path in the system. Rev 1 was gated at the
+// route with authorize('pastor','elder') and then selected a fixed, full
+// column list over the whole users table with no row scoping — so it
+// bypassed the field tiers and group scoping that userController.getUsers
+// enforces. Any role the route admitted received every member in the parish
+// at full width, including email, ahadi_number and marital detail.
+//
+// It now resolves the same way as getUsers:
+//   • columns from memberColumns(req.user) — the caller's field tier
+//   • rows from memberView(req.user).scope — own | group | all
+//
+// The two endpoints answer different questions (this one paginates, sorts,
+// filters and aggregates ministries) but they must agree on who may see
+// what, or the stricter one is decoration.
 // ═══════════════════════════════════════════════════════════
 exports.getMembers = async (req, res, next) => {
   try {
+    const view = memberView(req.user);
+    if (!view.canRead) {
+      return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
+
+    const memberCols = memberColumns(req.user);
+
     const SORTABLE = new Set([
       'full_name', 'jumuiya', 'gender', 'marital_status',
       'occupation', 'created_at', 'member_since', 'date_of_birth',
     ]);
 
-    const sortBy = SORTABLE.has(req.query.sortBy) ? req.query.sortBy : 'full_name';
+    // Only sort by a column the caller can actually see. Sorting by
+    // marital_status on the basic tier would order the page by a field the
+    // response does not contain — and leaks its ordering.
+    const requestedSort = SORTABLE.has(req.query.sortBy) ? req.query.sortBy : 'full_name';
+    const sortBy = memberCols.includes(`u.${requestedSort}`) ? requestedSort : 'full_name';
+
     const order  = req.query.order === 'desc' ? 'DESC' : 'ASC';
     const page   = Math.max(1, parseInt(req.query.page)  || 1);
-    const limit  = Math.min(500, Math.max(1, parseInt(req.query.limit) || 100));
+    // Capped at 200 to match the route validator. Rev 1 allowed 500 here,
+    // so the two disagreed about the maximum page size.
+    const limit  = Math.min(200, Math.max(1, parseInt(req.query.limit) || 100));
     const offset = (page - 1) * limit;
 
     const filterJumuiya      = req.query.jumuiya             || null;
@@ -903,6 +1056,25 @@ exports.getMembers = async (req, res, next) => {
 
     const conditions  = [];
     const whereParams = [];
+
+    // ── Row scope — applied before any user-supplied filter ──
+    // A group-scoped caller is pinned to their own jumuiya and cannot widen
+    // it with ?group_id=. An own-scoped caller (member) sees one row.
+    if (view.scope === 'own') {
+      conditions.push('u.id = ?');
+      whereParams.push(req.user.id);
+    } else if (view.scope === 'group') {
+      if (req.user.groupId == null) {
+        return res.json({
+          success: true,
+          meta: { total: 0, page, limit, pages: 0, sortBy, order, filters: {} },
+          jumuiya_options: [],
+          members: [],
+        });
+      }
+      conditions.push('u.group_id = ?');
+      whereParams.push(req.user.groupId);
+    }
 
     if (filterJumuiya) {
       conditions.push('u.jumuiya = ?');
@@ -925,17 +1097,20 @@ exports.getMembers = async (req, res, next) => {
       whereParams.push(filterGroupId);
     }
     if (search) {
-      conditions.push(`(
-        u.full_name         LIKE ? OR
-        u.phone             LIKE ? OR
-        u.ahadi_number      LIKE ? OR
-        u.namba_ya_usharika LIKE ? OR
-        u.email             LIKE ? OR
-        u.occupation        LIKE ? OR
-        u.jumuiya           LIKE ?
-      )`);
+      // Search only across columns the caller can see. Searching a hidden
+      // column is a read of it: ?search=someone@example.com on the basic
+      // tier would confirm an email address that the response omits.
+      const SEARCHABLE = [
+        'u.full_name', 'u.phone', 'u.ahadi_number',
+        'u.namba_ya_usharika', 'u.email', 'u.occupation', 'u.jumuiya',
+      ];
+      const visible = SEARCHABLE.filter(c =>
+        c === 'u.full_name' || memberCols.includes(c)
+      );
+
+      conditions.push(`(${visible.map(c => `${c} LIKE ?`).join(' OR ')})`);
       const like = `%${search}%`;
-      whereParams.push(like, like, like, like, like, like, like);
+      whereParams.push(...visible.map(() => like));
     }
 
     const whereClause = conditions.length
@@ -968,16 +1143,12 @@ exports.getMembers = async (req, res, next) => {
     const safeLimit  = limit  | 0;
     const safeOffset = offset | 0;
 
+    // Columns come from the caller's field tier. Rev 1 hard-coded the full
+    // list here — including u.slp, which userController deliberately dropped
+    // per the BSS-KKKT-2026-001 review and which this endpoint kept serving.
     const listSql = `
       SELECT
-        u.id, u.full_name, u.email, u.phone, u.ahadi_number,
-        u.namba_ya_usharika, u.role, u.gender, u.date_of_birth,
-        u.place_of_birth, u.member_status, u.marital_status,
-        u.marriage_type, u.occupation, u.profession, u.education,
-        u.workplace, u.jumuiya, u.block_no, u.area_name, u.slp,
-        u.profile_photo_url, u.willing_to_volunteer, u.member_since,
-        u.baptism_date, u.confirmation_date, u.takes_communion,
-        u.is_active, u.last_login, u.created_at,
+        ${memberCols},
         g.name AS group_name,
         (
           SELECT COUNT(*)
@@ -1021,11 +1192,23 @@ exports.getMembers = async (req, res, next) => {
     }));
 
     // ── Jumuiya options ───────────────────────────────────────────────────────
-    const [jumuiyaRows] = await db.execute(
-      `SELECT DISTINCT jumuiya FROM users
-       WHERE jumuiya IS NOT NULL
-       ORDER BY jumuiya ASC`
-    );
+    // Scoped too. Rev 1 listed every jumuiya in the parish regardless of the
+    // caller's scope, which handed a group leader the full map of jumuiya
+    // names — a small leak, but it also populated a filter dropdown with
+    // options that return nothing for them.
+    const [jumuiyaRows] = view.scope === 'all'
+      ? await db.execute(
+          `SELECT DISTINCT jumuiya FROM users
+            WHERE jumuiya IS NOT NULL
+            ORDER BY jumuiya ASC`
+        )
+      : await db.execute(
+          `SELECT DISTINCT jumuiya FROM users
+            WHERE jumuiya IS NOT NULL
+              AND ${view.scope === 'own' ? 'id = ?' : 'group_id = ?'}
+            ORDER BY jumuiya ASC`,
+          [view.scope === 'own' ? req.user.id : req.user.groupId]
+        );
 
     return res.json({
       success: true,
@@ -1036,6 +1219,9 @@ exports.getMembers = async (req, res, next) => {
         pages:  Math.ceil(total / limit),
         sortBy,
         order,
+        // So the client can render the right columns and stop offering
+        // filters that the caller's tier cannot see.
+        access: { fields: view.fields, scope: view.scope },
         filters: {
           jumuiya:        filterJumuiya,
           ministry:       filterMinistry,
