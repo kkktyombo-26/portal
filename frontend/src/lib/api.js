@@ -573,9 +573,121 @@ export const dashboardApi = {
    *   openResolutions?: number,
    *   overdueResolutions?: number,
    *   pendingPledgePayments?: number,
+   *   pendingClearances?: number,
    * } } }>}
+   *
+   * ⚠ `pendingClearances` is consumed by the sidebar's "Authorise Clearances"
+   * badge (BSS-KKKT-2026-004) and must be emitted ONLY to callers holding
+   * uwakili:delete — i.e. admin:fedha and super_admin. If the counts
+   * controller derives its keys from role names rather than the grant, this
+   * key will either leak the queue size to the Treasurer or never appear at
+   * all. The query is:
+   *
+   *   SELECT COUNT(*) FROM pledge_payments
+   *    WHERE source = 'elder' AND status = 'pending_confirmation'
    */
   getCounts: () => api.get('/dashboard/counts'),
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PLEDGE CLEARANCES (BSS-KKKT-2026-004)
+//
+// Elders record pledge payments; Fedha na Mipango authorises them. Kept here
+// rather than in lib/pledgeApi.js because the two halves answer to different
+// grants — uwakili, not sadaka — and mixing them invites someone to reach for
+// a sadaka helper on a clearance screen.
+//
+// Gate every one of these on `access`, not on role names:
+//   lookup / submit  → access.can('uwakili', 'write')   (elders)
+//   queue / decide   → access.can('uwakili', 'delete')  (admin:fedha only)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Hard ceilings the server also enforces; mirrored so the UI can disable
+ *  rather than let the user submit into a 400. */
+export const CLEARANCE_SUBMIT_MAX = 100;
+export const CLEARANCE_DECIDE_MAX = 500;
+
+export const clearanceApi = {
+  /**
+   * GET /api/pledges/clearances/lookup
+   *
+   * ⚠ RETURNS NO PERSONAL DETAILS — by parish rule, an elder recording a
+   * payment is not entitled to the member's name, phone, address or jumuiya.
+   * Do not try to enrich this response from another endpoint to "improve" the
+   * row; the omission is the requirement.
+   *
+   * A number outside the elder's own jumuiya returns the same 404 /
+   * AHADI_NOT_FOUND as a number that does not exist, so the screen must not
+   * distinguish them in its message either.
+   *
+   * @param {string} ahadiNumber
+   * @returns {Promise<{ data: { success: boolean, data: {
+   *   ahadi_number: string,
+   *   pledges: Array<{
+   *     pledge_id: number, campaign_id: number, campaign_name: string,
+   *     pledge_type_name: string|null, pledge_year: number,
+   *     balance_due: number, pending_amount: number, is_fulfilled: boolean,
+   *   }>,
+   * } } }>}
+   */
+  lookup: (ahadiNumber) =>
+    api.get('/pledges/clearances/lookup', {
+      params: { ahadi_number: String(ahadiNumber ?? '').trim() },
+    }),
+
+  /**
+   * POST /api/pledges/clearances
+   * Submits entries for authorisation. NOTHING is applied to a pledge here —
+   * the rows land as pending_confirmation and count only once Fedha approves.
+   *
+   * Partial success is normal: the server returns a per-row `results` array
+   * and skips what it cannot accept (out of scope, bad amount) rather than
+   * failing the batch. Show the skips; do not treat a 201 as "all saved".
+   *
+   * @param {Array<{ pledge_id: number, amount: number, payment_date?: string,
+   *   payment_method?: 'cash'|'bank_transfer'|'mobile_money'|'cheque',
+   *   receipt_number?: string, notes?: string }>} entries
+   */
+  submit: (entries) =>
+    api.post('/pledges/clearances', {
+      entries: (entries ?? []).slice(0, CLEARANCE_SUBMIT_MAX),
+    }),
+
+  /** GET /api/pledges/clearances/mine — this elder's own submissions. */
+  mine: ({ status, limit = 50 } = {}) =>
+    api.get('/pledges/clearances/mine', {
+      params: { ...(status ? { status } : {}), limit: Math.min(limit, 200) },
+    }),
+
+  /** GET /api/pledges/clearances/pending — the authorisation queue. */
+  pending: ({ campaignId, recordedBy, limit = 100 } = {}) =>
+    api.get('/pledges/clearances/pending', {
+      params: {
+        ...(campaignId ? { campaign_id: campaignId } : {}),
+        ...(recordedBy ? { recorded_by: recordedBy } : {}),
+        limit: Math.min(limit, CLEARANCE_DECIDE_MAX),
+      },
+    }),
+
+  /**
+   * PATCH /api/pledges/clearances/approve
+   * Bulk or single — pass one id or fifty; the server takes an array either
+   * way, so the UI needs no separate single-row endpoint.
+   *
+   * Ids already decided come back under `skipped` with a 409 if none remain
+   * pending. That is the two-approvers-same-queue case, not an error to hide.
+   */
+  approve: (paymentIds) =>
+    api.patch('/pledges/clearances/approve', {
+      payment_ids: (paymentIds ?? []).slice(0, CLEARANCE_DECIDE_MAX),
+    }),
+
+  /** PATCH /api/pledges/clearances/reject */
+  reject: (paymentIds, reason) =>
+    api.patch('/pledges/clearances/reject', {
+      payment_ids: (paymentIds ?? []).slice(0, CLEARANCE_DECIDE_MAX),
+      ...(reason ? { reason: String(reason).slice(0, 255) } : {}),
+    }),
 };
 
 export default api;

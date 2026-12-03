@@ -416,6 +416,36 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           labelSw: 'Ahadi Zangu',
           icon:    ICONS.pledges,
         },
+
+        // ── Pledge clearances (BSS-KKKT-2026-004) ──────────────────────────
+        //
+        // Gated on UWAKILI, not SADAKA. That distinction is the whole feature:
+        // an elder holds uwakili:write and NO sadaka grant at all, so this is
+        // the only item in the Finance section they ever see — "Elder = Not
+        // Sadaka" stays true while they can still record a collection.
+        //
+        // Do not "tidy" these onto access.has('sadaka'); that would hand
+        // elders the whole offerings module and hide the queue from Fedha.
+        access.can('uwakili', 'write') && {
+          href:    '/dashboard/pledges/clearances',
+          labelEn: 'Record Clearances',
+          labelSw: 'Ingiza Malipo ya Ahadi',
+          icon:    ICONS.pledges,
+        },
+
+        // Authorisation queue — admin:fedha alone (and super_admin by ALL
+        // ACCESS). The Treasurer and the Accountant hold sadaka:full and will
+        // not see this, which is what the parish asked for.
+        access.can('uwakili', 'delete') && {
+          href:    '/dashboard/pledges/clearances/approve',
+          labelEn: 'Authorise Clearances',
+          labelSw: 'Idhini ya Malipo',
+          icon:    ICONS.pledges,
+          badge:   counts.pendingClearances,
+          urgent:  true,
+          badgeTitleEn: 'clearances awaiting authorisation',
+          badgeTitleSw: 'malipo yanayosubiri idhini',
+        },
       ].filter(Boolean),
     },
     {

@@ -99,6 +99,7 @@ const { authenticate } = require('../middleware/auth');
 const { requirePermission, blockReadOnly } = require('../middleware/permissions');
 const { MODULES } = require('../config/permissions');
 const ctrl = require('../controllers/pledgeController');
+const clr  = require('../controllers/clearanceController');
 
 // Local aliases — the whole file is one module, so name the three tiers once.
 const SADAKA = MODULES.SADAKA;
@@ -108,6 +109,114 @@ const canDeleteSadaka = requirePermission(SADAKA, 'delete');
 
 // ── All pledge routes require authentication ──────────────────────────────────
 router.use(authenticate);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// PLEDGE CLEARANCES (BSS-KKKT-2026-004) — elders record, Fedha authorises
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// Declared BEFORE /campaigns/:id and the other parameterised routes so the
+// literal /clearances/... paths cannot be captured as an :id.
+//
+// These gate on MODULES.UWAKILI, not SADAKA — that is the whole point.
+// Elders hold uwakili:write and no sadaka grant at all, so they reach the
+// lookup and the submit endpoint and nothing else in this file. admin:fedha
+// holds uwakili:full and is the only committee that can authorise (plus
+// super_admin, by ALL ACCESS).
+const canSubmitClearance  = requirePermission(MODULES.UWAKILI, 'write');
+const canReadClearance    = requirePermission(MODULES.UWAKILI, 'read');
+const canDecideClearance  = requirePermission(MODULES.UWAKILI, 'delete');
+
+// Look up a member by ahadi number. Returns the number and their pledges —
+// no name, phone, address or jumuiya. See the controller for why.
+router.get(
+  '/clearances/lookup',
+  canReadClearance,
+  [
+    query('ahadi_number')
+      .trim().notEmpty().withMessage('ahadi_number is required')
+      .isLength({ max: 32 }).withMessage('ahadi_number is too long'),
+  ],
+  validate,
+  clr.lookupByAhadi
+);
+
+// An elder's own submissions and what became of them.
+router.get(
+  '/clearances/mine',
+  canReadClearance,
+  [
+    query('limit').optional().isInt({ min: 1, max: 200 }),
+    query('status').optional().isIn(['pending_confirmation', 'confirmed', 'rejected']),
+  ],
+  validate,
+  clr.myClearances
+);
+
+// The authorisation queue.
+router.get(
+  '/clearances/pending',
+  canDecideClearance,
+  [
+    query('limit').optional().isInt({ min: 1, max: 500 }),
+    query('campaign_id').optional().isInt({ min: 1 }),
+    query('recorded_by').optional().isInt({ min: 1 }),
+  ],
+  validate,
+  clr.pendingClearances
+);
+
+// Submit one or more clearances. Creates pending rows; nothing counts yet.
+router.post(
+  '/clearances',
+  blockReadOnly,
+  canSubmitClearance,
+  [
+    body('entries').isArray({ min: 1, max: 100 })
+      .withMessage('entries must be an array of 1–100 items'),
+    body('entries.*.pledge_id').isInt({ min: 1 })
+      .withMessage('Each entry needs a pledge_id'),
+    body('entries.*.amount').isFloat({ min: 0.01 })
+      .withMessage('amount must be greater than 0'),
+    body('entries.*.payment_date').optional().isISO8601()
+      .withMessage('payment_date must be YYYY-MM-DD'),
+    body('entries.*.payment_method').optional()
+      .isIn(['cash', 'bank_transfer', 'mobile_money', 'cheque']),
+    body('entries.*.receipt_number').optional({ nullable: true }).isString(),
+    body('entries.*.notes').optional({ nullable: true }).isString(),
+  ],
+  validate,
+  clr.submitClearances
+);
+
+// Authorise or refuse — in bulk or one at a time; the UI passes an array
+// either way.
+router.patch(
+  '/clearances/approve',
+  blockReadOnly,
+  canDecideClearance,
+  [
+    body('payment_ids').isArray({ min: 1, max: 500 })
+      .withMessage('payment_ids must be an array of 1–500 ids'),
+    body('payment_ids.*').isInt({ min: 1 }),
+  ],
+  validate,
+  clr.approveClearances
+);
+
+router.patch(
+  '/clearances/reject',
+  blockReadOnly,
+  canDecideClearance,
+  [
+    body('payment_ids').isArray({ min: 1, max: 500 })
+      .withMessage('payment_ids must be an array of 1–500 ids'),
+    body('payment_ids.*').isInt({ min: 1 }),
+    body('reason').optional({ nullable: true }).isString()
+      .isLength({ max: 255 }).withMessage('reason must be under 255 characters'),
+  ],
+  validate,
+  clr.rejectClearances
+);
 
 // ── Pledge types (catalogue) ──────────────────────────────────────────────────
 // No permission check: the catalogue is just the list of things one may pledge

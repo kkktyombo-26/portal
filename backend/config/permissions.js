@@ -99,6 +99,7 @@ const MODULES = {
   NYARAKA:       'nyaraka',        // Document register
   VIONGOZI:      'viongozi',       // Leaders & committees
   USAJILI:       'usajili',        // The member register: admitting, approving
+  UWAKILI:       'uwakili',        // Pledge clearances: submit, then approve
   TEHAMA:        'tehama',         // Users, roles, backup, audit trail
 };
 
@@ -245,6 +246,14 @@ const MATRIX = {
       [MODULES.VITEGA_UCHUMI]: 'full',
       [MODULES.NYARAKA]:       'write',
       [MODULES.VIKAO]:         'read',
+      // Authorises the clearances elders submit. The parish asked for this to
+      // sit with Fedha na Mipango ALONE — not with the Treasurer or the
+      // Accountant, who may confirm an ordinary payment but not one of these.
+      //
+      // That is why clearances are a module of their own rather than part of
+      // sadaka: whoever records the money must not be able to authorise it,
+      // and the authorising step has exactly one owner.
+      [MODULES.UWAKILI]:       'full',
     },
   },
 
@@ -342,6 +351,20 @@ const MATRIX = {
       // vs own jumuiya) comes from members.scope below, so a group leader still
       // only reaches their own.
       [MODULES.VIKAO]:        'write',
+      // Submit pledge clearances for members of his own jumuiya — 'write',
+      // never 'full': he records, Fedha authorises.
+      //
+      // Note what he STILL does not hold: no sadaka grant at all. So no
+      // campaign totals, no reports, no other member's payment history, and
+      // no member record beyond what the PII-free ahadi lookup returns. The
+      // parish rule "Elder = Not Sadaka" survives — this is a narrow
+      // submit-for-approval capability, not access to the offerings module.
+      //
+      // Row scope comes from members.scope ('group'), so the lookup only
+      // finds members of his own jumuiya. For parish-wide collection add:
+      //     scopes: { [MODULES.UWAKILI]: 'all' }
+      // to the scopes line above.
+      [MODULES.UWAKILI]:      'write',
     },
   },
 
@@ -545,6 +568,7 @@ function serializeGrant(user) {
       members: { access: 'none', fields: 'basic', scope: 'own',
                  canRead: false, canWrite: false, canDelete: false },
       modules: {},
+      scopes: {},
     };
   }
 

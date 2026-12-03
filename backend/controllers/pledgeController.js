@@ -1027,6 +1027,8 @@ exports.updatePayment = async (req, res, next) => {
     const paymentId = parseInt(req.params.paymentId);
 
     const [existingRows] = await db.execute(
+      // pp.* includes `source`, added by migration 004 — the guard below
+      // depends on it being selected.
       `SELECT pp.*, mp.member_id, mp.annual_amount, mp.is_fulfilled, mp.status AS pledge_status
        FROM pledge_payments pp
        JOIN member_pledges mp ON mp.id = pp.pledge_id
@@ -1037,6 +1039,22 @@ exports.updatePayment = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Payment not found.' });
     }
     const existing = existingRows[0];
+
+    // ⚠ CLOSES A BYPASS (BSS-KKKT-2026-004).
+    //
+    // This endpoint requires sadaka:write, which mweka_hazina and mhasibu
+    // hold. Elder clearances are approved by admin:fedha ALONE — so without
+    // this check the Treasurer or the Accountant could confirm an elder's
+    // pending entry here and walk straight around that rule. Clearances are
+    // decided only through /api/pledges/clearances/{approve,reject}.
+    if (existing.source === 'elder' && !can(req.user, MODULES.UWAKILI, 'delete')) {
+      return res.status(403).json({
+        success: false,
+        code:    'CLEARANCE_NOT_YOURS_TO_DECIDE',
+        message: 'Maombi ya wazee yanaidhinishwa na Fedha na Mipango tu. ' +
+                 '/ Elder clearances are authorised by Fedha na Mipango only.',
+      });
+    }
 
     // group_leader scope guard
     if (sadakaScope(req.user) === 'group') {
@@ -1166,6 +1184,17 @@ exports.deletePayment = async (req, res, next) => {
     );
     if (!existing.length) {
       return res.status(404).json({ success: false, message: 'Payment not found.' });
+    }
+
+    // Same reasoning as updatePayment: a role that could not authorise an
+    // elder's clearance should not be able to delete the record of it either.
+    if (existing[0].source === 'elder' && !can(req.user, MODULES.UWAKILI, 'delete')) {
+      return res.status(403).json({
+        success: false,
+        code:    'CLEARANCE_NOT_YOURS_TO_DECIDE',
+        message: 'Maombi ya wazee yanashughulikiwa na Fedha na Mipango tu. ' +
+                 '/ Elder clearances are handled by Fedha na Mipango only.',
+      });
     }
 
     const pledgeId = existing[0].pledge_id;
