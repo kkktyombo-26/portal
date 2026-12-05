@@ -6,8 +6,6 @@ import * as XLSX from 'xlsx';
 import { JUMUIYA_LIST } from '../../lib/constants';
 import { useAuth } from '../../hooks/useAuth';
 import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../lib/permissions';
-// R2UploadService was imported and never used — the CV block in step 3 read a
-// field this form never sets. Removed with that block; see step 3.
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 16, className = '' }) => (
@@ -42,8 +40,6 @@ const ICONS = {
 
 // ── Shared primitives ──────────────────────────────────────────────────────
 function Field({ label, error, hint, children, className = '' }) {
-  // className was already being passed by step 1's "Place of birth" field
-  // (sm:col-span-2) and silently dropped, so that field never spanned.
   return (
     <div className={`form-group ${className}`}>
       {label && <label className="form-label">{label}</label>}
@@ -96,41 +92,38 @@ const EMPTY_FORM = {
   // Step 1 – Personal
   gender: '', date_of_birth: '', place_of_birth: '',
   // Step 2 – Marital
-  marital_status: '', marriage_type: '', marriage_date: '',
-  marriage_place: '', spouse_name: '', spouse_phone: '',
-  cohabiting_partner_name: '',
+  marital_status: '', spouse_name: '', spouse_phone: '',
   // Step 3 – Professional
-  occupation: '', workplace: '', education: '', profession: '',
-  willing_to_volunteer: '',
+  occupation: '',
   // Step 4 – Residence
-  jumuiya: '', block_no: '', area_name: '', slp: '',
-  neighbour_member_name: '', neighbour_member_phone: '',
-  elder_name: '', elder_phone: '', previous_church: '',
-  // Step 5 – Dependants (array, separate state)
-  // Step 6 – Password
+  jumuiya: '',
+  // Step 5 – Spiritual
+  baptism_date: '', confirmation_date: '', takes_communion: '',
+  // Step 6 – Dependants (array, separate state)
+  // Step 7 – Password
   password: '', autoPassword: true,
 };
 
 const EMPTY_DEPENDANT = { full_name: '', date_of_birth: '', relationship: '' };
 
 const WIZARD_STEPS = [
-  { short: 'Account',    label: 'Account basics',           icon: ICONS.user },
-  { short: 'Personal',   label: 'Personal details',         icon: ICONS.user },
-  { short: 'Marital',    label: 'Marital information',      icon: ICONS.heart },
-  { short: 'Work',       label: 'Professional & education', icon: ICONS.briefcase },
-  { short: 'Residence',  label: 'Residence & contacts',     icon: ICONS.mapPin },
-  { short: 'Dependants', label: 'Dependants',               icon: ICONS.baby },
-  { short: 'Password',   label: 'Password',                 icon: ICONS.key },
+  { short: 'Account',    label: 'Account basics',      icon: ICONS.user },
+  { short: 'Personal',   label: 'Personal details',    icon: ICONS.user },
+  { short: 'Marital',    label: 'Marital information', icon: ICONS.heart },
+  { short: 'Work',       label: 'Professional',        icon: ICONS.briefcase },
+  { short: 'Residence',  label: 'Residence',           icon: ICONS.mapPin },
+  { short: 'Spiritual',  label: 'Spiritual',           icon: ICONS.heart },
+  { short: 'Dependants', label: 'Dependants',          icon: ICONS.baby },
+  { short: 'Password',   label: 'Password',            icon: ICONS.key },
 ];
 
 // ── Bulk: column map ───────────────────────────────────────────────────────
-// KKKT Excel exact column names (Swahili) first, then generic English template names
 const COL_MAP = {
   // ── KKKT Excel (Swahili) ─────────────────────────────────────────────────
   'ahadi number':               'ahadi_number',
   'jina la msharika':           'full_name',
   'namba ya simu':              'phone',
-  'gander':                     'gender',          // typo in Excel — handled
+  'gander':                     'gender',
   'marital status':             'marital_status',
   'kazi/ujuzi':                 'occupation',
   'kazi':                       'occupation',
@@ -153,55 +146,11 @@ const COL_MAP = {
   'date of birth':              'date_of_birth',
   'dob':                        'date_of_birth',
   'place of birth':             'place_of_birth',
-  'marriage type':              'marriage_type',
-  'marriage date':              'marriage_date',
-  'marriage place':             'marriage_place',
   'spouse name':                'spouse_name',
   'spouse phone':               'spouse_phone',
-  'cohabiting partner name':    'cohabiting_partner_name',
   'occupation':                 'occupation',
-  'workplace':                  'workplace',
-  'education':                  'education',
-  'profession':                 'profession',
-  'willing to volunteer':       'willing_to_volunteer',
-  'block no':                   'block_no',
-  'block number':               'block_no',
-  'area name':                  'area_name',
-  'area':                       'area_name',
-  'mtaa':                       'area_name',
-  'slp':                        'slp',
-  'p.o. box':                   'slp',
-  'po box':                     'slp',
-  'neighbour member name':      'neighbour_member_name',
-  'neighbour member phone':     'neighbour_member_phone',
-  'elder name':                 'elder_name',
-  'elder phone':                'elder_phone',
-  'previous church':            'previous_church',
 };
 
-/* ─── Roles ───────────────────────────────────────────────────────────────────
- *
- * ⚠ WHAT WAS HERE, AND WHY IT BROKE THE WHOLE IMPORT
- *
- *     const VALID_ROLES = new Set(['pastor', 'elder', 'group_leader', 'member']);
- *
- * 'pastor' was renamed to 'super_admin' and is no longer in ROLE_LIST, which
- * routes/auth.js validates with `body('users.*.role').isIn(ROLE_LIST)`. A
- * validator failure rejects the REQUEST, not the row — so one spreadsheet cell
- * reading "pastor" returned 400 and NOT ONE MEMBER of a 900-row register was
- * imported, with no indication which row was at fault.
- *
- * Seven roles were also missing, so a sheet naming a Mweka Hazina, Mhasibu,
- * Auditor, Muinjilisti, Mtheolojia or Parish Worker had it silently rewritten
- * to 'member'.
- *
- * ── Who may assign what ─────────────────────────────────────────────────────
- * resolveAssignedRole() in authController refuses ANY role but 'member' unless
- * the caller is super_admin. So this form offers the full list only to a
- * super_admin; everyone else creates members, which is all the server would
- * accept from them anyway. Offering a choice that is certain to be refused is
- * worse than offering none.
- * ──────────────────────────────────────────────────────────────────────────── */
 const VALID_ROLES = new Set(Object.keys(ROLE_LABELS));
 
 const roleOptions = (lang) =>
@@ -216,24 +165,11 @@ const departmentOptions = (lang) =>
     label: DEPARTMENT_LABELS[d]?.[lang === 'sw' ? 'sw' : 'en'] ?? DEPARTMENT_LABELS[d]?.en ?? d,
   }));
 
-/* ─── The pledge number is a plain number ─────────────────────────────────────
- * Mirrors config/ahadiNumber.js on the server, which is authoritative: digits
- * only, not zero, at most 32 digits. Checked here so a bad cell is flagged in
- * the preview table rather than skipped silently during the import.
- *
- * Leading zeros are ACCEPTED on input — someone copying 0421 off a card should
- * be able to type what they see. The server canonicalises to 421, so either
- * spelling finds the same member.
- */
 const isValidAhadi = (v) => {
   const t = String(v ?? '').trim();
   return /^[0-9]{1,32}$/.test(t) && !/^0+$/.test(t);
 };
 
-/* The marital_status ENUM as migration 002 left it. 'Anaishi na mtu' was added
- * by that migration FOR the cohabiting case, and this form never offered it —
- * see the Tengana note in step 2. 'Talaka' is the value the old UI sent and the
- * enum never accepted; spreadsheets still carry it, so it is remapped. */
 const MARITAL_VALUES = new Set([
   'Ameoa', 'Hajaoa', 'Ameolewa', 'Hajaolewa',
   'Mjane', 'Mgane', 'Talikiwa', 'Tengana', 'Anaishi na mtu',
@@ -252,12 +188,9 @@ function downloadTemplate() {
   const headers = [
     'Full Name', 'Email', 'Phone', 'Ahadi Number', 'Role', 'Namba Ya Usharika', 'Password',
     'Gender', 'Date of Birth', 'Place of Birth',
-    'Marital Status', 'Marriage Type', 'Marriage Date', 'Marriage Place',
-    'Spouse Name', 'Spouse Phone', 'Cohabiting Partner Name',
-    'Occupation', 'Workplace', 'Education', 'Profession', 'Willing to Volunteer',
-    'Jumuiya', 'Block No', 'Area Name', 'SLP',
-    'Neighbour Member Name', 'Neighbour Member Phone',
-    'Elder Name', 'Elder Phone', 'Previous Church',
+    'Marital Status', 'Spouse Name', 'Spouse Phone',
+    'Occupation',
+    'Jumuiya',
   ];
 
   const hints = [
@@ -266,19 +199,17 @@ function downloadTemplate() {
     'e.g. U-001', 'Leave blank to auto-generate',
     'Male | Female', 'YYYY-MM-DD', '',
     'Ameoa | Ameolewa | Hajaoa | Hajaolewa | Mjane | Mgane | Talikiwa | Tengana | Anaishi na mtu',
-    'Kikristo | Siya Kikristo', 'YYYY-MM-DD', '', '', '', '',
-    '', '', '', '', 'Yes | No',
-    '', '', '', '', '', '', '', '', '',
+    '', '',
+    '',
+    '',
   ];
 
   const example = [
     'Maria Joseph', 'maria@example.com', '+255700000001', '5', 'member', 'U-001', '',
     'Female', '1990-05-15', 'Dar es Salaam',
-    'Ameolewa', 'Kikristo', '2015-06-20', 'Kanisa Kuu',
-    'Joseph Mwangi', '+255700000002', '',
-    'Teacher', 'Shule ya Sekondari Yombo', "Bachelor's Degree", 'Electrician', 'Yes',
-    'Jumuiya ya Upendo', 'B-12', 'Kinondoni', 'S.L.P 1234',
-    'Anna Banda', '+255700000003', 'Mzee Paulo', '+255700000004', 'KKKT Dar es Salaam',
+    'Ameolewa', 'Joseph Mwangi', '+255700000002',
+    'Teacher',
+    'Jumuiya ya Upendo',
   ];
 
   const ws = XLSX.utils.aoa_to_sheet([headers, hints, example]);
@@ -290,7 +221,7 @@ function downloadTemplate() {
   XLSX.writeFile(wb, 'members_template.xlsx');
 }
 
-// ── Bulk: parse workbook (supports KKKT multi-sheet + generic template) ────
+// ── Bulk: parse workbook ───────────────────────────────────────────────────
 function parseWorkbook(arrayBuffer) {
   const wb = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
   const allUsers = [];
@@ -300,7 +231,6 @@ function parseWorkbook(arrayBuffer) {
     const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
     if (rows.length < 2) continue;
 
-    // Find the real header row — scan first 5 rows for a recognised column
     let headerIdx = 0;
     for (let i = 0; i < Math.min(5, rows.length); i++) {
       const joined = rows[i].map(c => String(c).toLowerCase().trim()).join(' ');
@@ -314,22 +244,19 @@ function parseWorkbook(arrayBuffer) {
 
     const rawHeaders = rows[headerIdx].map(h => String(h).toLowerCase().trim());
 
-    // Detect and skip a hints row (template format: row 1 contains "optional" in email col)
     const emailColIdx = rawHeaders.indexOf('email');
     const isHintsRow  = rows[headerIdx + 1] && emailColIdx >= 0 &&
       String(rows[headerIdx + 1][emailColIdx]).toLowerCase().includes('optional');
     const dataStart = headerIdx + (isHintsRow ? 2 : 1);
 
-    // Build field → column index map (ignore unmapped / pledge columns)
     const fieldIndex = {};
     rawHeaders.forEach((h, i) => { if (COL_MAP[h]) fieldIndex[COL_MAP[h]] = i; });
-    if (!('full_name' in fieldIndex)) continue;  // sheet has no recognisable name column
+    if (!('full_name' in fieldIndex)) continue;
 
     for (let r = dataStart; r < rows.length; r++) {
       const row = rows[r];
       if (row.every(c => c === '' || c === null || c === undefined)) continue;
 
-      // Skip KKKT sub-header row (pledge column labels: JENGO, UWAKILI, etc.)
       const firstCell = String(row[0] ?? '').trim().toUpperCase();
       if (['JENGO', 'UWAKILI', 'MFUKO WA ELIMU', 'MAENDELEO'].some(k => firstCell.includes(k))) continue;
 
@@ -342,24 +269,13 @@ function parseWorkbook(arrayBuffer) {
         }
 
         val = (val === null || val === undefined) ? '' : String(val).trim();
-        if (!val || val === '0') continue;   // ignore empty cells and pledge zeroes
+        if (!val || val === '0') continue;
 
-        // Normalise gender — Excel has 'MALE'/'FEMALE', DB wants 'Male'/'Female'
         if (field === 'gender') {
           const g = val.toLowerCase();
           val = g === 'male' ? 'Male' : g === 'female' ? 'Female' : val;
         }
 
-        // Normalise willing_to_volunteer → boolean string
-        if (field === 'willing_to_volunteer') {
-          val = ['yes', 'ndio', 'true', '1'].includes(val.toLowerCase()) ? 'true' : 'false';
-        }
-
-        // Normalise marital_status against the ENUM. The old UI sent 'Talaka',
-        // which the enum never accepted — those saves stored '' or threw, and
-        // registers exported since still carry it. Unknown values are kept as
-        // typed so validateRows can flag the row instead of quietly dropping
-        // the member's marital status.
         if (field === 'marital_status') {
           const alias = MARITAL_ALIASES[val.toLowerCase()];
           if (alias) val = alias;
@@ -389,12 +305,8 @@ function parseWorkbook(arrayBuffer) {
 }
 
 // ── Bulk: validate rows ────────────────────────────────────────────────────
-// Accept email, phone, OR ahadi_number as a valid identifier (KKKT Excel has no email)
 function validateRows(rows, canAssignRoles) {
-  // Everything the server would refuse is caught here, so it shows in the
-  // preview as a skipped row with a reason rather than surfacing as a bare
-  // 400 — or worse, as a silent rewrite.
-  const seenAhadi = new Map();   // canonical → first row that used it
+  const seenAhadi = new Map();
 
   return rows.map(u => {
     const errs = [];
@@ -408,8 +320,6 @@ function validateRows(rows, canAssignRoles) {
       if (!isValidAhadi(u.ahadi_number)) {
         errs.push(`Ahadi "${u.ahadi_number}" is not a plain number`);
       } else {
-        // '0421' and '421' are one pledge. Two rows carrying both would pass
-        // a raw string comparison and create two members for one number.
         const canon = String(u.ahadi_number).trim().replace(/^0+/, '');
         if (seenAhadi.has(canon)) {
           errs.push(`Ahadi ${canon} already used on row ${seenAhadi.get(canon)}`);
@@ -423,9 +333,6 @@ function validateRows(rows, canAssignRoles) {
       errs.push(`Marital status "${u.marital_status}" is not recognised`);
     }
 
-    // resolveAssignedRole refuses any role but 'member' unless the caller is
-    // super_admin. Flagged rather than sent, because the server skips such a
-    // row and the import would look like it half-worked.
     if (u.role && u.role !== 'member' && !canAssignRoles) {
       errs.push(`Only a Super Admin may assign the role "${u.role}"`);
     }
@@ -436,7 +343,6 @@ function validateRows(rows, canAssignRoles) {
 
 // ── BulkPreviewTable ───────────────────────────────────────────────────────
 function BulkPreviewTable({ rows, onRemove }) {
-  // Count per sheet for the footer summary
   const sheetCounts = rows.reduce((acc, r) => {
     if (r._sheet) acc[r._sheet] = (acc[r._sheet] || 0) + 1;
     return acc;
@@ -497,7 +403,6 @@ function BulkPreviewTable({ rows, onRemove }) {
       </div>
       <div className="card-footer flex items-center gap-2 flex-wrap">
         <span className="text-xs text-[var(--text-tertiary)]">{rows.length} rows total</span>
-        {/* Per-sheet counts — useful when WANAUME + WANAWAKE are both loaded */}
         {sheetNames.length > 1 && sheetNames.map(s => (
           <span key={s} className="text-xs text-[var(--text-tertiary)]">
             · {s}: {sheetCounts[s]}
@@ -606,13 +511,9 @@ function DependantRow({ dep, idx, onChange, onRemove }) {
 // ════════════════════════════════════════════════════════════════════════════
 export default function AdminAddMemberModal({ onClose, onAdded }) {
   const { lang, access } = useAuth();
-
-  // Only a super_admin may create an account with any role but 'member'
-  // (resolveAssignedRole in authController). Everything below follows from
-  // this one fact rather than from a role name.
   const canAssignRoles = Boolean(access?.isSuperAdmin);
 
-  const [tab, setTab] = useState('single'); // 'single' | 'bulk'
+  const [tab, setTab] = useState('single');
 
   // ── Single – wizard state ────────────────────────────────────────────────
   const [step, setStep]             = useState(0);
@@ -649,8 +550,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
       else if (form.email.trim() && !/\S+@\S+\.\S+/.test(form.email))
         e.email = 'Enter a valid email address.';
 
-      // Digits only — the server refuses anything else and the UNIQUE index
-      // would otherwise hold a second, un-findable spelling of a pledge.
       if (form.ahadi_number.trim() && !isValidAhadi(form.ahadi_number))
         e.ahadi_number = 'An ahadi number is digits only (e.g. 421).';
 
@@ -659,7 +558,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
       if (form.role === 'admin' && !form.department)
         e.department = "Role 'admin' requires a department.";
     }
-    if (s === 6) {
+    if (s === 7) {
       if (!form.autoPassword && form.password.length < 6)
         e.password = 'Password must be at least 6 characters.';
     }
@@ -683,44 +582,31 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
   // ── Final submit ──────────────────────────────────────────────────────────
   const handleSingleSubmit = async () => {
-    const e = validateStep(6);
+    const e = validateStep(7);
     if (Object.keys(e).length) { setErrors(e); return; }
     setSaving(true);
     try {
       const payload = {
-        full_name:                form.full_name.trim()              || undefined,
-        email:                    form.email.trim()                  || undefined,
-        phone:                    form.phone.trim()                  || undefined,
-        role:                     form.role,
-        department:               form.role === 'admin' ? form.department : undefined,
-        namba_ya_usharika:        form.namba_ya_usharika.trim()      || undefined,
-        ahadi_number:             form.ahadi_number.trim()           || undefined,
-        gender:                   form.gender                        || undefined,
-        date_of_birth:            form.date_of_birth                 || undefined,
-        place_of_birth:           form.place_of_birth.trim()         || undefined,
-        marital_status:           form.marital_status                || undefined,
-        marriage_type:            form.marriage_type                 || undefined,
-        marriage_date:            form.marriage_date                 || undefined,
-        marriage_place:           form.marriage_place.trim()         || undefined,
-        spouse_name:              form.spouse_name.trim()            || undefined,
-        spouse_phone:             form.spouse_phone.trim()           || undefined,
-        cohabiting_partner_name:  form.cohabiting_partner_name.trim()|| undefined,
-        occupation:               form.occupation.trim()             || undefined,
-        workplace:                form.workplace.trim()              || undefined,
-        education:                form.education.trim()              || undefined,
-        profession:               form.profession.trim()             || undefined,
-        willing_to_volunteer:     form.willing_to_volunteer === ''
-                                    ? undefined
-                                    : form.willing_to_volunteer === 'true',
-        jumuiya:                  form.jumuiya.trim()                || undefined,
-        block_no:                 form.block_no.trim()               || undefined,
-        area_name:                form.area_name.trim()              || undefined,
-        slp:                      form.slp.trim()                    || undefined,
-        neighbour_member_name:    form.neighbour_member_name.trim()  || undefined,
-        neighbour_member_phone:   form.neighbour_member_phone.trim() || undefined,
-        elder_name:               form.elder_name.trim()             || undefined,
-        elder_phone:              form.elder_phone.trim()            || undefined,
-        previous_church:          form.previous_church.trim()        || undefined,
+        full_name:         form.full_name.trim()         || undefined,
+        email:             form.email.trim()             || undefined,
+        phone:             form.phone.trim()             || undefined,
+        role:              form.role,
+        department:        form.role === 'admin' ? form.department : undefined,
+        namba_ya_usharika: form.namba_ya_usharika.trim() || undefined,
+        ahadi_number:      form.ahadi_number.trim()      || undefined,
+        gender:            form.gender                   || undefined,
+        date_of_birth:     form.date_of_birth            || undefined,
+        place_of_birth:    form.place_of_birth.trim()    || undefined,
+        marital_status:    form.marital_status           || undefined,
+        spouse_name:       form.spouse_name.trim()       || undefined,
+        spouse_phone:      form.spouse_phone.trim()      || undefined,
+        occupation:        form.occupation.trim()        || undefined,
+        jumuiya:           form.jumuiya.trim()           || undefined,
+        baptism_date:      form.baptism_date             || undefined,
+        confirmation_date: form.confirmation_date        || undefined,
+        takes_communion:   form.takes_communion === ''
+                             ? undefined
+                             : form.takes_communion === 'true',
         dependants: dependants
           .filter(d => d.full_name.trim())
           .map(({ full_name, date_of_birth, relationship }) => ({
@@ -790,7 +676,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     }
     setUploading(true);
     try {
-      // Strip internal tracking keys before sending
       const payload = validRows.map(({ _row, _errors, _sheet, ...u }) => u);
       const res = await authApi.adminBulkCreate({ users: payload });
       setBulkResult(res.data);
@@ -897,7 +782,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
           <>
             <StepBar steps={WIZARD_STEPS} current={step} />
 
-            {/* Step header */}
             <div className="px-6 pt-4 pb-1 flex items-center gap-2">
               <div className="w-8 h-8 rounded-full bg-[var(--navy-50)] flex items-center justify-center flex-shrink-0">
                 <Icon path={WIZARD_STEPS[step].icon} size={14} className="text-[var(--navy)]" />
@@ -951,7 +835,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                     />
                   </Field>
 
-                  {/* Show root identifier error only when all three are empty */}
                   {!form.email.trim() && !form.phone.trim() && !form.ahadi_number.trim() && errors.email && (
                     <p className="form-error -mt-2">{errors.email}</p>
                   )}
@@ -967,9 +850,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]">
                           <Icon path={ICONS.hash} size={13} />
                         </span>
-                        {/* Digits only, numeric keypad on phones. Leading
-                            zeros are allowed here so a card reading 0421 can
-                            be typed as seen; the server stores 421. */}
                         <TextInput
                           value={form.ahadi_number}
                           onChange={e => set('ahadi_number', e.target.value.replace(/[^0-9]/g, '').slice(0, 32))}
@@ -988,15 +868,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                       />
                     </Field>
                   </div>
-                  {/* ── Role ───────────────────────────────────────────────
-                      Was member | group_leader | elder | pastor. 'pastor' no
-                      longer exists and the server rejects it outright, so that
-                      option could only fail. Seven other roles were missing.
 
-                      resolveAssignedRole refuses any role but 'member' unless
-                      the caller is super_admin — so a Katibu, who can admit
-                      members, gets the explanation rather than a dropdown of
-                      choices that would all be refused. */}
                   {canAssignRoles ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Field label="Role" error={errors.role}>
@@ -1055,73 +927,37 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               {/* ── Step 2: Marital ───────────────────────────────────── */}
               {step === 2 && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Marital status">
-                      <SelectInput value={form.marital_status} onChange={e => set('marital_status', e.target.value)}>
-                        <option value="">— Select —</option>
-                        <option value="Ameoa">Ameoa (Married — Male)</option>
-                        <option value="Ameolewa">Ameolewa (Married — Female)</option>
-                        <option value="Hajaoa">Hajaoa (Single — Male)</option>
-                        <option value="Hajaolewa">Hajaolewa (Single — Female)</option>
-                        <option value="Mjane">Mjane (Widower — Male)</option>
-                        <option value="Mgane">Mgane (Widow — Female)</option>
-                        <option value="Talikiwa">Talikiwa (Divorced)</option>
-                        <option value="Tengana">Tengana (Separated)</option>
-                        {/* Migration 002 added this value to the ENUM FOR the
-                            cohabiting case, and this form never offered it.
-                            Meanwhile 'Tengana' was labelled "Separated /
-                            Cohabiting" and drove the partner-name field — so
-                            cohabiting could only be recorded by mislabelling
-                            the member as separated. */}
-                        <option value="Anaishi na mtu">Anaishi na mtu (Cohabiting)</option>
-                      </SelectInput>
-                    </Field>
-                    <Field label="Marriage type">
-                      <SelectInput value={form.marriage_type} onChange={e => set('marriage_type', e.target.value)}>
-                        <option value="">— Select —</option>
-                        <option value="Kikristo">Kikristo (Christian)</option>
-                        <option value="Siya Kikristo">Siya Kikristo (Non-Christian)</option>
-                      </SelectInput>
-                    </Field>
-                  </div>
+                  <Field label="Marital status">
+                    <SelectInput value={form.marital_status} onChange={e => set('marital_status', e.target.value)}>
+                      <option value="">— Select —</option>
+                      <option value="Ameoa">Ameoa (Married — Male)</option>
+                      <option value="Ameolewa">Ameolewa (Married — Female)</option>
+                      <option value="Hajaoa">Hajaoa (Single — Male)</option>
+                      <option value="Hajaolewa">Hajaolewa (Single — Female)</option>
+                      <option value="Mjane">Mjane (Widower — Male)</option>
+                      <option value="Mgane">Mgane (Widow — Female)</option>
+                      <option value="Talikiwa">Talikiwa (Divorced)</option>
+                      <option value="Tengana">Tengana (Separated)</option>
+                      <option value="Anaishi na mtu">Anaishi na mtu (Cohabiting)</option>
+                    </SelectInput>
+                  </Field>
 
-                  {isMarried && (
+                  {(isMarried || isCohabiting) && (
                     <>
                       <div className="divider" />
-                      <SectionLabel>Spouse information</SectionLabel>
+                      <SectionLabel>{isCohabiting ? 'Partner information' : 'Spouse information'}</SectionLabel>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <Field label="Spouse name">
+                        <Field label={isCohabiting ? 'Partner name' : 'Spouse name'}>
                           <TextInput value={form.spouse_name}
                             onChange={e => set('spouse_name', e.target.value)}
                             placeholder="Full name" />
                         </Field>
-                        <Field label="Spouse phone">
+                        <Field label={isCohabiting ? 'Partner phone' : 'Spouse phone'}>
                           <TextInput type="tel" value={form.spouse_phone}
                             onChange={e => set('spouse_phone', e.target.value)}
                             placeholder="+255 700 000 000" />
                         </Field>
-                        <Field label="Marriage date">
-                          <TextInput type="date" value={form.marriage_date}
-                            onChange={e => set('marriage_date', e.target.value)} />
-                        </Field>
-                        <Field label="Marriage place">
-                          <TextInput value={form.marriage_place}
-                            onChange={e => set('marriage_place', e.target.value)}
-                            placeholder="e.g. Kanisa Kuu" />
-                        </Field>
                       </div>
-                    </>
-                  )}
-
-                  {isCohabiting && (
-                    <>
-                      <div className="divider" />
-                      <SectionLabel>Partner information</SectionLabel>
-                      <Field label="Partner name">
-                        <TextInput value={form.cohabiting_partner_name}
-                          onChange={e => set('cohabiting_partner_name', e.target.value)}
-                          placeholder="Full name" />
-                      </Field>
                     </>
                   )}
                 </>
@@ -1129,120 +965,54 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
               {/* ── Step 3: Professional ─────────────────────────────── */}
               {step === 3 && (
+                <Field label="Occupation">
+                  <TextInput value={form.occupation}
+                    onChange={e => set('occupation', e.target.value)}
+                    placeholder="e.g. Teacher" />
+                </Field>
+              )}
+
+              {/* ── Step 4: Residence ─────────────────────────────────── */}
+              {step === 4 && (
+                <Field label="Jumuiya">
+                  <TextInput
+                    list="jumuiya-options"
+                    value={form.jumuiya}
+                    onChange={e => set('jumuiya', e.target.value)}
+                    placeholder="Select or type jumuiya…"
+                  />
+                  <datalist id="jumuiya-options">
+                    {JUMUIYA_LIST.map(j => <option key={j} value={j} />)}
+                  </datalist>
+                </Field>
+              )}
+
+              {/* ── Step 5: Spiritual ─────────────────────────────────── */}
+              {step === 5 && (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Occupation">
-                      <TextInput value={form.occupation}
-                        onChange={e => set('occupation', e.target.value)}
-                        placeholder="e.g. Teacher" />
+                    <Field label="Baptism date">
+                      <TextInput type="date" value={form.baptism_date}
+                        onChange={e => set('baptism_date', e.target.value)} />
                     </Field>
-                    <Field label="Workplace">
-                      <TextInput value={form.workplace}
-                        onChange={e => set('workplace', e.target.value)}
-                        placeholder="e.g. Shule ya Sekondari" />
-                    </Field>
-                    <Field label="Education level">
-                      <TextInput value={form.education}
-                        onChange={e => set('education', e.target.value)}
-                        placeholder="e.g. Bachelor's Degree" />
-                    </Field>
-                    <Field label="Profession / Skill">
-                      <TextInput value={form.profession}
-                        onChange={e => set('profession', e.target.value)}
-                        placeholder="e.g. Electrician" />
+                    <Field label="Confirmation date">
+                      <TextInput type="date" value={form.confirmation_date}
+                        onChange={e => set('confirmation_date', e.target.value)} />
                     </Field>
                   </div>
-                  <div className="divider" />
-                  <Field label="Willing to volunteer?">
-                    <SelectInput value={form.willing_to_volunteer}
-                      onChange={e => set('willing_to_volunteer', e.target.value)}>
+                  <Field label="Takes communion?">
+                    <SelectInput value={form.takes_communion}
+                      onChange={e => set('takes_communion', e.target.value)}>
                       <option value="">— Not specified —</option>
                       <option value="true">Yes — Ndio</option>
                       <option value="false">No — Hapana</option>
                     </SelectInput>
                   </Field>
-
-                  {/* A CV block used to sit here. It read form.cv_url, which
-                      EMPTY_FORM never defines, so it always rendered "Hakuna
-                      CV iliyopakiwa" — telling the user a brand-new member has
-                      no CV, which cannot be otherwise. Its "Soma CV" link also
-                      used Icon path={ICONS.file}, and ICONS has no `file` key,
-                      so it rendered an empty <path d={undefined}>.
-
-                      A CV is uploaded from the member's own profile once the
-                      account exists. Nothing belongs here. */}
                 </>
               )}
 
-              {/* ── Step 4: Residence ─────────────────────────────────── */}
-              {step === 4 && (
-                <>
-                  <SectionLabel>Location</SectionLabel>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Jumuiya">
-                      <TextInput
-                        list="jumuiya-options"
-                        value={form.jumuiya}
-                        onChange={e => set('jumuiya', e.target.value)}
-                        placeholder="Select or type jumuiya…"
-                      />
-                      <datalist id="jumuiya-options">
-                        {JUMUIYA_LIST.map(j => <option key={j} value={j} />)}
-                      </datalist>
-                    </Field>
-                    <Field label="Block no.">
-                      <TextInput value={form.block_no}
-                        onChange={e => set('block_no', e.target.value)}
-                        placeholder="e.g. B-12" />
-                    </Field>
-                    <Field label="Area / Mtaa">
-                      <TextInput value={form.area_name}
-                        onChange={e => set('area_name', e.target.value)}
-                        placeholder="e.g. Kinondoni" />
-                    </Field>
-                    <Field label="S.L.P (P.O. Box)">
-                      <TextInput value={form.slp}
-                        onChange={e => set('slp', e.target.value)}
-                        placeholder="e.g. S.L.P 1234" />
-                    </Field>
-                  </div>
-
-                  <div className="divider" />
-                  <SectionLabel>Local contacts</SectionLabel>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Neighbour member name">
-                      <TextInput value={form.neighbour_member_name}
-                        onChange={e => set('neighbour_member_name', e.target.value)}
-                        placeholder="Full name" />
-                    </Field>
-                    <Field label="Neighbour member phone">
-                      <TextInput type="tel" value={form.neighbour_member_phone}
-                        onChange={e => set('neighbour_member_phone', e.target.value)}
-                        placeholder="+255 700 000 000" />
-                    </Field>
-                    <Field label="Elder name (Mzee)">
-                      <TextInput value={form.elder_name}
-                        onChange={e => set('elder_name', e.target.value)}
-                        placeholder="Full name" />
-                    </Field>
-                    <Field label="Elder phone">
-                      <TextInput type="tel" value={form.elder_phone}
-                        onChange={e => set('elder_phone', e.target.value)}
-                        placeholder="+255 700 000 000" />
-                    </Field>
-                  </div>
-
-                  <div className="divider" />
-                  <Field label="Previous church">
-                    <TextInput value={form.previous_church}
-                      onChange={e => set('previous_church', e.target.value)}
-                      placeholder="e.g. KKKT Dar es Salaam" />
-                  </Field>
-                </>
-              )}
-
-              {/* ── Step 5: Dependants ───────────────────────────────── */}
-              {step === 5 && (
+              {/* ── Step 6: Dependants ───────────────────────────────── */}
+              {step === 6 && (
                 <>
                   {dependants.length === 0 ? (
                     <div className="empty-state py-8">
@@ -1276,8 +1046,8 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                 </>
               )}
 
-              {/* ── Step 6: Password ─────────────────────────────────── */}
-              {step === 6 && (
+              {/* ── Step 7: Password ─────────────────────────────────── */}
+              {step === 7 && (
                 <>
                   <label className="field-row cursor-pointer mb-1">
                     <input type="checkbox" className="checkbox"
@@ -1355,7 +1125,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               <>
                 <div className="modal-body space-y-4">
 
-                  {/* Template download */}
                   <div className="card card-body flex items-center justify-between">
                     <div>
                       <p className="font-medium text-sm text-[var(--text-primary)]">Download template</p>
@@ -1370,7 +1139,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                     </button>
                   </div>
 
-                  {/* Drop zone */}
                   {!bulkRows && (
                     <div
                       onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
