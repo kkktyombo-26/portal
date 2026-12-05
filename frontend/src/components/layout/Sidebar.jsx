@@ -436,6 +436,17 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
         // Authorisation queue — admin:fedha alone (and super_admin by ALL
         // ACCESS). The Treasurer and the Accountant hold sadaka:full and will
         // not see this, which is what the parish asked for.
+        // Importing a year of pledges from the parish spreadsheet. Gated on
+        // sadaka:write — Fedha, Treasurer, Accountant and the Mchungaji can
+        // prepare one. Authorising it is uwakili:delete, enforced on the
+        // page and the route, not here.
+        access.can('sadaka', 'write') && {
+          href:    '/dashboard/pledges/import',
+          labelEn: 'Import Pledges',
+          labelSw: 'Ingiza Ahadi',
+          icon:    ICONS.pledges,
+        },
+
         access.can('uwakili', 'delete') && {
           href:    '/dashboard/pledges/clearances/approve',
           labelEn: 'Authorise Clearances',

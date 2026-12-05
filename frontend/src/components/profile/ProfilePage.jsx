@@ -76,7 +76,8 @@ const LABELS = {
   essentialsSub: { sw: 'Sehemu hizi sita zinahitajika kwa daftari la usharika.',
                    en: 'These six fields are required for the parish register.' },
   pledgeNo:      { sw: 'Namba ya Ahadi',  en: 'Pledge number' },
-  pledgeHint:    { sw: 'Namba kwenye kadi yako ya ahadi.', en: 'The number on your pledge card.' },
+  pledgeHint:    { sw: 'Namba kwenye kadi yako ya ahadi. Ukiiacha wazi haitabadilika — Fedha na Mipango peke yake inaweza kuiondoa.',
+                   en: 'The number on your pledge card. Leaving it blank changes nothing — only Fedha na Mipango can remove one.' },
   marital:       { sw: 'Hali ya Ndoa',    en: 'Marital status' },
   jumuiya:       { sw: 'Jumuiya',         en: 'Jumuiya' },
   elder:         { sw: 'Mzee wa Kanisa',  en: 'Church elder' },
@@ -343,7 +344,30 @@ export default function ProfilePage() {
   const saveSection = async (sectionKey, payload) => {
     setSaving(sectionKey, true);
     try {
-      await userApi.update(authUser.id, payload);
+      const res = await userApi.update(authUser.id, payload);
+
+      // Sync the saved keys back from the server's own row. The server does
+      // not always store what was typed: 0421 is canonicalised to 421, and a
+      // blank Namba ya Ahadi from the member themselves is IGNORED rather
+      // than clearing a number already issued (only Fedha may un-issue one —
+      // see userController.updateUser). Without this the screen would keep
+      // showing the empty box, the save would report success, and the number
+      // would still be in the database with nothing to explain the mismatch.
+      //
+      // Only the keys this section posted are copied, so a half-finished edit
+      // in another collapsed section is not overwritten.
+      const row = res?.data?.data;
+      if (row) {
+        setProfile(prev => {
+          if (!prev) return prev;
+          const next = { ...prev };
+          for (const k of Object.keys(payload)) {
+            if (Object.prototype.hasOwnProperty.call(row, k)) next[k] = row[k];
+          }
+          return next;
+        });
+      }
+
       setSaved(sectionKey, true);
       setTimeout(() => setSaved(sectionKey, false), 2500);
     } catch (err) {

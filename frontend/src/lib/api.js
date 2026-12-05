@@ -690,4 +690,94 @@ export const clearanceApi = {
     }),
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// PLEDGE IMPORTS (BSS-KKKT-2026-008)
+//
+// The spreadsheet is parsed in the browser; this posts the parsed rows. One
+// call per campaign column, so a batch is always one campaign.
+//
+// ⚠ stage() NEVER creates a live pledge. Every row lands as 'pending' and
+// counts for nothing until approve() is called by someone holding
+// sadaka:delete. Do not present the result of stage() as "imported" — the
+// wording the server returns says staged, and the screen should too.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const IMPORT_ROWS_MAX = 2000;
+
+export const pledgeImportApi = {
+  /**
+   * GET /api/pledges/imports/template?year=
+   * The columns this year's sheet should carry: ahadi number, then one per
+   * active campaign. Build the spreadsheet header from this rather than
+   * hard-coding Jengo / Uwakili / Mfuko wa Elimu / Maendeleo — next year's
+   * campaigns will differ and the header should follow the database.
+   */
+  template: (year) =>
+    api.get('/pledges/imports/template', { params: year ? { year } : {} }),
+
+  /**
+   * POST /api/pledges/imports
+   * One row per member; `amounts` keyed by campaign id. A blank or zero cell
+   * means the member did not pledge to that campaign and creates nothing.
+   *
+   * @param {number} pledgeYear
+   * @param {Array<{ ahadi_number: string|number,
+   *                 amounts: Record<string|number, number|''> }>} rows
+   *
+   * Partial success is normal: the server returns a per-row `results` array
+   * and skips what it will not guess at — an unmatched pledge number, a
+   * member who has left, a duplicate. A row may also be partly staged, with
+   * one column accepted and another reported in `partial`. Show the skips;
+   * a 201 does not mean every cell went in.
+   */
+  stage: (pledgeYear, rows) =>
+    api.post('/pledges/imports', {
+      pledge_year: pledgeYear,
+      rows: (rows ?? []).slice(0, IMPORT_ROWS_MAX),
+    }),
+
+  /** GET /api/pledges/imports — batches, newest first. */
+  listBatches: () => api.get('/pledges/imports'),
+
+  /** GET /api/pledges/imports/:batch */
+  getBatch: (batch, { status } = {}) =>
+    api.get(`/pledges/imports/${encodeURIComponent(batch)}`, {
+      params: status ? { status } : {},
+    }),
+
+  /**
+   * PATCH /api/pledges/imports/:batch/approve
+   * Omit pledgeIds to authorise the whole batch; pass them for a subset.
+   * This is the call that makes the money count.
+   */
+  approve: (batch, pledgeIds) =>
+    api.patch(`/pledges/imports/${encodeURIComponent(batch)}/approve`,
+      pledgeIds?.length ? { pledge_ids: pledgeIds } : {}),
+
+  /** PATCH /api/pledges/imports/:batch/reject */
+  reject: (batch, pledgeIds, reason) =>
+    api.patch(`/pledges/imports/${encodeURIComponent(batch)}/reject`, {
+      ...(pledgeIds?.length ? { pledge_ids: pledgeIds } : {}),
+      ...(reason ? { reason: String(reason).slice(0, 255) } : {}),
+    }),
+
+  /**
+   * POST /api/pledges/imports/:batch/notify
+   *
+   * ⚠ CALL IT TWICE, ON PURPOSE.
+   *
+   * Without confirm it sends nothing and returns who WOULD be messaged, who
+   * has no phone number, a sample message and the segment count NextSMS will
+   * bill for. Show that to the user. Only when they accept do you call it
+   * again with confirm = true.
+   *
+   * Up to a thousand SMS go out on that second call and none of them can be
+   * recalled, so never wire the confirming call to the same button as the
+   * preview.
+   */
+  notify: (batch, confirm = false) =>
+    api.post(`/pledges/imports/${encodeURIComponent(batch)}/notify`,
+      confirm ? { confirm: true } : {}),
+};
+
 export default api;

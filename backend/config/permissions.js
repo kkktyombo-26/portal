@@ -204,7 +204,22 @@ const MATRIX = {
     readOnly: false,
     members: members('read', 'basic', 'all'),
     modules: {
-      [MODULES.AHADI_NUMBER]:  'read',
+      // ── Why an admin writes the pledge number but not the name ──────────
+      // The parish role spec lists namba ya ahadi under Admin's Personal
+      // Details, and BSS-KKKT-2026-007 made that a write: every admin
+      // department may ISSUE or CORRECT a pledge number, including the three
+      // whose member access is otherwise read-only.
+      //
+      // That asymmetry is deliberate, not an oversight. members() above stays
+      // at 'read', so Milki, Tehama and Katibu Msaidizi still cannot touch a
+      // name, phone or address. ahadi_number is the one field they may write
+      // on a record they may only read, and userController.updateUser gates it
+      // on this key alone — see the note above canWriteAhadi there.
+      //
+      // Row scope still applies: an admin reaches a member through
+      // reachMember() first, so 'all' here is what makes it parish-wide, not
+      // this line.
+      [MODULES.AHADI_NUMBER]:  'write',
       [MODULES.MALI]:          'full',
       [MODULES.ARDHI]:         'full',
       [MODULES.MIRADI]:        'full',
@@ -222,7 +237,8 @@ const MATRIX = {
     readOnly: false,
     members: members('read', 'basic', 'all'),
     modules: {
-      [MODULES.AHADI_NUMBER]: 'read',
+      // 'write' per BSS-KKKT-2026-007 — see the note on admin:milki above.
+      [MODULES.AHADI_NUMBER]: 'write',
       [MODULES.TEHAMA]:       'full',
       [MODULES.NYARAKA]:      'read',
       [MODULES.VIKAO]:        'read',
@@ -265,7 +281,8 @@ const MATRIX = {
     readOnly: false,
     members: members('read', 'basic', 'all'),
     modules: {
-      [MODULES.AHADI_NUMBER]: 'read',
+      // 'write' per BSS-KKKT-2026-007 — see the note on admin:milki above.
+      [MODULES.AHADI_NUMBER]: 'write',
       [MODULES.VIKAO]:        'full',
       [MODULES.NYARAKA]:      'write',
       [MODULES.VIONGOZI]:     'read',
@@ -442,6 +459,16 @@ const MATRIX = {
     readOnly: false,
     members: members('write', 'own', 'own'),
     modules: {
+      // 'read', NOT 'write', and that is correct even though a member may now
+      // type their own pledge number in on the profile screen.
+      //
+      // This module is a FIELD gate: can() takes no target, so 'write' here
+      // would read as "a member may write pledge numbers" with nothing to say
+      // whose. Writing your OWN is a row question, and rows are resolved by
+      // reachMember(). So the self case lives in userController.updateUser,
+      // one line, and it covers every role at once — a muinjilisti and a
+      // kiongozi wa jumuiya can also fill in their own card number, which
+      // bumping this key would not have given them.
       [MODULES.AHADI_NUMBER]: 'read',
       [MODULES.SADAKA]:       'read',
       [MODULES.MIRADI]:       'read',

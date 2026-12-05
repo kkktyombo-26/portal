@@ -11,6 +11,8 @@ const {
   ROLES,
   ROLE_LIST,
   DEPARTMENT_LIST,
+  MODULES,
+  can,
   memberView,
   memberColumns,
   serializeGrant,
@@ -114,11 +116,12 @@ async function syncMinistries(userId, ministryIds) {
 function phoneVariants(canonical) {
   if (!canonical) return [];
   const digits = String(canonical).replace(/\D/g, '');
+  // Derive the 9-digit local part regardless of input format
   let local;
   if (digits.startsWith('255') && digits.length === 12) local = digits.slice(3);
   else if (digits.startsWith('0') && digits.length === 10) local = digits.slice(1);
   else if (digits.length === 9) local = digits;
-  else return [canonical];
+  else return [canonical]; // unknown format — just try as-is
 
   return [
     `0${local}`,
@@ -160,13 +163,25 @@ exports.register = async (req, res, next) => {
       namba_ya_usharika,
       verifiedToken,
       profile_photo_url = null,
+
+      // Basic profile fields a member may fill during sign-up
       gender,
       date_of_birth,
       place_of_birth,
+
+      // Address
+      street,
+      district,
+      region,
+      postal_code,
+      area_name,
+      block_no,
       jumuiya,
+      slp,
     } = req.body;
 
     // ── Verification gate ─────────────────────────────────────────────────────
+    // Require at least one verified identity — phone or email.
     if (!verifiedToken) {
       return res.status(400).json({
         success: false,
@@ -175,6 +190,7 @@ exports.register = async (req, res, next) => {
       });
     }
 
+    // Try phone_login_otps first (primary flow), then email_verification_otps (legacy)
     const [phoneTokenRows] = await db.execute(
       `SELECT id FROM phone_login_otps
         WHERE verified_token   = ?
@@ -201,6 +217,7 @@ exports.register = async (req, res, next) => {
       });
     }
 
+    // Invalidate whichever token was matched so it cannot be reused
     if (phoneTokenRows.length > 0) {
       await db.execute(
         'UPDATE phone_login_otps SET verified_token = NULL WHERE id = ?',
@@ -242,6 +259,7 @@ exports.register = async (req, res, next) => {
       }
     }
 
+    // At least one identifier is required
     if (!email && !phone) {
       return res.status(400).json({
         success: false,
@@ -256,13 +274,15 @@ exports.register = async (req, res, next) => {
         full_name, email, password, role, group_id,
         phone, namba_ya_usharika, profile_photo_url,
         gender, date_of_birth, place_of_birth,
-        jumuiya,
+        street, district, region, postal_code,
+        area_name, block_no, jumuiya, slp,
         is_active, is_verified
       ) VALUES (
         ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?,
-        ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?,
         0, 0
       )`,
       [
@@ -277,7 +297,14 @@ exports.register = async (req, res, next) => {
         gender            || null,
         date_of_birth     || null,
         place_of_birth    || null,
+        street            || null,
+        district          || null,
+        region            || null,
+        postal_code       || null,
+        area_name         || null,
+        block_no          || null,
         jumuiya           || null,
+        slp               || null,
       ]
     );
 
@@ -320,6 +347,7 @@ exports.register = async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════
 // POST /api/auth/admin-create  — pastor / elder only
 // Creates a fully active member, bypassing the OTP flow.
+// Handles all profile fields + dependants + ministries.
 // ═══════════════════════════════════════════════════════════
 exports.adminCreateUser = async (req, res, next) => {
   try {
@@ -332,24 +360,48 @@ exports.adminCreateUser = async (req, res, next) => {
       department: wantedDepartment,
       group_id,
       namba_ya_usharika,
+      ahadi_number,
       password: suppliedPassword,
 
       // ── Personal ─────────────────────────────────────────
       gender,
       date_of_birth,
       place_of_birth,
+      member_since,
+      member_status,
+      willing_to_volunteer,
       profile_photo_url,
+      cv_url,
 
       // ── Marital ──────────────────────────────────────────
       marital_status,
+      marriage_type,
+      marriage_date,
+      marriage_place,
       spouse_name,
       spouse_phone,
+      cohabiting_partner_name,
 
       // ── Professional ─────────────────────────────────────
       occupation,
+      workplace,
+      education,
+      profession,
 
       // ── Residence ────────────────────────────────────────
+      street,
+      district,
+      region,
+      postal_code,
+      area_name,
+      block_no,
       jumuiya,
+      slp,
+      previous_church,
+      neighbour_member_name,
+      neighbour_member_phone,
+      elder_name,
+      elder_phone,
 
       // ── Spiritual ────────────────────────────────────────
       baptism_date,
@@ -362,6 +414,9 @@ exports.adminCreateUser = async (req, res, next) => {
     } = req.body;
 
     // ── Role assignment gate ──────────────────────────────────
+    // The route lets registry admins (admin:katibu, admin:tehama) through,
+    // but only a super_admin may hand out a role above 'member'. Without
+    // this, a registry admin could create themselves a super_admin account.
     const assigned = resolveAssignedRole(req.user, wantedRole, wantedDepartment);
     if (assigned.error) {
       return res.status(403).json({ success: false, message: assigned.error });
@@ -401,6 +456,49 @@ exports.adminCreateUser = async (req, res, next) => {
       }
     }
 
+    // ── Pledge number (BSS-KKKT-2026-007) ─────────────────────
+    // This field was collected by the Add Member screen, posted, and then
+    // dropped on the floor: it was in neither the destructure above nor the
+    // INSERT below, so every member added one at a time arrived with no
+    // pledge number while the screen reported success. The bulk uploader has
+    // always saved it, which is why the register has 982 numbered members and
+    // the single-add path produced none.
+    //
+    // Gated on the same grant userController.updateUser uses. In practice
+    // every USAJILI:write holder also holds this one, but writing the gate
+    // down keeps the two from drifting apart if usajili is ever granted to a
+    // role that has no business issuing pledge numbers.
+    const ahadiRaw = String(ahadi_number ?? '').trim();
+    let ahadiCanon = null;
+
+    if (ahadiRaw !== '') {
+      if (!can(req.user, MODULES.AHADI_NUMBER, 'write')) {
+        return res.status(403).json({
+          success: false,
+          message: 'You may add the member, but not issue a pledge number. ' +
+                   'Leave Ahadi Number blank and ask Fedha na Mipango to issue it.',
+        });
+      }
+
+      ahadiCanon = ahadi.canonical(ahadiRaw);
+      if (!ahadiCanon) {
+        return res.status(400).json({
+          success: false, code: 'AHADI_INVALID', message: ahadi.INVALID_MESSAGE,
+        });
+      }
+
+      const [dupAhadi] = await db.execute(
+        'SELECT id, full_name FROM users WHERE ahadi_number = ?', [ahadiCanon]
+      );
+      if (dupAhadi.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: `Pledge number ${ahadiCanon} is already issued to ` +
+                   `${dupAhadi[0].full_name}.`,
+        });
+      }
+    }
+
     // ── Password ──────────────────────────────────────────────
     const isGenerated = !suppliedPassword;
     const rawPassword = suppliedPassword || generateTempPassword();
@@ -410,49 +508,95 @@ exports.adminCreateUser = async (req, res, next) => {
     const [result] = await db.execute(
       `INSERT INTO users (
         full_name, email, password, role, department, group_id,
-        phone, namba_ya_usharika, profile_photo_url,
+        phone, namba_ya_usharika, ahadi_number, profile_photo_url, cv_url,
+
         gender, date_of_birth, place_of_birth,
-        marital_status, spouse_name, spouse_phone,
-        occupation,
-        jumuiya,
+        member_since, member_status, willing_to_volunteer,
+
+        marital_status, marriage_type, marriage_date, marriage_place,
+        spouse_name, spouse_phone, cohabiting_partner_name,
+
+        occupation, workplace, education, profession,
+
+        street, district, region, postal_code,
+        area_name, block_no, jumuiya, slp,
+        previous_church, neighbour_member_name, neighbour_member_phone,
+        elder_name, elder_phone,
+
         baptism_date, confirmation_date, takes_communion,
+
         is_active, is_verified
       ) VALUES (
         ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+
         ?, ?, ?,
         ?, ?, ?,
+
+        ?, ?, ?, ?,
         ?, ?, ?,
-        ?,
-        ?,
+
+        ?, ?, ?, ?,
+
+        ?, ?, ?, ?,
+        ?, ?, ?, ?,
         ?, ?, ?,
+        ?, ?,
+
+        ?, ?, ?,
+
         1, 1
       )`,
       [
         full_name,
-        email                 || null,
+        email                    || null,
         hashed,
         role,
         department,
-        group_id              || null,
+        group_id                 || null,
 
-        phone                 || null,
-        namba_ya_usharika     || null,
-        profile_photo_url     || null,
+        phone                    || null,
+        namba_ya_usharika        || null,
+        ahadiCanon,
+        profile_photo_url        || null,
+        cv_url                   || null,
 
-        gender                || null,
-        date_of_birth         || null,
-        place_of_birth        || null,
+        gender                   || null,
+        date_of_birth            || null,
+        place_of_birth           || null,
+        member_since             || null,
+        member_status            || null,
+        toBit(willing_to_volunteer),
 
-        marital_status        || null,
-        spouse_name           || null,
-        spouse_phone          || null,
+        marital_status           || null,
+        marriage_type            || null,
+        marriage_date            || null,
+        marriage_place           || null,
+        spouse_name              || null,
+        spouse_phone             || null,
+        cohabiting_partner_name  || null,
 
-        occupation            || null,
+        occupation               || null,
+        workplace                || null,
+        education                || null,
+        profession               || null,
 
-        jumuiya               || null,
+        street                   || null,
+        district                 || null,
+        region                   || null,
+        postal_code              || null,
+        area_name                || null,
+        block_no                 || null,
+        jumuiya                  || null,
+        slp                      || null,
+        previous_church          || null,
+        neighbour_member_name    || null,
+        neighbour_member_phone   || null,
+        elder_name               || null,
+        elder_phone              || null,
 
-        baptism_date          || null,
-        confirmation_date     || null,
+        baptism_date             || null,
+        confirmation_date        || null,
         toBit(takes_communion),
       ]
     );
@@ -502,9 +646,20 @@ exports.adminCreateUser = async (req, res, next) => {
       success:           true,
       message:           `${full_name} has been added successfully.`,
       userId:            newUserId,
+      ahadi_number:      ahadiCanon,
       temporaryPassword: isGenerated ? rawPassword : undefined,
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    // 1062 = duplicate key. The guards above catch the common cases, but two
+    // clerks adding the same member at the same moment get past them.
+    if (err.errno === 1062) {
+      return res.status(409).json({
+        success: false,
+        message: 'That email, phone number or pledge number is already in use.',
+      });
+    }
+    next(err);
+  }
 };
 
 
@@ -555,6 +710,9 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         continue;
       }
 
+      // Same gate as adminCreateUser, per row. A spreadsheet of 1200 rows
+      // is the easiest place to slip a role:'super_admin' past a reviewer,
+      // so the row is skipped with a reason rather than silently downgraded.
       const assigned = resolveAssignedRole(req.user, wantedRole, wantedDepartment);
       if (assigned.error) {
         results.push({
@@ -567,6 +725,16 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
       }
       const { role, department } = assigned;
 
+      // ── Canonicalise the pledge number ONCE, before it is used for the
+      // required-field check, the in-batch dedupe, the existence check and
+      // the INSERT.
+      //
+      // ⚠ The dedupe below compared raw strings. A plain number stored as
+      // text means '0421' and '421' are two strings for one pledge, so a
+      // spreadsheet carrying both passed the batch check, passed the
+      // existence check, and created TWO member rows for one person — each
+      // with a pledge number the other spelling cannot find. One canonical
+      // form closes all four at once. See config/ahadiNumber.js.
       const ahadiRaw   = ahadi_number == null ? '' : String(ahadi_number).trim();
       const ahadiCanon = ahadiRaw === '' ? null : ahadi.canonical(ahadiRaw);
 
@@ -597,6 +765,8 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         continue;
       }
       if (ahadiCanon && seenAhadis.has(ahadiCanon)) {
+        // Reports both spellings when they differ, so whoever fixes the
+        // spreadsheet can see why two rows that look different collided.
         results.push({
           row, status: 'skipped', name: cleanName,
           reason: ahadiCanon === ahadiRaw
@@ -898,6 +1068,15 @@ exports.me = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
+    // The frontend decides which navigation and screens to render from this
+    // payload, so it needs the RESOLVED grant, not just the role name — an
+    // admin:fedha and an admin:milki are both role 'admin' and must not see
+    // the same menu.
+    //
+    // serializeGrant() hands over the answers rather than the rules, so the
+    // client never carries a second copy of the matrix that can drift out of
+    // step with this one. It decides what to draw; the server still re-checks
+    // every request.
     res.json({
       success: true,
       user: rows[0],
@@ -914,6 +1093,21 @@ exports.me = async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════
 // GET /api/auth/members
 // Ref: BSS-KKKT-2026-003
+//
+// ⚠ This was the widest read path in the system. Rev 1 was gated at the
+// route with authorize('pastor','elder') and then selected a fixed, full
+// column list over the whole users table with no row scoping — so it
+// bypassed the field tiers and group scoping that userController.getUsers
+// enforces. Any role the route admitted received every member in the parish
+// at full width, including email, ahadi_number and marital detail.
+//
+// It now resolves the same way as getUsers:
+//   • columns from memberColumns(req.user) — the caller's field tier
+//   • rows from memberView(req.user).scope — own | group | all
+//
+// The two endpoints answer different questions (this one paginates, sorts,
+// filters and aggregates ministries) but they must agree on who may see
+// what, or the stricter one is decoration.
 // ═══════════════════════════════════════════════════════════
 exports.getMembers = async (req, res, next) => {
   try {
@@ -929,11 +1123,16 @@ exports.getMembers = async (req, res, next) => {
       'occupation', 'created_at', 'member_since', 'date_of_birth',
     ]);
 
+    // Only sort by a column the caller can actually see. Sorting by
+    // marital_status on the basic tier would order the page by a field the
+    // response does not contain — and leaks its ordering.
     const requestedSort = SORTABLE.has(req.query.sortBy) ? req.query.sortBy : 'full_name';
     const sortBy = memberCols.includes(`u.${requestedSort}`) ? requestedSort : 'full_name';
 
     const order  = req.query.order === 'desc' ? 'DESC' : 'ASC';
     const page   = Math.max(1, parseInt(req.query.page)  || 1);
+    // Capped at 200 to match the route validator. Rev 1 allowed 500 here,
+    // so the two disagreed about the maximum page size.
     const limit  = Math.min(200, Math.max(1, parseInt(req.query.limit) || 100));
     const offset = (page - 1) * limit;
 
@@ -948,6 +1147,9 @@ exports.getMembers = async (req, res, next) => {
     const conditions  = [];
     const whereParams = [];
 
+    // ── Row scope — applied before any user-supplied filter ──
+    // A group-scoped caller is pinned to their own jumuiya and cannot widen
+    // it with ?group_id=. An own-scoped caller (member) sees one row.
     if (view.scope === 'own') {
       conditions.push('u.id = ?');
       whereParams.push(req.user.id);
@@ -985,6 +1187,9 @@ exports.getMembers = async (req, res, next) => {
       whereParams.push(filterGroupId);
     }
     if (search) {
+      // Search only across columns the caller can see. Searching a hidden
+      // column is a read of it: ?search=someone@example.com on the basic
+      // tier would confirm an email address that the response omits.
       const SEARCHABLE = [
         'u.full_name', 'u.phone', 'u.ahadi_number',
         'u.namba_ya_usharika', 'u.email', 'u.occupation', 'u.jumuiya',
@@ -1002,6 +1207,7 @@ exports.getMembers = async (req, res, next) => {
       ? `WHERE ${conditions.join(' AND ')}`
       : '';
 
+    // ── Filter by group/ministry membership (uses group_members, not member_ministries) ──
     const ministryJoin = filterMinistry
       ? `INNER JOIN group_members gm_filter
            ON  gm_filter.member_id = u.id
@@ -1027,6 +1233,9 @@ exports.getMembers = async (req, res, next) => {
     const safeLimit  = limit  | 0;
     const safeOffset = offset | 0;
 
+    // Columns come from the caller's field tier. Rev 1 hard-coded the full
+    // list here — including u.slp, which userController deliberately dropped
+    // per the BSS-KKKT-2026-001 review and which this endpoint kept serving.
     const listSql = `
       SELECT
         ${memberCols},
@@ -1073,6 +1282,10 @@ exports.getMembers = async (req, res, next) => {
     }));
 
     // ── Jumuiya options ───────────────────────────────────────────────────────
+    // Scoped too. Rev 1 listed every jumuiya in the parish regardless of the
+    // caller's scope, which handed a group leader the full map of jumuiya
+    // names — a small leak, but it also populated a filter dropdown with
+    // options that return nothing for them.
     const [jumuiyaRows] = view.scope === 'all'
       ? await db.execute(
           `SELECT DISTINCT jumuiya FROM users
@@ -1096,6 +1309,8 @@ exports.getMembers = async (req, res, next) => {
         pages:  Math.ceil(total / limit),
         sortBy,
         order,
+        // So the client can render the right columns and stop offering
+        // filters that the caller's tier cannot see.
         access: { fields: view.fields, scope: view.scope },
         filters: {
           jumuiya:        filterJumuiya,

@@ -171,7 +171,7 @@ function PhotoLightbox({ member, onClose }) {
 }
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
-function FieldInput({ label, value, onChange, type = 'text', placeholder, required, listId }) {
+function FieldInput({ label, value, onChange, type = 'text', placeholder, required, listId, hint, inputMode }) {
   return (
     <div className="form-group">
       <label className="form-label">
@@ -184,8 +184,10 @@ function FieldInput({ label, value, onChange, type = 'text', placeholder, requir
         placeholder={placeholder}
         required={required}
         list={listId}
+        inputMode={inputMode}
         className="input"
       />
+      {hint && <p className="form-hint">{hint}</p>}
     </div>
   );
 }
@@ -384,7 +386,24 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
 
   const seen = seenFields(member);
   const shows    = (f) => seen.has(f);
-  const editable = (f) => seen.has(f) && WRITABLE.has(f);
+
+  // Three questions, all of which must say yes:
+  //   seen     — did the server send the field at this caller's tier?
+  //   WRITABLE — does updateUser() accept it at all?
+  //   canWrite — may this caller write member records?
+  //
+  // The third was missing, and BSS-KKKT-2026-007 turned that into a silent
+  // data loss. Milki, Tehama, Katibu Msaidizi, Fedha, Mweka Hazina and
+  // Mhasibu all read member records without writing them, so every box on
+  // these tabs was an editable input the server would discard. It used to
+  // fail loudly — updateUser answered 403 before any field was considered —
+  // but now that those roles hold ahadi_number:write the 403 is gone: a save
+  // that changes a name AND the pledge number stores the number, drops the
+  // name, and reports "Profile saved".
+  //
+  // ahadi_number does NOT go through here. It is not member write, which is
+  // the whole point of it being a module of its own — see canWriteAhadi.
+  const editable = (f) => seen.has(f) && WRITABLE.has(f) && access.canWriteMembers;
 
   const touch = (field) => setDirty(d => { const n = new Set(d); n.add(field); return n; });
   const set      = (field) => (e) => { touch(field); setForm(f => ({ ...f, [field]: e.target.value })); };
@@ -406,6 +425,23 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
   // tehama:manage or super_admin, not on plain member write.
   const canAdminister = access.can('tehama', 'manage') || access.isSuperAdmin;
 
+  // ahadi_number — its own grant, deliberately not member write. Milki,
+  // Tehama and Katibu Msaidizi hold it while every other field on this form
+  // stays read-only for them, and anyone may write it on their own record.
+  // Both halves mirror userController.updateUser; if they ever disagree the
+  // server wins and the save comes back 403.
+  const isSelfRecord  = Number(user?.id) === Number(member?.id);
+  const canWriteAhadi = access.can('ahadi_number', 'write') || isSelfRecord;
+
+  // Digits only. The server answers 400 AHADI_INVALID for anything else, and
+  // because one save carries the whole tab, a single stray character would
+  // reject the name and phone alongside it.
+  const setAhadi = (e) => {
+    touch('ahadi_number');
+    const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 32);
+    setForm(f => ({ ...f, ahadi_number: digits }));
+  };
+
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3000);
@@ -417,11 +453,19 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
     // Build the payload from what changed, filtered by what this caller may
     // write. Three tiers, each matching a server-side gate in updateUser():
     //   WRITABLE          → requireMemberAccess('write') + reachMember
+    //   ahadi_number      → ahadi_number:write, or the caller's own row
     //   ADMIN_WRITABLE    → tehama:manage or super_admin
     //   ELEVATED_WRITABLE → super_admin alone
+    //
+    // ahadi_number is its own tier rather than a WRITABLE entry because
+    // WRITABLE means "member write covers it", and this field is reachable by
+    // three admin departments that have no member write at all.
     const payload = {};
     for (const field of dirty) {
-      if (WRITABLE.has(field) && seen.has(field)) payload[field] = form[field];
+      if (field === 'ahadi_number') {
+        if (canWriteAhadi) payload[field] = form[field];
+      }
+      else if (WRITABLE.has(field) && seen.has(field)) payload[field] = form[field];
       else if (ADMIN_WRITABLE.has(field) && canAdminister)   payload[field] = form[field];
       else if (ELEVATED_WRITABLE.has(field) && access.isSuperAdmin) payload[field] = form[field];
     }
@@ -540,9 +584,30 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
               )}
               {shows('ahadi_number') && (
                 <div style={{ marginTop: 14 }}>
-                  {/* Written by the finance roles through their own gate, not
-                      from this form — see MODULES.AHADI_NUMBER. */}
-                  <InfoRow label="Namba ya Ahadi" value={form.ahadi_number} />
+                  {/* BSS-KKKT-2026-007 made this editable. It was an InfoRow
+                      because only Fedha could write it; every admin department
+                      may issue and correct it now, and the member may fill in
+                      their own.
+
+                      Still an InfoRow for anyone without the grant — an elder
+                      sees the number because the lookup needs it, and must not
+                      be able to repoint it. */}
+                  {canWriteAhadi
+                    ? <FieldInput
+                        label="Namba ya Ahadi"
+                        value={form.ahadi_number ?? ''}
+                        onChange={setAhadi}
+                        inputMode="numeric"
+                        placeholder="e.g. 421"
+                        hint={isSelfRecord
+                          ? (lang === 'sw'
+                              ? 'Namba kwenye kadi yako ya ahadi. Ukiiacha wazi haitabadilika.'
+                              : 'The number on your own pledge card. Leaving it blank changes nothing.')
+                          : (lang === 'sw'
+                              ? 'Namba tupu kutoka daftari. Kuifuta kunamtoa msharika kwenye orodha ya wazee.'
+                              : 'Plain number from the register. Clearing it removes the member from the elder lookup.')}
+                      />
+                    : <InfoRow label="Namba ya Ahadi" value={form.ahadi_number} />}
                 </div>
               )}
 
@@ -905,7 +970,12 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete }) {
               Deactivate → tehama:manage or super_admin (updateUser)
               Delete     → requireSuperAdmin (routes/users.js) */}
         <div className="flex items-center gap-1" style={{ flexShrink: 0 }}>
-          {access.canManageOthers && (
+          {/* canManageOthers alone would have hidden this from Milki, Tehama
+              and Katibu Msaidizi, who hold ahadi_number:write and no member
+              write — so BSS-KKKT-2026-007 would have granted them a field
+              they could not reach. The modal they open is almost entirely
+              read-only; editable() above is what keeps it honest. */}
+          {(access.canManageOthers || access.can('ahadi_number', 'write')) && (
             <button onClick={onEdit} className="btn btn-secondary btn-sm">Edit</button>
           )}
           {canAdminister && (

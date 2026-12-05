@@ -23,6 +23,18 @@
  * • role and department are validated against the real role list, and
  *   only a super_admin may change them. Previously any pastor could write
  *   an arbitrary string into role, locking that user out of every check.
+ *
+ * What changed in 007
+ * ───────────────────
+ * • ahadi_number is writable by its holder as well as by the grant. Every
+ *   admin department now holds ahadi_number:write (the parish role spec
+ *   lists namba ya ahadi under Admin's Personal Details), and a member may
+ *   write their own. Before this, the profile screen's Namba ya Ahadi box
+ *   accepted input from a member, posted it, and the server dropped it:
+ *   HTTP 200, no change, no message, and the essentials counter stuck at
+ *   5/6 for every one of the 982 numbered members.
+ * • A self-caller cannot CLEAR the number — a blank from them is ignored
+ *   rather than written as NULL. Un-issuing stays with the grant holders.
  */
 
 const db = require('../config/db');
@@ -173,14 +185,38 @@ exports.updateUser = async (req, res, next) => {
     if (Number.isNaN(targetId))
       return res.status(400).json({ success: false, message: 'Invalid user id.' });
 
-    // Row visibility and field writability are separate questions. The
-    // finance roles may write a pledge number onto a member whose record
+    // Row visibility and field writability are separate questions. An admin
+    // or finance role may write a pledge number onto a member whose record
     // they may otherwise only READ — ahadi_number sits on the users table
-    // but is not theirs to rename or re-house. So: resolve the row at read
-    // level, then gate each field group on its own grant.
+    // but the rest of it is not theirs to rename or re-house. So: resolve the
+    // row at read level, then gate each field group on its own grant.
     const view            = memberView(req.user);
     const canWriteProfile = view.canWrite;
-    const canWriteAhadi   = can(req.user, MODULES.AHADI_NUMBER, 'write');
+
+    // ── Who may write ahadi_number ─────────────────────────────────────────
+    // BSS-KKKT-2026-007. Two separate authorities, and which one you hold
+    // decides not only whether you may write the field but what you may
+    // write INTO it:
+    //
+    //   holdsAhadi — the grant, from config/permissions.js. Every admin
+    //                department plus Mweka Hazina and Mhasibu. May issue,
+    //                correct or UN-ISSUE a number on any member inside
+    //                their row scope.
+    //
+    //   isSelf     — no grant needed. Anyone may fill in or correct the
+    //                number on their OWN record, which is what the profile
+    //                screen has always offered and the server had always
+    //                silently dropped: the save returned 200, the essentials
+    //                counter stayed at 5/6, and nothing explained why.
+    //                A self-caller may NOT clear it — see below.
+    //
+    // isSelf is a row question, which is why it is resolved here rather than
+    // in the matrix: can() takes no target. Note that reachMember() has
+    // already run, so a member cannot reach anyone but themselves whatever
+    // these two flags say.
+    const isSelf        = Number(req.user.id) === targetId;
+    const holdsAhadi    = can(req.user, MODULES.AHADI_NUMBER, 'write');
+    const canWriteAhadi = holdsAhadi || isSelf;
 
     if (!canWriteProfile && !canWriteAhadi) return denied(res);
 
@@ -245,7 +281,19 @@ exports.updateUser = async (req, res, next) => {
       if (body.ahadi_number !== undefined) {
         const raw = String(body.ahadi_number ?? '').trim();
         if (raw === '') {
-          push(fields, params, 'ahadi_number', null);   // deliberate clearing
+          // A blank means "un-issue this pledge number", and un-issuing is
+          // not harmless: the member drops out of the elder lookup, out of
+          // the Excel import, and loses one of the identifiers login()
+          // accepts — all silently, with their pledges still on file.
+          //
+          // So only the grant may do it. For a self-caller a blank is a
+          // NO-OP, not a clear request, because the profile screen posts
+          // ahadi_number on every essentials save: a member who has no
+          // number yet and is filling in their jumuiya sends null each time.
+          // Refusing that with a 400 would block a save that was not about
+          // the pledge number at all, and silently clearing on it would wipe
+          // the number of anyone whose browser had a stale copy of the form.
+          if (holdsAhadi) push(fields, params, 'ahadi_number', null);
         } else {
           const canon = ahadi.canonical(raw);
           if (!canon) {

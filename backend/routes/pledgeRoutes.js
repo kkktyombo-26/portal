@@ -101,6 +101,7 @@ const { MODULES } = require('../config/permissions');
 const ctrl = require('../controllers/pledgeController');
 const clr  = require('../controllers/clearanceController');
 const ahadi = require('../config/ahadiNumber');
+const imp  = require('../controllers/pledgeImportController');
 
 // Local aliases — the whole file is one module, so name the three tiers once.
 const SADAKA = MODULES.SADAKA;
@@ -110,6 +111,104 @@ const canDeleteSadaka = requirePermission(SADAKA, 'delete');
 
 // ── All pledge routes require authentication ──────────────────────────────────
 router.use(authenticate);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// PLEDGE IMPORTS (BSS-KKKT-2026-008) — staged pending, authorised separately
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// Declared before the parameterised routes so /imports is not read as an :id.
+//
+// Two gates, deliberately different:
+//   stage / read   sadaka:write   — writes only status='pending'; nothing counts
+//   approve/reject sadaka:delete  — the step that makes an import real
+//
+// Every role holding sadaka:write also holds sadaka:delete today, so the two
+// admit the same people. They are written separately because that may change:
+// if a group leader is ever given sadaka:write back, they must be able to
+// prepare an import without being able to authorise one.
+const canStageImport     = requirePermission(MODULES.SADAKA, 'write');
+// ⚠ UWAKILI, not SADAKA. Authorising an import uses the same gate as an elder
+// clearance — admin:fedha and super_admin alone. The Treasurer and the
+// Accountant can prepare an import and read it; they cannot make it count.
+const canAuthoriseImport = requirePermission(MODULES.UWAKILI, 'delete');
+
+// The columns this year's sheet should carry. Declared before /imports/:batch
+// so the literal path is not read as a batch id.
+router.get(
+  '/imports/template',
+  canStageImport,
+  [query('year').optional().isInt({ min: 2000, max: 2100 })],
+  validate,
+  imp.getTemplate
+);
+
+// Stage a parsed sheet: one row per member, one amount per campaign column.
+// A blank or zero cell means the member did not pledge to that campaign, so
+// `amounts` is validated as an object rather than a fixed set of fields.
+router.post(
+  '/imports',
+  blockReadOnly,
+  canStageImport,
+  [
+    body('pledge_year').isInt({ min: 2000, max: 2100 })
+      .withMessage('pledge_year is required'),
+    body('rows').isArray({ min: 1, max: 2000 })
+      .withMessage('rows must be an array of 1–2000 items'),
+    body('rows.*.ahadi_number').exists().withMessage('Each row needs an ahadi_number'),
+    body('rows.*.amounts').isObject()
+      .withMessage('Each row needs an amounts object keyed by campaign id'),
+  ],
+  validate,
+  imp.stageImport
+);
+
+router.get('/imports', canStageImport, imp.listBatches);
+
+router.get(
+  '/imports/:batch',
+  canStageImport,
+  [query('status').optional().isIn(['pending', 'active', 'rejected'])],
+  validate,
+  imp.getBatch
+);
+
+// The authorisation step. Omit pledge_ids to decide the whole batch.
+router.patch(
+  '/imports/:batch/approve',
+  blockReadOnly,
+  canAuthoriseImport,
+  [
+    body('pledge_ids').optional().isArray({ min: 1, max: 2000 }),
+    body('pledge_ids.*').optional().isInt({ min: 1 }),
+  ],
+  validate,
+  imp.approveBatch
+);
+
+router.patch(
+  '/imports/:batch/reject',
+  blockReadOnly,
+  canAuthoriseImport,
+  [
+    body('pledge_ids').optional().isArray({ min: 1, max: 2000 }),
+    body('pledge_ids.*').optional().isInt({ min: 1 }),
+    body('reason').optional({ nullable: true }).isString().isLength({ max: 255 }),
+  ],
+  validate,
+  imp.rejectBatch
+);
+
+// Tell the members. DRY RUN unless confirm:true — this sends up to a thousand
+// SMS, costs money per message and cannot be recalled, so the first call only
+// reports who would receive one and what it would cost.
+router.post(
+  '/imports/:batch/notify',
+  blockReadOnly,
+  canAuthoriseImport,
+  [body('confirm').optional().isBoolean()],
+  validate,
+  imp.notifyBatch
+);
 
 // ═════════════════════════════════════════════════════════════════════════════
 // PLEDGE CLEARANCES (BSS-KKKT-2026-004) — elders record, Fedha authorises
