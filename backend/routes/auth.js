@@ -32,6 +32,7 @@ const { authenticate }            = require('../middleware/auth');
 const { requireMemberAccess, requireRegistryAdmin, blockReadOnly } =
   require('../middleware/permissions');
 const { ROLE_LIST, DEPARTMENT_LIST } = require('../config/permissions');
+const ahadi = require('../config/ahadiNumber');
 const validate                    = require('../middleware/validate');
 
 const {
@@ -128,9 +129,14 @@ router.post(
       .optional({ checkFalsy: true })
       .trim(),
 
+    // A plain number. Rejected here so a bad value never reaches the UNIQUE
+    // index, where it would land as a second un-findable spelling of a
+    // pledge that already exists. See config/ahadiNumber.js.
     body('ahadi_number')
       .optional({ checkFalsy: true })
-      .trim(),
+      .trim()
+      .custom(ahadi.validatorOptional)
+      .withMessage(ahadi.INVALID_MESSAGE),
 
     // Full role list. The CONTROLLER must still refuse anything above
     // 'member' unless the caller is super_admin — the validator cannot
@@ -176,7 +182,9 @@ router.post(
 
     body('users.*.ahadi_number')
       .optional({ checkFalsy: true })
-      .trim(),
+      .trim()
+      .custom(ahadi.validatorOptional)
+      .withMessage(ahadi.INVALID_MESSAGE),
 
     body('users.*.role')
       .optional()

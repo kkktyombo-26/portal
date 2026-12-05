@@ -333,12 +333,34 @@ const MATRIX = {
     holders: 'Church Elder',
     readOnly: false,
     members: members('write', 'leader', 'group'),
-    // Parish-wide for meetings only. BSS-KKKT-2026-006 grouped the elder with
-    // the pastor as a full meeting manager, above the group leader — a
-    // deliberate choice in that spec. His MEMBER scope stays 'group', so
-    // without this override he would silently lose church-level meetings.
-    // Remove this line to make him jumuiya-only for meetings too.
-    scopes: { [MODULES.VIKAO]: 'all' },
+    // Parish-wide for meetings AND for pledge clearances. His MEMBER scope
+    // stays 'group', so without these overrides he would silently lose both.
+    //
+    //   VIKAO   — BSS-KKKT-2026-006 grouped the elder with the pastor as a
+    //             full meeting manager, above the group leader.
+    //
+    //   UWAKILI — the parish decided this on 2026-12-03, against live data.
+    //             KKKT DMP Yombo has 1057 members across many jumuiya and
+    //             TWO active elders: Bari Kaneno (Minazi Mirefu Migombani)
+    //             and Petro Mwamba (Jumuiya ya Neema). Scoped to their own
+    //             jumuiya they could reach almost nobody — a member in
+    //             Kiwalani was unreachable by either, so every lookup
+    //             answered "not found" and the feature was unusable.
+    //
+    // ⚠ This widens WHOSE pledges an elder may record against. It does NOT
+    // widen what he sees of them: the lookup still returns the ahadi number
+    // and the pledge only — no name, phone, address or jumuiya — and he still
+    // holds no sadaka grant. Fedha still authorises every entry.
+    //
+    // TO REVERT to jumuiya-only, delete MODULES.UWAKILI from this line. That
+    // is the whole change; the clearance controller reads moduleScope() and
+    // needs no edit. Do it once there is an elder account per jumuiya, each
+    // with their jumuiya set — otherwise collection stops dead for every
+    // community that has no elder of its own.
+    scopes: {
+      [MODULES.VIKAO]:   'all',
+      [MODULES.UWAKILI]: 'all',
+    },
     modules: {
       [MODULES.AHADI_NUMBER]: 'read',
       [MODULES.HUDUMA]:       'read',
@@ -360,10 +382,8 @@ const MATRIX = {
       // parish rule "Elder = Not Sadaka" survives — this is a narrow
       // submit-for-approval capability, not access to the offerings module.
       //
-      // Row scope comes from members.scope ('group'), so the lookup only
-      // finds members of his own jumuiya. For parish-wide collection add:
-      //     scopes: { [MODULES.UWAKILI]: 'all' }
-      // to the scopes line above.
+      // Row scope is PARISH-WIDE, set on the scopes line above — see the note
+      // there for why, and for how to narrow it back to one jumuiya.
       [MODULES.UWAKILI]:      'write',
     },
   },

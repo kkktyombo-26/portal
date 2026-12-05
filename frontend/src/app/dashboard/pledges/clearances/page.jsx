@@ -114,7 +114,21 @@ export default function ClearanceEntryPage() {
       // The server deliberately does not distinguish them, so neither do we —
       // a different message here would leak what the 404 is hiding.
       if (err.status === 404) {
-        setLookupMsg(sw ? 'Namba hii haipatikani.' : 'That number was not found.');
+        // Two different 404s, and the difference matters to the elder: a
+        // number that is wrong, versus a number that is right but has nothing
+        // outstanding. The old single message sent people looking for typos
+        // in correct numbers — the member was simply never given a pledge.
+        if (err.code === 'NO_ACTIVE_PLEDGE') {
+          setLookupMsg(sw
+            ? 'Namba ni sahihi, lakini haina ahadi hai ya kulipia. Wasiliana na Fedha na Mipango.'
+            : 'The number is correct, but it has no active pledge to record against. Speak to Fedha na Mipango.');
+        } else {
+          setLookupMsg(sw ? 'Namba hii haipatikani.' : 'That number was not found.');
+        }
+      } else if (err.status === 400) {
+        setLookupMsg(sw
+          ? 'Namba ya ahadi ni tarakimu tu (mf. 421).'
+          : 'An ahadi number is digits only (e.g. 421).');
       } else if (err.status === 403) {
         setLookupMsg(sw ? 'Hauna ruhusa ya kutumia huduma hii.' : 'You do not have access to this.');
       } else {
@@ -212,14 +226,24 @@ export default function ClearanceEntryPage() {
               <label className="form-label" htmlFor="ahadi">
                 {sw ? 'Namba ya ahadi' : 'Ahadi number'}
               </label>
+              {/* The pledge number is a plain number, so this is a numeric
+                  field: inputMode brings up the digit keypad, which is what
+                  most of the parish is typing on. Non-digits are dropped as
+                  they are typed rather than rejected on submit.
+
+                  Leading zeros are kept here on purpose — someone reading
+                  0421 off a card should be able to type what they see. The
+                  server canonicalises, so 0421 and 421 find the same member.
+                  See config/ahadiNumber.js. */}
               <input
                 id="ahadi"
                 className="form-input"
                 value={ahadi}
-                onChange={(e) => setAhadi(e.target.value)}
-                placeholder={sw ? 'mf. A-0421' : 'e.g. A-0421'}
+                onChange={(e) => setAhadi(e.target.value.replace(/[^0-9]/g, '').slice(0, 32))}
+                placeholder={sw ? 'mf. 421' : 'e.g. 421'}
                 autoComplete="off"
-                inputMode="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
               />
             </div>
             <button type="submit" className="btn btn-primary" disabled={looking || !ahadi.trim()}>

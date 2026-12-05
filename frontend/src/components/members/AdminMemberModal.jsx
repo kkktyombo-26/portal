@@ -4,7 +4,10 @@ import { useState, useRef, useCallback } from 'react';
 import { authApi } from '../../lib/api';
 import * as XLSX from 'xlsx';
 import { JUMUIYA_LIST } from '../../lib/constants';
-import { R2UploadService } from '../../lib/r2UploadService'; 
+import { useAuth } from '../../hooks/useAuth';
+import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../lib/permissions';
+// R2UploadService was imported and never used — the CV block in step 3 read a
+// field this form never sets. Removed with that block; see step 3.
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 16, className = '' }) => (
@@ -38,9 +41,11 @@ const ICONS = {
 };
 
 // ── Shared primitives ──────────────────────────────────────────────────────
-function Field({ label, error, hint, children }) {
+function Field({ label, error, hint, children, className = '' }) {
+  // className was already being passed by step 1's "Place of birth" field
+  // (sm:col-span-2) and silently dropped, so that field never spanned.
   return (
-    <div className="form-group">
+    <div className={`form-group ${className}`}>
       {label && <label className="form-label">{label}</label>}
       {children}
       {hint  && <p className="form-hint">{hint}</p>}
@@ -86,7 +91,7 @@ function StepBar({ steps, current }) {
 // ── Constants ──────────────────────────────────────────────────────────────
 const EMPTY_FORM = {
   // Step 0 – Account basics
-  full_name: '', email: '', phone: '', role: 'member',
+  full_name: '', email: '', phone: '', role: 'member', department: '',
   namba_ya_usharika: '', ahadi_number: '',
   // Step 1 – Personal
   gender: '', date_of_birth: '', place_of_birth: '',
@@ -174,7 +179,73 @@ const COL_MAP = {
   'previous church':            'previous_church',
 };
 
-const VALID_ROLES = new Set(['pastor', 'elder', 'group_leader', 'member']);
+/* ─── Roles ───────────────────────────────────────────────────────────────────
+ *
+ * ⚠ WHAT WAS HERE, AND WHY IT BROKE THE WHOLE IMPORT
+ *
+ *     const VALID_ROLES = new Set(['pastor', 'elder', 'group_leader', 'member']);
+ *
+ * 'pastor' was renamed to 'super_admin' and is no longer in ROLE_LIST, which
+ * routes/auth.js validates with `body('users.*.role').isIn(ROLE_LIST)`. A
+ * validator failure rejects the REQUEST, not the row — so one spreadsheet cell
+ * reading "pastor" returned 400 and NOT ONE MEMBER of a 900-row register was
+ * imported, with no indication which row was at fault.
+ *
+ * Seven roles were also missing, so a sheet naming a Mweka Hazina, Mhasibu,
+ * Auditor, Muinjilisti, Mtheolojia or Parish Worker had it silently rewritten
+ * to 'member'.
+ *
+ * ── Who may assign what ─────────────────────────────────────────────────────
+ * resolveAssignedRole() in authController refuses ANY role but 'member' unless
+ * the caller is super_admin. So this form offers the full list only to a
+ * super_admin; everyone else creates members, which is all the server would
+ * accept from them anyway. Offering a choice that is certain to be refused is
+ * worse than offering none.
+ * ──────────────────────────────────────────────────────────────────────────── */
+const VALID_ROLES = new Set(Object.keys(ROLE_LABELS));
+
+const roleOptions = (lang) =>
+  Object.keys(ROLE_LABELS).map(r => ({
+    value: r,
+    label: ROLE_LABELS[r]?.[lang === 'sw' ? 'sw' : 'en'] ?? ROLE_LABELS[r]?.en ?? r,
+  }));
+
+const departmentOptions = (lang) =>
+  Object.keys(DEPARTMENT_LABELS).map(d => ({
+    value: d,
+    label: DEPARTMENT_LABELS[d]?.[lang === 'sw' ? 'sw' : 'en'] ?? DEPARTMENT_LABELS[d]?.en ?? d,
+  }));
+
+/* ─── The pledge number is a plain number ─────────────────────────────────────
+ * Mirrors config/ahadiNumber.js on the server, which is authoritative: digits
+ * only, not zero, at most 32 digits. Checked here so a bad cell is flagged in
+ * the preview table rather than skipped silently during the import.
+ *
+ * Leading zeros are ACCEPTED on input — someone copying 0421 off a card should
+ * be able to type what they see. The server canonicalises to 421, so either
+ * spelling finds the same member.
+ */
+const isValidAhadi = (v) => {
+  const t = String(v ?? '').trim();
+  return /^[0-9]{1,32}$/.test(t) && !/^0+$/.test(t);
+};
+
+/* The marital_status ENUM as migration 002 left it. 'Anaishi na mtu' was added
+ * by that migration FOR the cohabiting case, and this form never offered it —
+ * see the Tengana note in step 2. 'Talaka' is the value the old UI sent and the
+ * enum never accepted; spreadsheets still carry it, so it is remapped. */
+const MARITAL_VALUES = new Set([
+  'Ameoa', 'Hajaoa', 'Ameolewa', 'Hajaolewa',
+  'Mjane', 'Mgane', 'Talikiwa', 'Tengana', 'Anaishi na mtu',
+]);
+const MARITAL_ALIASES = {
+  'talaka':          'Talikiwa',
+  'divorced':        'Talikiwa',
+  'separated':       'Tengana',
+  'anaishi na mtu':  'Anaishi na mtu',
+  'married':         'Ameoa',
+  'single':          'Hajaoa',
+};
 
 // ── Bulk: download template ────────────────────────────────────────────────
 function downloadTemplate() {
@@ -191,10 +262,10 @@ function downloadTemplate() {
 
   const hints = [
     'Required', 'Optional if phone/ahadi given', 'Optional if email given',
-    'Unique church pledge number e.g. 5', 'pastor | elder | group_leader | member',
+    'Plain number from the register e.g. 421', 'member (only a Super Admin may set another)',
     'e.g. U-001', 'Leave blank to auto-generate',
     'Male | Female', 'YYYY-MM-DD', '',
-    'Ameoa | Ameolewa | Hajaoa | Hajaolewa | Mjane | Mgane | Talikiwa | Tengana',
+    'Ameoa | Ameolewa | Hajaoa | Hajaolewa | Mjane | Mgane | Talikiwa | Tengana | Anaishi na mtu',
     'Kikristo | Siya Kikristo', 'YYYY-MM-DD', '', '', '', '',
     '', '', '', '', 'Yes | No',
     '', '', '', '', '', '', '', '', '',
@@ -284,6 +355,20 @@ function parseWorkbook(arrayBuffer) {
           val = ['yes', 'ndio', 'true', '1'].includes(val.toLowerCase()) ? 'true' : 'false';
         }
 
+        // Normalise marital_status against the ENUM. The old UI sent 'Talaka',
+        // which the enum never accepted — those saves stored '' or threw, and
+        // registers exported since still carry it. Unknown values are kept as
+        // typed so validateRows can flag the row instead of quietly dropping
+        // the member's marital status.
+        if (field === 'marital_status') {
+          const alias = MARITAL_ALIASES[val.toLowerCase()];
+          if (alias) val = alias;
+          else {
+            const exact = [...MARITAL_VALUES].find(m => m.toLowerCase() === val.toLowerCase());
+            if (exact) val = exact;
+          }
+        }
+
         user[field] = val;
       }
 
@@ -305,7 +390,12 @@ function parseWorkbook(arrayBuffer) {
 
 // ── Bulk: validate rows ────────────────────────────────────────────────────
 // Accept email, phone, OR ahadi_number as a valid identifier (KKKT Excel has no email)
-function validateRows(rows) {
+function validateRows(rows, canAssignRoles) {
+  // Everything the server would refuse is caught here, so it shows in the
+  // preview as a skipped row with a reason rather than surfacing as a bare
+  // 400 — or worse, as a silent rewrite.
+  const seenAhadi = new Map();   // canonical → first row that used it
+
   return rows.map(u => {
     const errs = [];
     if (!u.full_name) errs.push('Missing name');
@@ -313,6 +403,33 @@ function validateRows(rows) {
       errs.push('Needs email, phone, or ahadi number');
     else if (u.email && !/\S+@\S+\.\S+/.test(u.email))
       errs.push('Invalid email');
+
+    if (u.ahadi_number) {
+      if (!isValidAhadi(u.ahadi_number)) {
+        errs.push(`Ahadi "${u.ahadi_number}" is not a plain number`);
+      } else {
+        // '0421' and '421' are one pledge. Two rows carrying both would pass
+        // a raw string comparison and create two members for one number.
+        const canon = String(u.ahadi_number).trim().replace(/^0+/, '');
+        if (seenAhadi.has(canon)) {
+          errs.push(`Ahadi ${canon} already used on row ${seenAhadi.get(canon)}`);
+        } else {
+          seenAhadi.set(canon, u._row);
+        }
+      }
+    }
+
+    if (u.marital_status && !MARITAL_VALUES.has(u.marital_status)) {
+      errs.push(`Marital status "${u.marital_status}" is not recognised`);
+    }
+
+    // resolveAssignedRole refuses any role but 'member' unless the caller is
+    // super_admin. Flagged rather than sent, because the server skips such a
+    // row and the import would look like it half-worked.
+    if (u.role && u.role !== 'member' && !canAssignRoles) {
+      errs.push(`Only a Super Admin may assign the role "${u.role}"`);
+    }
+
     return { ...u, _errors: errs };
   });
 }
@@ -488,6 +605,13 @@ function DependantRow({ dep, idx, onChange, onRemove }) {
 // Main modal
 // ════════════════════════════════════════════════════════════════════════════
 export default function AdminAddMemberModal({ onClose, onAdded }) {
+  const { lang, access } = useAuth();
+
+  // Only a super_admin may create an account with any role but 'member'
+  // (resolveAssignedRole in authController). Everything below follows from
+  // this one fact rather than from a role name.
+  const canAssignRoles = Boolean(access?.isSuperAdmin);
+
   const [tab, setTab] = useState('single'); // 'single' | 'bulk'
 
   // ── Single – wizard state ────────────────────────────────────────────────
@@ -524,6 +648,16 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
         e.email = 'At least an email, phone, or ahadi number is required.';
       else if (form.email.trim() && !/\S+@\S+\.\S+/.test(form.email))
         e.email = 'Enter a valid email address.';
+
+      // Digits only — the server refuses anything else and the UNIQUE index
+      // would otherwise hold a second, un-findable spelling of a pledge.
+      if (form.ahadi_number.trim() && !isValidAhadi(form.ahadi_number))
+        e.ahadi_number = 'An ahadi number is digits only (e.g. 421).';
+
+      if (form.role !== 'member' && !canAssignRoles)
+        e.role = 'Only a Super Admin may assign a role other than member.';
+      if (form.role === 'admin' && !form.department)
+        e.department = "Role 'admin' requires a department.";
     }
     if (s === 6) {
       if (!form.autoPassword && form.password.length < 6)
@@ -558,6 +692,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
         email:                    form.email.trim()                  || undefined,
         phone:                    form.phone.trim()                  || undefined,
         role:                     form.role,
+        department:               form.role === 'admin' ? form.department : undefined,
         namba_ya_usharika:        form.namba_ya_usharika.trim()      || undefined,
         ahadi_number:             form.ahadi_number.trim()           || undefined,
         gender:                   form.gender                        || undefined,
@@ -631,11 +766,11 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     try {
       const buffer    = await file.arrayBuffer();
       const parsed    = parseWorkbook(buffer);
-      const validated = validateRows(parsed);
+      const validated = validateRows(parsed, canAssignRoles);
       setBulkRows(validated);
       setBulkFile(file);
     } catch (err) { setParseError(err.message); }
-  }, []);
+  }, [canAssignRoles]);
 
   const handleFileInput = e => processFile(e.target.files[0]);
   const handleDrop = e => {
@@ -673,7 +808,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
   // ── Derived flags ─────────────────────────────────────────────────────────
   const isMarried    = ['Ameoa', 'Ameolewa'].includes(form.marital_status);
-  const isCohabiting = form.marital_status === 'Tengana';
+  const isCohabiting = form.marital_status === 'Anaishi na mtu';
 
   // ── Success screen ────────────────────────────────────────────────────────
   if (result) return (
@@ -826,15 +961,21 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field
                       label="Ahadi Number"
-                      hint="Unique pledge number from church register (e.g. 5, 100)">
+                      error={errors.ahadi_number}
+                      hint="Plain number from the church register (e.g. 5, 421)">
                       <div className="relative">
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]">
                           <Icon path={ICONS.hash} size={13} />
                         </span>
+                        {/* Digits only, numeric keypad on phones. Leading
+                            zeros are allowed here so a card reading 0421 can
+                            be typed as seen; the server stores 421. */}
                         <TextInput
                           value={form.ahadi_number}
-                          onChange={e => set('ahadi_number', e.target.value)}
-                          placeholder="e.g. 5"
+                          onChange={e => set('ahadi_number', e.target.value.replace(/[^0-9]/g, '').slice(0, 32))}
+                          placeholder="e.g. 421"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
                           className="pl-7"
                         />
                       </div>
@@ -847,14 +988,45 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                       />
                     </Field>
                   </div>
-                  <Field label="Role">
-                    <SelectInput value={form.role} onChange={e => set('role', e.target.value)}>
-                      <option value="member">Member</option>
-                      <option value="group_leader">Group Leader</option>
-                      <option value="elder">Elder</option>
-                      <option value="pastor">Pastor</option>
-                    </SelectInput>
-                  </Field>
+                  {/* ── Role ───────────────────────────────────────────────
+                      Was member | group_leader | elder | pastor. 'pastor' no
+                      longer exists and the server rejects it outright, so that
+                      option could only fail. Seven other roles were missing.
+
+                      resolveAssignedRole refuses any role but 'member' unless
+                      the caller is super_admin — so a Katibu, who can admit
+                      members, gets the explanation rather than a dropdown of
+                      choices that would all be refused. */}
+                  {canAssignRoles ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Field label="Role" error={errors.role}>
+                        <SelectInput value={form.role} onChange={e => set('role', e.target.value)}>
+                          {roleOptions(lang).map(o => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                          ))}
+                        </SelectInput>
+                      </Field>
+                      {form.role === 'admin' && (
+                        <Field
+                          label="Department *"
+                          error={errors.department}
+                          hint="An admin with no department is denied everything.">
+                          <SelectInput value={form.department} onChange={e => set('department', e.target.value)}>
+                            <option value="">— Select —</option>
+                            {departmentOptions(lang).map(o => (
+                              <option key={o.value} value={o.value}>{o.label}</option>
+                            ))}
+                          </SelectInput>
+                        </Field>
+                      )}
+                    </div>
+                  ) : (
+                    <Field
+                      label="Role"
+                      hint="Only a Super Admin may assign another role. Create the account, then change the role from the members screen.">
+                      <TextInput value="Member" disabled readOnly />
+                    </Field>
+                  )}
                 </>
               )}
 
@@ -894,7 +1066,14 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                         <option value="Mjane">Mjane (Widower — Male)</option>
                         <option value="Mgane">Mgane (Widow — Female)</option>
                         <option value="Talikiwa">Talikiwa (Divorced)</option>
-                        <option value="Tengana">Tengana (Separated / Cohabiting)</option>
+                        <option value="Tengana">Tengana (Separated)</option>
+                        {/* Migration 002 added this value to the ENUM FOR the
+                            cohabiting case, and this form never offered it.
+                            Meanwhile 'Tengana' was labelled "Separated /
+                            Cohabiting" and drove the partner-name field — so
+                            cohabiting could only be recorded by mislabelling
+                            the member as separated. */}
+                        <option value="Anaishi na mtu">Anaishi na mtu (Cohabiting)</option>
                       </SelectInput>
                     </Field>
                     <Field label="Marriage type">
@@ -983,26 +1162,15 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                     </SelectInput>
                   </Field>
 
-                  <div className="divider" />
-<SectionLabel>Curriculum Vitae (CV)</SectionLabel>
-<div className="card card-body">
-  {form.cv_url ? (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-2">
-        <Icon path={ICONS.briefcase} size={14} className="text-[var(--success)]" />
-        <span className="text-sm text-[var(--text-secondary)]">CV imepakiwa</span>
-      </div>
-      <a
-        href="/dashboard/profile/cv"
-        className="btn btn-ghost btn-sm text-[var(--gold)] hover:underline"
-      >
-        <Icon path={ICONS.file} size={12} /> Soma CV
-      </a>
-    </div>
-  ) : (
-    <p className="text-sm text-[var(--text-tertiary)]">Hakuna CV iliyopakiwa.</p>
-  )}
-</div>
+                  {/* A CV block used to sit here. It read form.cv_url, which
+                      EMPTY_FORM never defines, so it always rendered "Hakuna
+                      CV iliyopakiwa" — telling the user a brand-new member has
+                      no CV, which cannot be otherwise. Its "Soma CV" link also
+                      used Icon path={ICONS.file}, and ICONS has no `file` key,
+                      so it rendered an empty <path d={undefined}>.
+
+                      A CV is uploaded from the member's own profile once the
+                      account exists. Nothing belongs here. */}
                 </>
               )}
 
@@ -1222,7 +1390,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                         <span className="text-[var(--gold)] underline underline-offset-2">browse</span>
                       </p>
                       <p className="form-hint mt-1">
-                        .xlsx, .xls, or .csv · up to 200 members · 5 MB max
+                        .xlsx, .xls, or .csv · up to 1200 members · 5 MB max
                       </p>
                       <p className="form-hint mt-0.5">
                         KKKT Excel (WANAUME &amp; WANAWAKE sheets) processed automatically

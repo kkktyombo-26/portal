@@ -9,6 +9,7 @@ import Toast from '../../../components/ui/Toast';
 import { JUMUIYA_LIST } from '../../../lib/constants';
 import RoleBadge from '../../../components/ui/RoleBadge';
 import AdminAddMemberModal from '../../../components/members/AdminMemberModal';
+import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../../lib/permissions';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const PROFILE_TABS = [
@@ -40,7 +41,91 @@ const MARRIAGE_TYPE_OPTIONS = [
   { value: 'Kikristo',      label: 'Kikristo (Christian)' },
   { value: 'Siya Kikristo', label: 'Siya Kikristo (Non-Christian)' },
 ];
-const ROLE_OPTIONS = ['member', 'group_leader', 'elder', 'pastor'];
+/* ─── Roles and departments ───────────────────────────────────────────────────
+ *
+ * ⚠ WHAT WAS HERE, AND WHY IT BROKE
+ *
+ *     const ROLE_OPTIONS = ['member', 'group_leader', 'elder', 'pastor'];
+ *
+ * Three faults. 'pastor' no longer exists — it was renamed to 'super_admin' —
+ * and ALLOWED.role in userController rejects it, so choosing it returned 400
+ * and the whole save failed. Of the eleven real roles, seven were missing
+ * entirely, so there was no way to appoint a Mweka Hazina, an Mhasibu, an
+ * Auditor, a Muinjilisti, an Mtheolojia, a Parish Worker or any Admin. And
+ * `admin` is meaningless without a department: the server refuses
+ * role='admin' with no department, which this list could not express.
+ *
+ * Derived from ROLE_LABELS now, so adding a role to the matrix adds it here.
+ * ──────────────────────────────────────────────────────────────────────────── */
+const ROLE_OPTIONS = Object.keys(ROLE_LABELS);
+const DEPARTMENT_OPTIONS = Object.keys(DEPARTMENT_LABELS);
+
+const roleOptionList = (lang) =>
+  ROLE_OPTIONS.map(r => ({
+    value: r,
+    label: ROLE_LABELS[r]?.[lang === 'sw' ? 'sw' : 'en'] ?? ROLE_LABELS[r]?.en ?? r,
+  }));
+
+const departmentOptionList = (lang) =>
+  DEPARTMENT_OPTIONS.map(d => ({
+    value: d,
+    label: DEPARTMENT_LABELS[d]?.[lang === 'sw' ? 'sw' : 'en'] ?? DEPARTMENT_LABELS[d]?.en ?? d,
+  }));
+
+/* ─── Which fields this caller may SEE ────────────────────────────────────────
+ *
+ * The server sends only the columns the caller's field tier permits — see
+ * memberColumns() in config/permissions.js. basic gets ahadi number, name,
+ * phone, jumuiya and area; leader adds gender, occupation, workplace and
+ * block; full gets everything.
+ *
+ * So A KEY THAT IS ABSENT WAS NOT PERMITTED, and the presence of the key is
+ * itself the permission. Deriving visibility this way means the client holds
+ * no second copy of the tier lists to drift out of step with the server.
+ *
+ * This matters more than it looks. Before, every tab rendered every input
+ * regardless of tier, so a Katibu — who may see four fields — opened a member
+ * and saw blank boxes for occupation, marriage date and spouse name. Blank
+ * reads as "nothing recorded", which is wrong; and clicking into one turned
+ * undefined into '', which the save then wrote over real data the Katibu was
+ * never allowed to read in the first place.
+ * ──────────────────────────────────────────────────────────────────────────── */
+const seenFields = (member) => new Set(Object.keys(member || {}));
+
+/* Fields updateUser() in userController.js actually accepts. Anything outside
+ * this list is read-only here however visible it is, because sending it would
+ * be silently dropped and the toast would still say "Profile saved". */
+const WRITABLE = new Set([
+  'full_name', 'phone', 'email',
+  'gender', 'date_of_birth', 'place_of_birth',
+  'marital_status', 'marriage_type', 'marriage_date', 'marriage_place',
+  'spouse_name', 'spouse_phone', 'cohabiting_partner_name',
+  'occupation', 'workplace', 'education', 'profession', 'willing_to_volunteer',
+  'jumuiya', 'block_no', 'area_name',
+  'neighbour_member_name', 'neighbour_member_phone',
+  'elder_name', 'elder_phone', 'previous_church',
+  'profile_photo_url', 'cv_url',
+  'is_baptized', 'baptism_date', 'is_confirmed', 'confirmation_date',
+  'takes_communion', 'member_since',
+]);
+
+/* Administrative fields, each with its own server-side gate. */
+const ADMIN_WRITABLE  = new Set(['is_active', 'member_status', 'group_id']);
+const ELEVATED_WRITABLE = new Set(['role', 'department']);
+
+/* Which fields each tab needs, so a tab with nothing to show is hidden
+ * rather than rendering as an empty form. */
+const TAB_FIELDS = {
+  overview:     ['full_name', 'phone', 'email', 'member_status', 'gender'],
+  personal:     ['date_of_birth', 'place_of_birth'],
+  marital:      ['marital_status', 'marriage_type', 'marriage_date', 'marriage_place',
+                 'spouse_name', 'spouse_phone', 'cohabiting_partner_name'],
+  professional: ['occupation', 'workplace', 'education', 'profession',
+                 'willing_to_volunteer', 'cv_url'],
+  residence:    ['jumuiya', 'block_no', 'area_name', 'slp',
+                 'neighbour_member_name', 'neighbour_member_phone',
+                 'elder_name', 'elder_phone', 'previous_church'],
+};
 
 function statusColor(status) {
   if (status === 'amefariki') return 'danger';
@@ -140,6 +225,22 @@ function Grid2({ children }) {
 
 function SectionDivider({ title }) {
   return <div className="divider-label" style={{ margin: '20px 0 14px' }}>{title}</div>;
+}
+
+/**
+ * One field, rendered according to what the caller may do with it:
+ *   editable → an input
+ *   visible but not writable → a read-only row
+ *   not sent by the server → nothing at all
+ *
+ * This is what keeps the tabs honest. A blank input says "nothing recorded";
+ * an absent field says "not yours to see". They are different facts and the
+ * form must not confuse them.
+ */
+function TierField({ name, label, shows, editable, children, value, readAs }) {
+  if (!shows(name)) return null;
+  if (editable(name)) return children;
+  return <InfoRow label={label} value={readAs ? readAs(value) : value} />;
 }
 
 function InfoRow({ label, value }) {
@@ -269,14 +370,41 @@ function DependantsTab({ memberId }) {
 }
 
 // ─── Profile Edit Modal (Multi-tab) ──────────────────────────────────────────
-function ProfileModal({ member, user, lang, onClose, onSaved }) {
-  const [tab, setTab]       = useState('overview');
+function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
   const [form, setForm]     = useState({ ...member });
   const [saving, setSaving] = useState(false);
   const [toast, setToast]   = useState(null);
 
-  const set      = (field) => (e) => setForm(f => ({ ...f, [field]: e.target.value }));
-  const setCheck = (field) => (e) => setForm(f => ({ ...f, [field]: e.target.checked ? 1 : 0 }));
+  // Only fields the user actually touched are sent. Before, every save posted
+  // all twenty-eight fields from `form` — including ones the field tier had
+  // stripped, which arrive as undefined, and ones an input had turned into ''.
+  // Sending only what changed makes an accidental blanking impossible rather
+  // than relying on the server to ignore undefined.
+  const [dirty, setDirty] = useState(() => new Set());
+
+  const seen = seenFields(member);
+  const shows    = (f) => seen.has(f);
+  const editable = (f) => seen.has(f) && WRITABLE.has(f);
+
+  const touch = (field) => setDirty(d => { const n = new Set(d); n.add(field); return n; });
+  const set      = (field) => (e) => { touch(field); setForm(f => ({ ...f, [field]: e.target.value })); };
+  const setCheck = (field) => (e) => { touch(field); setForm(f => ({ ...f, [field]: e.target.checked ? 1 : 0 })); };
+
+  // A tab with no visible field is not rendered at all — an empty form reads
+  // as "nothing recorded" when the truth is "not yours to see".
+  const visibleTabs = PROFILE_TABS.filter(tp => {
+    if (tp.id === 'dependants') return access.canManageOthers;
+    const fields = TAB_FIELDS[tp.id] || [];
+    const anyField = fields.some(shows);
+    if (tp.id === 'overview') return anyField || access.isSuperAdmin;
+    return anyField;
+  });
+
+  const [tab, setTab] = useState(() => visibleTabs[0]?.id ?? 'overview');
+
+  // is_active / member_status / group_id — updateUser gates these on
+  // tehama:manage or super_admin, not on plain member write.
+  const canAdminister = access.can('tehama', 'manage') || access.isSuperAdmin;
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
@@ -285,39 +413,49 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
+
+    // Build the payload from what changed, filtered by what this caller may
+    // write. Three tiers, each matching a server-side gate in updateUser():
+    //   WRITABLE          → requireMemberAccess('write') + reachMember
+    //   ADMIN_WRITABLE    → tehama:manage or super_admin
+    //   ELEVATED_WRITABLE → super_admin alone
+    const payload = {};
+    for (const field of dirty) {
+      if (WRITABLE.has(field) && seen.has(field)) payload[field] = form[field];
+      else if (ADMIN_WRITABLE.has(field) && canAdminister)   payload[field] = form[field];
+      else if (ELEVATED_WRITABLE.has(field) && access.isSuperAdmin) payload[field] = form[field];
+    }
+
+    if (Object.keys(payload).length === 0) {
+      showToast(lang === 'sw' ? 'Hakuna mabadiliko' : 'Nothing changed', 'error');
+      return;
+    }
+
+    // The server refuses role='admin' with no department, because an admin
+    // without one is denied everything — a dead account. Catch it here so the
+    // user gets a sentence instead of a 400.
+    const nextRole = payload.role ?? form.role;
+    const nextDept = payload.department ?? form.department;
+    if (nextRole === 'admin' && !nextDept) {
+      showToast(
+        lang === 'sw'
+          ? "Chagua idara kwa cheo 'admin'."
+          : "Role 'admin' requires a department.",
+        'error'
+      );
+      return;
+    }
+    // Equally, a department on a non-admin role is meaningless; clear it so a
+    // leftover value cannot confuse permissionKey() later.
+    if (payload.role !== undefined && payload.role !== 'admin') {
+      payload.department = null;
+    }
+
     try {
       setSaving(true);
-      await userApi.update(form.id, {
-        full_name:                form.full_name,
-        phone:                    form.phone,
-        role:                     form.role,
-        gender:                   form.gender,
-        date_of_birth:            form.date_of_birth,
-        place_of_birth:           form.place_of_birth,
-        member_status:            form.member_status,
-        marital_status:           form.marital_status,
-        marriage_type:            form.marriage_type,
-        marriage_date:            form.marriage_date,
-        marriage_place:           form.marriage_place,
-        spouse_name:              form.spouse_name,
-        spouse_phone:             form.spouse_phone,
-        cohabiting_partner_name:  form.cohabiting_partner_name,
-        occupation:               form.occupation,
-        workplace:                form.workplace,
-        education:                form.education,
-        profession:               form.profession,
-        willing_to_volunteer:     form.willing_to_volunteer,
-        jumuiya:                  form.jumuiya,
-        block_no:                 form.block_no,
-        area_name:                form.area_name,
-        slp:                      form.slp,
-        neighbour_member_name:    form.neighbour_member_name,
-        neighbour_member_phone:   form.neighbour_member_phone,
-        elder_name:               form.elder_name,
-        elder_phone:              form.elder_phone,
-        previous_church:          form.previous_church,
-      });
-      showToast('Profile saved');
+      await userApi.update(form.id, payload);
+      setDirty(new Set());
+      showToast(lang === 'sw' ? 'Imehifadhiwa' : 'Profile saved');
       onSaved();
     } catch (err) {
       showToast(err.message, 'error');
@@ -368,7 +506,7 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
 
         {/* Tab Bar */}
         <div className="tabs-pill" style={{ padding: '0 24px', background: 'var(--surface-page)', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
-          {PROFILE_TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)} className={`tab-pill ${tab === t.id ? 'active' : ''}`}>
               <span style={{ fontSize: 13 }}>{t.icon}</span>
               {t.label}
@@ -383,22 +521,72 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
           {tab === 'overview' && (
             <div>
               <Grid2>
-                <FieldInput label="Full Name" value={form.full_name} onChange={set('full_name')} required />
-                <FieldInput label="Phone" value={form.phone} onChange={set('phone')} />
+                {editable('full_name')
+                  ? <FieldInput label="Full Name" value={form.full_name} onChange={set('full_name')} required />
+                  : shows('full_name') && <InfoRow label="Full Name" value={form.full_name} />}
+                {editable('phone')
+                  ? <FieldInput label="Phone" value={form.phone} onChange={set('phone')} />
+                  : shows('phone') && <InfoRow label="Phone" value={form.phone} />}
               </Grid2>
-              <div style={{ marginTop: 14 }}>
-                <FieldInput label="Email" value={form.email} onChange={set('email')} type="email" />
-              </div>
-              {user?.role === 'pastor' && (
+              {/* Email is absent from the basic and leader tiers, so this
+                  whole block disappears for a Katibu or an elder rather than
+                  showing an empty box that looks like a missing address. */}
+              {shows('email') && (
+                <div style={{ marginTop: 14 }}>
+                  {editable('email')
+                    ? <FieldInput label="Email" value={form.email} onChange={set('email')} type="email" />
+                    : <InfoRow label="Email" value={form.email} />}
+                </div>
+              )}
+              {shows('ahadi_number') && (
+                <div style={{ marginTop: 14 }}>
+                  {/* Written by the finance roles through their own gate, not
+                      from this form — see MODULES.AHADI_NUMBER. */}
+                  <InfoRow label="Namba ya Ahadi" value={form.ahadi_number} />
+                </div>
+              )}
+
+              {/* ── System role — super_admin alone ───────────────────────
+                  Not admin:tehama: a role you can edit is a role you can
+                  escalate. userController.updateUser enforces the same rule,
+                  and DELETE /users/:id likewise. */}
+              {access.isSuperAdmin && (
                 <>
                   <SectionDivider title="System Role" />
-                  <FieldSelect label="Role" value={form.role} onChange={set('role')} options={ROLE_OPTIONS} />
+                  <Grid2>
+                    <FieldSelect
+                      label="Role"
+                      value={form.role}
+                      onChange={set('role')}
+                      options={roleOptionList(lang)}
+                      placeholder="Select role"
+                    />
+                    {form.role === 'admin' && (
+                      <FieldSelect
+                        label="Department *"
+                        value={form.department}
+                        onChange={set('department')}
+                        options={departmentOptionList(lang)}
+                        placeholder="Select department"
+                      />
+                    )}
+                  </Grid2>
+                  {form.role === 'admin' && !form.department && (
+                    <p className="text-xs" style={{ color: 'var(--danger)', margin: '6px 0 0' }}>
+                      An admin with no department is denied everything — pick one.
+                    </p>
+                  )}
                 </>
               )}
+
               <SectionDivider title="Member Status" />
               <Grid2>
-                <FieldSelect label="Status" value={form.member_status} onChange={set('member_status')} options={MEMBER_STATUS_OPTIONS} />
-                <FieldSelect label="Gender" value={form.gender} onChange={set('gender')} options={GENDER_OPTIONS} placeholder="Select gender" />
+                {canAdminister && shows('member_status')
+                  ? <FieldSelect label="Status" value={form.member_status} onChange={set('member_status')} options={MEMBER_STATUS_OPTIONS} />
+                  : shows('member_status') && <InfoRow label="Status" value={statusLabel(form.member_status)} />}
+                {editable('gender')
+                  ? <FieldSelect label="Gender" value={form.gender} onChange={set('gender')} options={GENDER_OPTIONS} placeholder="Select gender" />
+                  : shows('gender') && <InfoRow label="Gender" value={form.gender} />}
               </Grid2>
               {form.group_name && (
                 <>
@@ -414,8 +602,12 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
             <div>
               <SectionDivider title="Birth Information" />
               <Grid2>
-                <FieldInput label="Date of Birth" type="date" value={form.date_of_birth} onChange={set('date_of_birth')} />
-                <FieldInput label="Place of Birth" value={form.place_of_birth} onChange={set('place_of_birth')} placeholder="City / Town" />
+                <TierField name="date_of_birth" label="Date of Birth" shows={shows} editable={editable} value={form.date_of_birth}>
+                  <FieldInput label="Date of Birth" type="date" value={form.date_of_birth} onChange={set('date_of_birth')} />
+                </TierField>
+                <TierField name="place_of_birth" label="Place of Birth" shows={shows} editable={editable} value={form.place_of_birth}>
+                  <FieldInput label="Place of Birth" value={form.place_of_birth} onChange={set('place_of_birth')} placeholder="City / Town" />
+                </TierField>
               </Grid2>
             </div>
           )}
@@ -425,21 +617,35 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
             <div>
               <SectionDivider title="Marital Status" />
               <Grid2>
-                <FieldSelect label="Marital Status" value={form.marital_status} onChange={set('marital_status')} options={MARITAL_OPTIONS} placeholder="Select status" />
-                <FieldSelect label="Marriage Type" value={form.marriage_type} onChange={set('marriage_type')} options={MARRIAGE_TYPE_OPTIONS} placeholder="Select type" />
+                <TierField name="marital_status" label="Marital Status" shows={shows} editable={editable} value={form.marital_status}>
+                  <FieldSelect label="Marital Status" value={form.marital_status} onChange={set('marital_status')} options={MARITAL_OPTIONS} placeholder="Select status" />
+                </TierField>
+                <TierField name="marriage_type" label="Marriage Type" shows={shows} editable={editable} value={form.marriage_type}>
+                  <FieldSelect label="Marriage Type" value={form.marriage_type} onChange={set('marriage_type')} options={MARRIAGE_TYPE_OPTIONS} placeholder="Select type" />
+                </TierField>
               </Grid2>
               <SectionDivider title="Marriage Details" />
               <Grid2>
-                <FieldInput label="Marriage Date" type="date" value={form.marriage_date} onChange={set('marriage_date')} />
-                <FieldInput label="Marriage Place" value={form.marriage_place} onChange={set('marriage_place')} placeholder="Church / City" />
+                <TierField name="marriage_date" label="Marriage Date" shows={shows} editable={editable} value={form.marriage_date}>
+                  <FieldInput label="Marriage Date" type="date" value={form.marriage_date} onChange={set('marriage_date')} />
+                </TierField>
+                <TierField name="marriage_place" label="Marriage Place" shows={shows} editable={editable} value={form.marriage_place}>
+                  <FieldInput label="Marriage Place" value={form.marriage_place} onChange={set('marriage_place')} placeholder="Church / City" />
+                </TierField>
               </Grid2>
               <SectionDivider title="Spouse / Partner" />
               <Grid2>
-                <FieldInput label="Spouse Name" value={form.spouse_name} onChange={set('spouse_name')} />
-                <FieldInput label="Spouse Phone" value={form.spouse_phone} onChange={set('spouse_phone')} />
+                <TierField name="spouse_name" label="Spouse Name" shows={shows} editable={editable} value={form.spouse_name}>
+                  <FieldInput label="Spouse Name" value={form.spouse_name} onChange={set('spouse_name')} />
+                </TierField>
+                <TierField name="spouse_phone" label="Spouse Phone" shows={shows} editable={editable} value={form.spouse_phone}>
+                  <FieldInput label="Spouse Phone" value={form.spouse_phone} onChange={set('spouse_phone')} />
+                </TierField>
               </Grid2>
               <div style={{ marginTop: 14 }}>
-                <FieldInput label="Cohabiting Partner Name" value={form.cohabiting_partner_name} onChange={set('cohabiting_partner_name')} placeholder="If applicable" />
+                <TierField name="cohabiting_partner_name" label="Cohabiting Partner" shows={shows} editable={editable} value={form.cohabiting_partner_name}>
+                  <FieldInput label="Cohabiting Partner Name" value={form.cohabiting_partner_name} onChange={set('cohabiting_partner_name')} placeholder="If applicable" />
+                </TierField>
               </div>
             </div>
           )}
@@ -450,19 +656,41 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
   <div>
     <SectionDivider title="Employment" />
     <Grid2>
-      <FieldInput label="Occupation" value={form.occupation} onChange={set('occupation')} placeholder="e.g. Teacher, Nurse" />
-      <FieldInput label="Workplace" value={form.workplace} onChange={set('workplace')} placeholder="Employer / Company" />
+      <TierField name="occupation" label="Occupation" shows={shows} editable={editable} value={form.occupation}>
+        <FieldInput label="Occupation" value={form.occupation} onChange={set('occupation')} placeholder="e.g. Teacher, Nurse" />
+      </TierField>
+      <TierField name="workplace" label="Workplace" shows={shows} editable={editable} value={form.workplace}>
+        <FieldInput label="Workplace" value={form.workplace} onChange={set('workplace')} placeholder="Employer / Company" />
+      </TierField>
     </Grid2>
 
-    <SectionDivider title="Education & Skills" />
-    <Grid2>
-      <FieldInput label="Education Level" value={form.education} onChange={set('education')} placeholder="e.g. Bachelor's, Form 4" />
-      <FieldInput label="Profession / Skill" value={form.profession} onChange={set('profession')} placeholder="e.g. Engineer, Accountant" />
-    </Grid2>
+    {/* education and profession are full-tier only — an elder sees the job
+        but not the schooling. The divider goes with them. */}
+    {(shows('education') || shows('profession')) && (
+      <>
+        <SectionDivider title="Education & Skills" />
+        <Grid2>
+          <TierField name="education" label="Education Level" shows={shows} editable={editable} value={form.education}>
+            <FieldInput label="Education Level" value={form.education} onChange={set('education')} placeholder="e.g. Bachelor's, Form 4" />
+          </TierField>
+          <TierField name="profession" label="Profession / Skill" shows={shows} editable={editable} value={form.profession}>
+            <FieldInput label="Profession / Skill" value={form.profession} onChange={set('profession')} placeholder="e.g. Engineer, Accountant" />
+          </TierField>
+        </Grid2>
+      </>
+    )}
 
-    <SectionDivider title="Church Volunteering" />
-    <FieldCheckbox label="Willing to volunteer in church ministry" checked={form.willing_to_volunteer} onChange={setCheck('willing_to_volunteer')} />
+    {shows('willing_to_volunteer') && (
+      <>
+        <SectionDivider title="Church Volunteering" />
+        {editable('willing_to_volunteer')
+          ? <FieldCheckbox label="Willing to volunteer in church ministry" checked={form.willing_to_volunteer} onChange={setCheck('willing_to_volunteer')} />
+          : <InfoRow label="Willing to volunteer" value={form.willing_to_volunteer ? 'Ndio' : 'Hapana'} />}
+      </>
+    )}
 
+    {shows('cv_url') && (
+    <>
     <SectionDivider title="Curriculum Vitae (CV)" />
     <div className="card card-body" style={{ padding: '12px 14px' }}>
       {form.cv_url ? (
@@ -485,6 +713,8 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
         </p>
       )}
     </div>
+    </>
+    )}
   </div>
 )}
 
@@ -495,29 +725,70 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
               <SectionDivider title="Address" />
               <Grid2>
                 <>
-                  <FieldInput label="Jumuiya" value={form.jumuiya} onChange={set('jumuiya')} placeholder="Select or type jumuiya…" listId="jumuiya-options" />
+                  <TierField name="jumuiya" label="Jumuiya" shows={shows} editable={editable} value={form.jumuiya}>
+                    <FieldInput label="Jumuiya" value={form.jumuiya} onChange={set('jumuiya')} placeholder="Select or type jumuiya…" listId="jumuiya-options" />
+                  </TierField>
                   <datalist id="jumuiya-options">
                     {JUMUIYA_LIST.map(j => <option key={j} value={j} />)}
                   </datalist>
                 </>
-                <FieldInput label="Block No." value={form.block_no} onChange={set('block_no')} placeholder="e.g. B-12" />
+                <TierField name="block_no" label="Block No." shows={shows} editable={editable} value={form.block_no}>
+                  <FieldInput label="Block No." value={form.block_no} onChange={set('block_no')} placeholder="e.g. B-12" />
+                </TierField>
               </Grid2>
               <Grid2>
-                <FieldInput label="Area Name" value={form.area_name} onChange={set('area_name')} placeholder="Neighbourhood" />
-                <FieldInput label="SLP / P.O. Box" value={form.slp} onChange={set('slp')} placeholder="Postal address" />
+                <TierField name="area_name" label="Area Name" shows={shows} editable={editable} value={form.area_name}>
+                  <FieldInput label="Area Name" value={form.area_name} onChange={set('area_name')} placeholder="Neighbourhood" />
+                </TierField>
+                {/* ⚠ `slp` is not in memberColumns() and not in updateUser()'s
+                    accepted fields, so the server neither sends it nor stores
+                    it. It therefore renders as nothing here. Previously it was
+                    an always-editable box: you could type a P.O. Box, press
+                    Save, be told "Profile saved", and lose it.
+
+                    The COLUMN does exist — migration 001 created it and the
+                    self-register INSERT in authController writes it. What is
+                    missing is read and write access: add `slp` to FIELD_TIERS
+                    in config/permissions.js and to updateUser's push list,
+                    and this field appears here on its own. */}
+                <TierField name="slp" label="SLP / P.O. Box" shows={shows} editable={editable} value={form.slp}>
+                  <FieldInput label="SLP / P.O. Box" value={form.slp} onChange={set('slp')} placeholder="Postal address" />
+                </TierField>
               </Grid2>
-              <SectionDivider title="Nearby Member Contact" />
-              <Grid2>
-                <FieldInput label="Neighbour Member Name" value={form.neighbour_member_name} onChange={set('neighbour_member_name')} />
-                <FieldInput label="Neighbour Member Phone" value={form.neighbour_member_phone} onChange={set('neighbour_member_phone')} />
-              </Grid2>
-              <SectionDivider title="Elder Contact" />
-              <Grid2>
-                <FieldInput label="Elder Name" value={form.elder_name} onChange={set('elder_name')} />
-                <FieldInput label="Elder Phone" value={form.elder_phone} onChange={set('elder_phone')} />
-              </Grid2>
-              <SectionDivider title="Church History" />
-              <FieldInput label="Previous Church" value={form.previous_church} onChange={set('previous_church')} placeholder="If transferred" />
+              {(shows('neighbour_member_name') || shows('neighbour_member_phone')) && (
+                <>
+                  <SectionDivider title="Nearby Member Contact" />
+                  <Grid2>
+                    <TierField name="neighbour_member_name" label="Neighbour Name" shows={shows} editable={editable} value={form.neighbour_member_name}>
+                      <FieldInput label="Neighbour Member Name" value={form.neighbour_member_name} onChange={set('neighbour_member_name')} />
+                    </TierField>
+                    <TierField name="neighbour_member_phone" label="Neighbour Phone" shows={shows} editable={editable} value={form.neighbour_member_phone}>
+                      <FieldInput label="Neighbour Member Phone" value={form.neighbour_member_phone} onChange={set('neighbour_member_phone')} />
+                    </TierField>
+                  </Grid2>
+                </>
+              )}
+              {(shows('elder_name') || shows('elder_phone')) && (
+                <>
+                  <SectionDivider title="Elder Contact" />
+                  <Grid2>
+                    <TierField name="elder_name" label="Elder Name" shows={shows} editable={editable} value={form.elder_name}>
+                      <FieldInput label="Elder Name" value={form.elder_name} onChange={set('elder_name')} />
+                    </TierField>
+                    <TierField name="elder_phone" label="Elder Phone" shows={shows} editable={editable} value={form.elder_phone}>
+                      <FieldInput label="Elder Phone" value={form.elder_phone} onChange={set('elder_phone')} />
+                    </TierField>
+                  </Grid2>
+                </>
+              )}
+              {shows('previous_church') && (
+                <>
+                  <SectionDivider title="Church History" />
+                  <TierField name="previous_church" label="Previous Church" shows={shows} editable={editable} value={form.previous_church}>
+                    <FieldInput label="Previous Church" value={form.previous_church} onChange={set('previous_church')} placeholder="If transferred" />
+                  </TierField>
+                </>
+              )}
             </div>
           )}
 
@@ -550,9 +821,10 @@ function ProfileModal({ member, user, lang, onClose, onSaved }) {
 }
 
 // ─── Member Row Card ──────────────────────────────────────────────────────────
-function MemberCard({ m, user, lang, onEdit, onToggle, onDelete }) {
+function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete }) {
   const [lightbox, setLightbox] = useState(false);
   const sc = statusColor(m.member_status);
+  const canAdminister = access.can('tehama', 'manage') || access.isSuperAdmin;
 
   return (
     <>
@@ -622,18 +894,31 @@ function MemberCard({ m, user, lang, onEdit, onToggle, onDelete }) {
           </div>
         </div>
 
-        {/* Right: actions */}
-        {user?.role === 'pastor' && (
-          <div className="flex items-center gap-1" style={{ flexShrink: 0 }}>
+        {/* ── Right: actions ───────────────────────────────────────────────
+            Was `user?.role === 'pastor'`. 'pastor' no longer exists, so after
+            the rename NOBODY could edit, deactivate or delete a member from
+            this page — including the Mchungaji, who has ALL ACCESS. The page
+            was silently read-only for the whole parish.
+
+            Each button now carries the gate its own endpoint carries:
+              Edit       → requireMemberAccess('write') on other people
+              Deactivate → tehama:manage or super_admin (updateUser)
+              Delete     → requireSuperAdmin (routes/users.js) */}
+        <div className="flex items-center gap-1" style={{ flexShrink: 0 }}>
+          {access.canManageOthers && (
             <button onClick={onEdit} className="btn btn-secondary btn-sm">Edit</button>
+          )}
+          {canAdminister && (
             <button onClick={onToggle} className="btn btn-ghost btn-sm">
               {m.is_active ? 'Deactivate' : 'Activate'}
             </button>
+          )}
+          {access.isSuperAdmin && (
             <button onClick={onDelete} className="btn btn-sm" style={{ color: 'var(--danger)', background: 'none', border: 'none' }}>
               Delete
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </>
   );
@@ -662,8 +947,8 @@ function FilterChip({ label, active, onClear, children }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function MembersPage() {
-  const { user, lang }      = useAuth();
-  const { t }               = useTranslation(lang);
+  const { user, lang, access } = useAuth();
+  const { t }                  = useTranslation(lang);
 
   const [members, setMembers]     = useState([]);
   const [ministries, setMinistries] = useState([]);
@@ -690,22 +975,27 @@ export default function MembersPage() {
   };
 
   const fetchMembers = useCallback(async () => {
+    if (!access.canReadMembers) { setLoading(false); return; }
     try {
       setLoading(true);
       const res = await userApi.getAll();
-      setMembers(res.data.data);
+      // The server returns rows at this caller's row scope and columns at
+      // their field tier, so an elder gets their jumuiya with fewer columns
+      // and a member gets one row: themselves.
+      setMembers(res.data?.data ?? []);
     } catch (_) {}
     finally { setLoading(false); }
-  }, []);
+  }, [access.canReadMembers]);
 
-  useEffect(() => { fetchMembers(); }, [fetchMembers]);
+  useEffect(() => { if (access.loaded) fetchMembers(); }, [access.loaded, fetchMembers]);
 
   // FIX: res.data is { success, data: [...] } — unwrap .data before storing
   useEffect(() => {
+    if (!access.canReadMembers) return;
     ministryApi.getAll()
       .then(res => setMinistries(res.data.data || res.data || []))
       .catch(() => {});
-  }, []);
+  }, [access.canReadMembers]);
 
   const handleToggle = async (m) => {
     try {
@@ -737,27 +1027,48 @@ export default function MembersPage() {
     setOccupationFilter('');
   };
 
-  // Stats
+  // ── Stats ─────────────────────────────────────────────────────────────────
+  // These count over the rows this caller received, so an elder's figures are
+  // their jumuiya's and a member's are their own. That is the intended
+  // reading of "total members" on a scoped page.
+  //
+  // Fields absent at this caller's tier cannot be counted at all: a Katibu
+  // never receives willing_to_volunteer, so a Volunteers card would read 0 and
+  // be mistaken for "nobody volunteers". Cards whose field is missing are
+  // dropped instead of showing a false zero.
   const activeCount    = members.filter(m => m.is_active && m.member_status !== 'amefariki').length;
   const transferCount  = members.filter(m => m.member_status === 'amehamia').length;
   const deceasedCount  = members.filter(m => m.member_status === 'amefariki').length;
   const volunteerCount = members.filter(m => m.willing_to_volunteer).length;
 
+  // A field is available if any received row carries the key.
+  const fieldAvailable = (f) => members.some(m => Object.prototype.hasOwnProperty.call(m, f));
+  const hasStatusField = fieldAvailable('member_status');
+  const hasVolunteer   = fieldAvailable('willing_to_volunteer');
+  const hasGender      = fieldAvailable('gender');
+  const hasOccupation  = fieldAvailable('occupation');
+
   const STATUS_PILLS = [
-    { id: 'all',       label: 'All',         count: members.length },
-    { id: 'active',    label: 'Active',       count: activeCount },
-    { id: 'amehamia',  label: 'Transferred',  count: transferCount },
-    { id: 'amefariki', label: 'Deceased',     count: deceasedCount },
-    { id: 'inactive',  label: 'Inactive',     count: members.filter(m => !m.is_active).length },
-  ];
+    { id: 'all',       label: 'All',         count: members.length, show: true },
+    { id: 'active',    label: 'Active',       count: activeCount,    show: hasStatusField },
+    { id: 'amehamia',  label: 'Transferred',  count: transferCount,  show: hasStatusField },
+    { id: 'amefariki', label: 'Deceased',     count: deceasedCount,  show: hasStatusField },
+    { id: 'inactive',  label: 'Inactive',
+      count: members.filter(m => !m.is_active).length,
+      show: fieldAvailable('is_active') },
+  ].filter(p => p.show);
 
   const displayed = members.filter(m => {
     const q = search.toLowerCase();
+    // Optional chaining already handles absent keys, so a tier that withholds
+    // email simply never matches on it. The placeholder is adjusted below so
+    // the box does not advertise a field it cannot search.
     const matchSearch = !search || (
       m.full_name?.toLowerCase().includes(q) ||
       m.email?.toLowerCase().includes(q) ||
       m.occupation?.toLowerCase().includes(q) ||
       m.jumuiya?.toLowerCase().includes(q) ||
+      m.ahadi_number?.toLowerCase?.().includes(q) ||
       m.profession?.toLowerCase().includes(q)
     );
     const matchStatus =
@@ -777,6 +1088,31 @@ export default function MembersPage() {
     return matchSearch && matchStatus && matchJumuiya && matchGender && matchOccupation && matchMinistry;
   });
 
+  // ── screen gate ───────────────────────────────────────────────────────────
+  // Deferred until the grant arrives so the page cannot flash content the
+  // caller may not see; createAccess fails closed until then.
+  if (!access.loaded) {
+    return (
+      <div className="empty-state">
+        <div className="skeleton" style={{ width: 160, height: 16, borderRadius: 8 }} />
+      </div>
+    );
+  }
+  if (!access.canReadMembers) {
+    return (
+      <div className="empty-state">
+        <p className="empty-state-title">
+          {lang === 'sw' ? 'Hauna ruhusa' : 'No access'}
+        </p>
+        <p className="empty-state-body">
+          {lang === 'sw'
+            ? 'Hauna ruhusa ya kuona orodha ya washarika.'
+            : 'You do not have permission to view the member register.'}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
@@ -788,13 +1124,13 @@ export default function MembersPage() {
       <div style={{ padding: '24px 32px', maxWidth: 960 }}>
 
         {/* ── Stat Cards ── */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 28 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, marginBottom: 28 }}>
           {[
-            { label: 'Total Members', value: members.length },
-            { label: 'Active',        value: activeCount },
-            { label: 'Transferred',   value: transferCount },
-            { label: 'Volunteers',    value: volunteerCount },
-          ].map((s) => (
+            { label: 'Total Members', value: members.length, show: true },
+            { label: 'Active',        value: activeCount,    show: hasStatusField },
+            { label: 'Transferred',   value: transferCount,  show: hasStatusField },
+            { label: 'Volunteers',    value: volunteerCount, show: hasVolunteer },
+          ].filter(c => c.show).map((s) => (
             <div key={s.label} className="stat-card">
               <p className="stat-label">{s.label}</p>
               <p className="stat-value">{s.value}</p>
@@ -812,7 +1148,14 @@ export default function MembersPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, email, occupation, jumuiya…"
+              placeholder={
+                ['name',
+                 fieldAvailable('email') && 'email',
+                 hasOccupation && 'occupation',
+                 fieldAvailable('jumuiya') && 'jumuiya',
+                 fieldAvailable('ahadi_number') && 'ahadi no.',
+                ].filter(Boolean).join(', ') + '…'
+              }
             />
             {search && (
               <button onClick={() => setSearch('')} className="btn btn-ghost btn-icon" style={{ width: 22, height: 22, fontSize: 13, flexShrink: 0 }}>
@@ -821,7 +1164,12 @@ export default function MembersPage() {
             )}
           </div>
 
-          {(user?.role === 'pastor' || user?.role === 'elder') && (
+          {/* Was `pastor || elder`. Backwards on both counts: 'pastor' had
+              been renamed, so the person who can do this lost the button,
+              while elders — who hold no usajili grant and are refused by
+              requireRegistryAdmin — kept one that could only fail. Admitting
+              a member is usajili:write: admin:katibu and super_admin. */}
+          {access.can('usajili', 'write') && (
             <button onClick={() => setShowAddMember(true)} className="btn btn-primary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
               + Add Member
             </button>
@@ -867,7 +1215,9 @@ export default function MembersPage() {
               </select>
             </FilterChip>
 
-            {/* Gender */}
+            {/* Gender — hidden when the tier does not send it, since a
+                filter that can only ever match nothing is a trap. */}
+            {hasGender && (
             <FilterChip label="Gender" active={!!genderFilter} onClear={() => setGenderFilter('')}>
               <select
                 value={genderFilter}
@@ -879,8 +1229,10 @@ export default function MembersPage() {
                 <option value="Female">Female ♀</option>
               </select>
             </FilterChip>
+            )}
 
             {/* Occupation / Profession */}
+            {hasOccupation && (
             <FilterChip label="Occupation" active={!!occupationFilter} onClear={() => setOccupationFilter('')}>
               <select
                 value={occupationFilter}
@@ -891,6 +1243,7 @@ export default function MembersPage() {
                 {occupationOptions.map(o => <option key={o} value={o}>{o}</option>)}
               </select>
             </FilterChip>
+            )}
 
           </div>
         </div>
@@ -933,6 +1286,7 @@ export default function MembersPage() {
                   key={m.id}
                   m={m}
                   user={user}
+                  access={access}
                   lang={lang}
                   onEdit={() => setEditUser({ ...m })}
                   onToggle={() => handleToggle(m)}
@@ -956,6 +1310,7 @@ export default function MembersPage() {
         <ProfileModal
           member={editUser}
           user={user}
+          access={access}
           lang={lang}
           onClose={() => setEditUser(null)}
           onSaved={() => { setEditUser(null); fetchMembers(); showToast(lang === 'sw' ? 'Msharika amesasishwa' : 'Member updated'); }}

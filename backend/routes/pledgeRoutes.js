@@ -100,6 +100,7 @@ const { requirePermission, blockReadOnly } = require('../middleware/permissions'
 const { MODULES } = require('../config/permissions');
 const ctrl = require('../controllers/pledgeController');
 const clr  = require('../controllers/clearanceController');
+const ahadi = require('../config/ahadiNumber');
 
 // Local aliases — the whole file is one module, so name the three tiers once.
 const SADAKA = MODULES.SADAKA;
@@ -134,7 +135,11 @@ router.get(
   [
     query('ahadi_number')
       .trim().notEmpty().withMessage('ahadi_number is required')
-      .isLength({ max: 32 }).withMessage('ahadi_number is too long'),
+      .isLength({ max: ahadi.MAX_DIGITS }).withMessage('ahadi_number is too long')
+      // Digits only. The controller canonicalises ('0421' and '421' are one
+      // pledge); this just refuses what is not a number at all, so a typo
+      // returns a clear message instead of a bare 404.
+      .custom(v => ahadi.isValid(v)).withMessage(ahadi.INVALID_MESSAGE),
   ],
   validate,
   clr.lookupByAhadi

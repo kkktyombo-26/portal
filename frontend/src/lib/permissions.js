@@ -192,6 +192,29 @@ export function createAccess(grant) {
      */
     canManageOthers: g.members.canWrite && g.members.scope !== 'own',
 
+    /**
+     * ALL ACCESS — the Mchungaji and the Katibu (BSS-KKKT-2026-002).
+     *
+     * ⚠ This one IS an identity check, not a module check, and deliberately
+     * so. A handful of server rules are keyed on being super_admin rather
+     * than on holding a module, because the thing they guard is the power to
+     * grant power:
+     *
+     *   • editing a user's role or department (userController.updateUser)
+     *   • DELETE /api/users/:id            (routes/users.js requireSuperAdmin)
+     *
+     * admin:tehama is excluded from both on purpose — a role you can edit is
+     * a role you can escalate, and ICT holding that key would defeat the
+     * separation of Fedha from Milki. There is no module to test for these,
+     * so the client mirrors the server's own test. Use this flag rather than
+     * writing `access.role === 'super_admin'` at a call site, so there is one
+     * spelling of it to find and change.
+     *
+     * For anything that is about reaching people rather than granting power,
+     * use canManageOthers or can(module, action) instead.
+     */
+    isSuperAdmin: g.role === 'super_admin',
+
     level,
     can,
     has,

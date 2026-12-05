@@ -26,7 +26,12 @@ import { JUMUIYA_LIST } from '../../lib/constants';
  * ──────────────────────────────────────────────────────────────────────────── */
 
 // Schema notes (see migrate-member-profile-02.js):
-//   ahadi_number   VARCHAR(20) UNIQUE  - already exists (migration 001)
+//   ahadi_number   VARCHAR(32) UNIQUE  - created by migrate-roles-03.js, NOT
+//                                        by migration 001, which never
+//                                        mentions it. 002 only verifies it,
+//                                        which is why its check reports the
+//                                        column missing if 03 has not run.
+//                                        Digits only; see config/ahadiNumber.js
 //   is_baptized    TINYINT(1)          - added by migration 002
 //   is_confirmed   TINYINT(1)          - added by migration 002
 //   marital_status ENUM                - 002 adds 'Anaishi na mtu'
@@ -203,8 +208,12 @@ function SaveBtn({ saving, saved, onClick, label, savedLabel, loadingLabel, clas
 // ════════════════════════════════════════════════════════════════════════════
 export default function ProfilePage() {
 
-  const { user: authUser, lang } = useAuth();
+  const { user: authUser, lang, access } = useAuth();
   const { t } = useTranslation(lang);
+
+  // Membership status, is_active and group_id are administrative — see the
+  // gate in userController.updateUser. Same expression as the members screen.
+  const canAdminister = Boolean(access?.can('tehama', 'manage') || access?.isSuperAdmin);
   const L = key => LABELS[key][lang === 'sw' ? 'sw' : 'en'];
 
   const TABS = [
@@ -447,7 +456,10 @@ export default function ProfilePage() {
     full_name: profile.full_name, email: profile.email, phone: profile.phone,
     gender: profile.gender, date_of_birth: profile.date_of_birth,
     place_of_birth: profile.place_of_birth, member_since: profile.member_since,
-    member_status: profile.member_status, willing_to_volunteer: profile.willing_to_volunteer,
+    // Sent only when the caller can actually write it; the server would drop
+    // it anyway, but sending a field that is always ignored hides real bugs.
+    ...(canAdminister ? { member_status: profile.member_status } : {}),
+    willing_to_volunteer: profile.willing_to_volunteer,
   });
 
   const saveFamily = () => {
@@ -686,12 +698,26 @@ export default function ProfilePage() {
 
             <Grid>
               {/* 1 — Namba ya Ahadi */}
+              {/* ⚠ The pledge number is a PLAIN NUMBER and the server now
+                  refuses anything else with 400 AHADI_INVALID — see
+                  config/ahadiNumber.js (BSS-KKKT-2026-005).
+
+                  inputMode="numeric" only chooses a keyboard; it does not
+                  stop a pasted or typed letter. Without the strip below, one
+                  stray character fails the WHOLE essentials save — marital
+                  status, jumuiya, elder and both sacrament answers included —
+                  and the alert would name none of them.
+
+                  Leading zeros are allowed through on purpose: someone
+                  reading 0421 off a card should type what they see, and the
+                  server canonicalises it to 421. */}
               <Field label={L('pledgeNo')} hint={L('pledgeHint')} id="ahadi_number">
                 <div className="input-group">
                   <Icon path={icons.tag} size={16} className="input-icon" />
                   <Input id="ahadi_number" value={profile.ahadi_number ?? ''}
-                    onChange={e => setField('ahadi_number', e.target.value)}
-                    placeholder="—" inputMode="numeric" />
+                    onChange={e => setField('ahadi_number',
+                      e.target.value.replace(/[^0-9]/g, '').slice(0, 32))}
+                    placeholder="—" inputMode="numeric" pattern="[0-9]*" />
                 </div>
               </Field>
 
@@ -844,11 +870,25 @@ export default function ProfilePage() {
                     <Input type="date" value={profile.member_since?.split('T')[0] ?? ''}
                       onChange={e => setField('member_since', e.target.value)} />
                   </Field>
-                  <Field label={t('profile_member_status')}>
-                    <Select value={profile.member_status ?? ''} onChange={e => setField('member_status', e.target.value)}>
-                      <option value="">{t('profile_select')}</option>
-                      {MEMBER_STATUS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                    </Select>
+                  {/* ⚠ ADMINISTRATIVE FIELD. updateUser only writes
+                      member_status for tehama:manage or super_admin — for
+                      anyone else it is silently dropped. Left editable, this
+                      let a member set themselves to 'amehamia', press Save,
+                      be told it saved, and see the old value on reload with
+                      no explanation. Shown read-only instead; the people who
+                      can change it do so from the members screen. */}
+                  <Field label={t('profile_member_status')}
+                    hint={canAdminister ? undefined : L('changeIn')}>
+                    {canAdminister ? (
+                      <Select value={profile.member_status ?? ''} onChange={e => setField('member_status', e.target.value)}>
+                        <option value="">{t('profile_select')}</option>
+                        {MEMBER_STATUS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                      </Select>
+                    ) : (
+                      <Input
+                        value={MEMBER_STATUS.find(s => s.value === profile.member_status)?.label ?? '—'}
+                        disabled readOnly />
+                    )}
                   </Field>
                   <Field label={t('profile_volunteer')} span>
                     <Select value={profile.willing_to_volunteer ? 'yes' : 'no'}

@@ -26,6 +26,13 @@
  */
 
 const db = require('../config/db');
+// Row scope lives in config/memberReach.js — one copy, shared with
+// userController and memberController. It was duplicated in all three and
+// carried the same two bugs in each: no self short-circuit (an elder with no
+// group_id could not read his own profile) and group_id as the only scope
+// key (this parish uses jumuiya; group_id is NULL). See that file.
+const { reachMember } = require('../config/memberReach');
+
 const bcrypt = require('bcryptjs');
 
 const {
@@ -37,6 +44,7 @@ const {
   memberView,
   memberColumns,
 } = require('../config/permissions');
+const ahadi = require('../config/ahadiNumber');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -87,31 +95,6 @@ function push(fields, params, column, value, allowedSet = null) {
   params.push(out);
 }
 
-/**
- * Resolve whether the caller may touch one specific member row, honouring
- * the row scope of their grant. Returns the caller's member view alongside,
- * so handlers do not have to look it up twice.
- */
-async function reachMember(user, targetId, action = 'read') {
-  const view = memberView(user);
-
-  const need = { read: 'canRead', write: 'canWrite', delete: 'canDelete' }[action];
-  if (!need || !view[need]) return { ok: false, view };
-
-  if (view.scope === 'own') {
-    return { ok: user.id === targetId, view };
-  }
-
-  if (view.scope === 'group') {
-    const [rows] = await db.execute('SELECT group_id FROM users WHERE id = ?', [targetId]);
-    if (rows.length === 0) return { ok: false, notFound: true, view };
-    // A caller with no group of their own reaches nobody.
-    if (user.groupId == null) return { ok: false, view };
-    return { ok: rows[0].group_id === user.groupId, view };
-  }
-
-  return { ok: true, view };   // scope 'all'
-}
 
 const denied = (res) =>
   res.status(403).json({ success: false, message: 'Access denied.' });
@@ -256,7 +239,23 @@ exports.updateUser = async (req, res, next) => {
     // Deliberately outside the block above: a Fedha admin writes this one
     // field and nothing else on the record.
     if (canWriteAhadi) {
-      push(fields, params, 'ahadi_number', body.ahadi_number);
+      // Stored in one spelling, whatever Fedha typed. An invalid value is
+      // refused outright rather than written as NULL, which would silently
+      // un-issue a pledge number.
+      if (body.ahadi_number !== undefined) {
+        const raw = String(body.ahadi_number ?? '').trim();
+        if (raw === '') {
+          push(fields, params, 'ahadi_number', null);   // deliberate clearing
+        } else {
+          const canon = ahadi.canonical(raw);
+          if (!canon) {
+            return res.status(400).json({
+              success: false, code: 'AHADI_INVALID', message: ahadi.INVALID_MESSAGE,
+            });
+          }
+          push(fields, params, 'ahadi_number', canon);
+        }
+      }
     }
 
     // ── Membership status — administrative, never self-service ──

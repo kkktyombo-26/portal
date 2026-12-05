@@ -15,6 +15,7 @@ const {
   memberColumns,
   serializeGrant,
 } = require('../config/permissions');
+const ahadi = require('../config/ahadiNumber');
 
 /**
  * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
@@ -665,7 +666,31 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         continue;
       }
       const { role, department } = assigned;
-      if (!phone && !ahadi_number) {
+
+      // ── Canonicalise the pledge number ONCE, before it is used for the
+      // required-field check, the in-batch dedupe, the existence check and
+      // the INSERT.
+      //
+      // ⚠ The dedupe below compared raw strings. A plain number stored as
+      // text means '0421' and '421' are two strings for one pledge, so a
+      // spreadsheet carrying both passed the batch check, passed the
+      // existence check, and created TWO member rows for one person — each
+      // with a pledge number the other spelling cannot find. One canonical
+      // form closes all four at once. See config/ahadiNumber.js.
+      const ahadiRaw   = ahadi_number == null ? '' : String(ahadi_number).trim();
+      const ahadiCanon = ahadiRaw === '' ? null : ahadi.canonical(ahadiRaw);
+
+      if (ahadiRaw !== '' && !ahadiCanon) {
+        results.push({
+          row,
+          status: 'skipped',
+          name:   String(full_name).trim(),
+          reason: `Invalid ahadi_number "${ahadiRaw}" — ${ahadi.INVALID_MESSAGE}`,
+        });
+        continue;
+      }
+
+      if (!phone && !ahadiCanon) {
         results.push({
           row,
           status: 'skipped',
@@ -681,8 +706,15 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         results.push({ row, status: 'skipped', name: cleanName, reason: `Duplicate phone in batch: "${phone}".` });
         continue;
       }
-      if (ahadi_number && seenAhadis.has(ahadi_number)) {
-        results.push({ row, status: 'skipped', name: cleanName, reason: `Duplicate ahadi_number in batch: "${ahadi_number}".` });
+      if (ahadiCanon && seenAhadis.has(ahadiCanon)) {
+        // Reports both spellings when they differ, so whoever fixes the
+        // spreadsheet can see why two rows that look different collided.
+        results.push({
+          row, status: 'skipped', name: cleanName,
+          reason: ahadiCanon === ahadiRaw
+            ? `Duplicate ahadi_number in batch: "${ahadiCanon}".`
+            : `Duplicate ahadi_number in batch: "${ahadiRaw}" is the same pledge as "${ahadiCanon}".`,
+        });
         continue;
       }
       if (seenNames.has(cleanName.toLowerCase())) {
@@ -690,8 +722,8 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         continue;
       }
 
-      if (phone)        seenPhones.add(phone);
-      if (ahadi_number) seenAhadis.add(ahadi_number);
+      if (phone)      seenPhones.add(phone);
+      if (ahadiCanon) seenAhadis.add(ahadiCanon);
       seenNames.add(cleanName.toLowerCase());
 
       try {
@@ -705,12 +737,12 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           }
         }
 
-        if (ahadi_number) {
+        if (ahadiCanon) {
           const [dupAhadi] = await db.execute(
-            'SELECT id FROM users WHERE ahadi_number = ?', [ahadi_number]
+            'SELECT id FROM users WHERE ahadi_number = ?', [ahadiCanon]
           );
           if (dupAhadi.length > 0) {
-            results.push({ row, status: 'skipped', name: cleanName, reason: `Ahadi number "${ahadi_number}" already exists in database.` });
+            results.push({ row, status: 'skipped', name: cleanName, reason: `Ahadi number "${ahadiCanon}" already exists in database.` });
             continue;
           }
         }
@@ -743,7 +775,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           [
             cleanName,
             phone          || null,
-            ahadi_number   || null,
+            ahadiCanon,
             gender         || null,
             marital_status || null,
             occupation     || null,
@@ -760,7 +792,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           status:            'created',
           name:              cleanName,
           phone:             phone        || null,
-          ahadi_number:      ahadi_number || null,
+          ahadi_number:      ahadiCanon,
           userId:            result.insertId,
           temporaryPassword: isGenerated ? rawPassword : undefined,
         });

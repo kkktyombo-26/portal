@@ -29,6 +29,7 @@
 
 const db = require('../config/db');
 const { MODULES, can, moduleScope } = require('../config/permissions');
+const ahadi = require('../config/ahadiNumber');
 
 const SCOPE = () => MODULES.UWAKILI;
 
@@ -48,17 +49,61 @@ const clearanceScope = (user) => moduleScope(user, MODULES.UWAKILI);
  * the number exists and belongs to someone, which is precisely the detail the
  * parish asked to withhold.
  */
-function memberScopeClause(user) {
+async function memberScopeClause(user) {
   const scope = clearanceScope(user);
 
   if (scope === 'all') return { clause: '1=1', params: [] };
+  if (scope !== 'group') return { clause: 'u.id = ?', params: [user.id] };
 
-  if (scope === 'group') {
-    if (user.group_id == null) return { clause: '1=0', params: [] };
-    return { clause: 'u.group_id = ?', params: [user.group_id] };
+  // ── Why this reads the database instead of trusting the token ───────────
+  //
+  // ⚠ THIS CLAUSE USED TO BE `u.group_id = ?` AND MATCHED NOTHING.
+  //
+  // KKKT DMP Yombo organises its members by JUMUIYA — a name stored on
+  // users.jumuiya ('KIWALANI', 'Jumuiya ya Upendo'). users.group_id belongs to
+  // the `groups` table, which this parish does not populate: a live check of
+  // the register found members with a jumuiya and group_id NULL.
+  //
+  // So the old clause took the `group_id == null` branch and returned 1=0,
+  // which denies everything. Every elder lookup answered 404 whatever number
+  // was typed, and nothing in the response said why — it looked exactly like a
+  // register with no pledge numbers in it.
+  //
+  // Both keys are honoured now, because either may be the one in use:
+  //   • group_id, when the parish has put members into `groups`
+  //   • jumuiya,  which is what is actually filled in today
+  //
+  // The caller's own values are read from the database rather than the token:
+  // the JWT carries only id, role, department and groupId, so jumuiya is not
+  // in it, and an elder's jumuiya can be corrected without forcing every
+  // elder to sign in again.
+  //
+  // With neither populated this still returns 1=0 — an elder whose own record
+  // says nothing about where they serve must not be handed the whole parish.
+  // That case is now worth an operator's attention, so it is logged.
+  const [[me]] = await db.execute(
+    'SELECT group_id, jumuiya FROM users WHERE id = ?',
+    [user.id]
+  );
+
+  const gid = me?.group_id ?? null;
+  const jum = String(me?.jumuiya ?? '').trim();
+
+  const parts = [];
+  const params = [];
+  if (gid != null) { parts.push('u.group_id = ?'); params.push(gid); }
+  if (jum)         { parts.push('u.jumuiya = ?');  params.push(jum); }
+
+  if (!parts.length) {
+    console.warn(
+      `[clearances] user ${user.id} (${user.role}) is jumuiya-scoped but has ` +
+      'neither group_id nor jumuiya set — every lookup will return not found. ' +
+      'Set their jumuiya on the members screen.'
+    );
+    return { clause: '1=0', params: [] };
   }
 
-  return { clause: 'u.id = ?', params: [user.id] };
+  return { clause: `(${parts.join(' OR ')})`, params };
 }
 
 /**
@@ -107,18 +152,69 @@ exports.lookupByAhadi = async (req, res, next) => {
   try {
     if (!can(req.user, SCOPE(), 'read')) return denied(res);
 
-    const raw = String(req.query.ahadi_number ?? '').trim();
+    // The pledge number is a plain number stored as text, so '0421', '421'
+    // and ' 421 ' are three strings for one pledge. Canonicalise before the
+    // query or an elder who types 421 gets "not found" for a member the
+    // register holds as 0421. See config/ahadiNumber.js.
+    const raw = ahadi.canonical(req.query.ahadi_number);
     if (!raw) {
       return res.status(400).json({
         success: false,
-        message: 'Weka namba ya ahadi. / An ahadi number is required.',
+        code:    'AHADI_INVALID',
+        message: ahadi.INVALID_MESSAGE,
       });
     }
 
-    const { clause, params } = memberScopeClause(req.user);
+    const { clause, params } = await memberScopeClause(req.user);
 
-    // One statement, so an out-of-scope number and a nonexistent one are
-    // indistinguishable from the outside — same query, same empty result.
+    // ── Step 1: resolve the member, and ONLY the member ────────────────────
+    //
+    // ⚠ WHY THIS IS NOW TWO QUERIES.
+    //
+    // It used to be one, joining member_pledges. That join meant a member who
+    // exists, whose pledge number is right there on the admin dashboard, but
+    // who has NO ACTIVE PLEDGE ROW, produced an empty result — and the elder
+    // was told "that number was not found". Two completely different facts
+    // reported as one, and the wrong one: the elder goes looking for a typo in
+    // a number that is perfectly correct.
+    //
+    // The dashboard reads `users` alone, which is why the number is plainly
+    // visible there and invisible here.
+    //
+    // Step 1 answers "may this caller clear pledges for this number?" and
+    // step 2 answers "are there any to clear?". Only step 1's failure stays
+    // deliberately vague — see below.
+    const [found] = await db.execute(
+      `SELECT u.id, u.ahadi_number
+         FROM users u
+        WHERE u.ahadi_number = ?
+          AND u.is_active = 1
+          AND u.member_status = 'hai'
+          AND (${clause})
+        LIMIT 1`,
+      [raw, ...params]
+    );
+
+    if (!found.length) {
+      // Deliberately the same answer for FOUR different situations: no such
+      // number, a number in another jumuiya, a deactivated account, and a
+      // member who has transferred or died. Telling them apart would confirm
+      // that a number belongs to someone, which is exactly the detail the
+      // parish asked to withhold from elders.
+      //
+      // If the parish would rather an elder be told "this member has
+      // transferred" so they stop collecting, that is a policy decision and a
+      // deliberate relaxation — not a bug to fix here.
+      return res.status(404).json({
+        success: false,
+        code:    'AHADI_NOT_FOUND',
+        message: 'Namba hii haipatikani. / That number was not found.',
+      });
+    }
+
+    const memberId = found[0].id;
+
+    // ── Step 2: the pledges there are to clear ─────────────────────────────
     const [rows] = await db.execute(
       `SELECT
          u.ahadi_number,
@@ -143,24 +239,33 @@ exports.lookupByAhadi = async (req, res, next) => {
          ), 0)              AS pending_amount
        FROM users u
        JOIN member_pledges   mp ON mp.member_id = u.id
-       JOIN pledge_campaigns pc ON pc.id = mp.campaign_id
-       LEFT JOIN pledge_types pt ON pt.id = mp.pledge_type_id
-       WHERE u.ahadi_number = ?
-         AND u.is_active = 1
-         AND u.member_status = 'hai'
+       -- LEFT, not INNER. An inner join here hid the whole member whenever a
+       -- pledge had a NULL campaign_id or pointed at a deleted campaign: the
+       -- row vanished and the elder was told the number did not exist. A
+       -- pledge with no campaign is a data problem to see, not to hide.
+       LEFT JOIN pledge_campaigns pc ON pc.id = mp.campaign_id
+       LEFT JOIN pledge_types     pt ON pt.id = mp.pledge_type_id
+       WHERE u.id = ?
          AND mp.status = 'active'
-         AND (${clause})
-       ORDER BY mp.pledge_year DESC, pc.name ASC`,
-      [raw, ...params]
+       ORDER BY mp.pledge_year DESC, pc.name IS NULL, pc.name ASC`,
+      [memberId]
     );
 
     if (!rows.length) {
-      // Deliberately the same answer for "no such number", "not in your
-      // jumuiya", "inactive member" and "no active pledges".
+      // The number IS right and the member IS reachable — there is simply
+      // nothing outstanding to record against. Saying so is safe: the elder
+      // typed the number themselves and is entitled to clear pledges for this
+      // jumuiya, so this discloses nothing they did not already supply. And
+      // it is the difference between "check your spelling" and "there is no
+      // pledge here" — which is the whole point of the message.
+      //
+      // Still no name, phone, address or jumuiya in the response.
       return res.status(404).json({
         success: false,
-        code:    'AHADI_NOT_FOUND',
-        message: 'Namba hii haipatikani. / That number was not found.',
+        code:    'NO_ACTIVE_PLEDGE',
+        ahadi_number: found[0].ahadi_number,
+        message: 'Namba hii haina ahadi hai ya kulipia. ' +
+                 '/ This number has no active pledge to record against.',
       });
     }
 
@@ -171,7 +276,7 @@ exports.lookupByAhadi = async (req, res, next) => {
         pledges: rows.map(r => ({
           pledge_id:        r.pledge_id,
           campaign_id:      r.campaign_id,
-          campaign_name:    r.campaign_name,
+          campaign_name:    r.campaign_name ?? '(Ahadi bila kampeni)',
           pledge_type_name: r.pledge_type_name,
           pledge_year:      r.pledge_year,
           balance_due:      Number(r.balance_due),
@@ -208,7 +313,7 @@ exports.submitClearances = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Each entry needs a pledge_id.' });
     }
 
-    const { clause, params } = memberScopeClause(req.user);
+    const { clause, params } = await memberScopeClause(req.user);
     const ph = ids.map(() => '?').join(', ');
 
     const [reachable] = await db.execute(
