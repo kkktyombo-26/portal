@@ -37,7 +37,7 @@ function clearSession() {
   for (const key of SESSION_KEYS) {
     try { localStorage.removeItem(key); } catch { /* nothing to do */ }
   }
-  window.location.href = '/get-account';
+  window.location.href = '/pata-akaunti';
 }
 
 api.interceptors.response.use(
@@ -52,7 +52,7 @@ api.interceptors.response.use(
       'Something went wrong';
 
     // 401 = token missing or expired.
-    // ⚠️  Use /get-account, not /auth/login (that route doesn't exist).
+    // ⚠️  Use /pata-akaunti, not /auth/login (that route doesn't exist).
     if (status === 401) {
       clearSession();
     }
@@ -749,10 +749,19 @@ export const pledgeImportApi = {
    * PATCH /api/pledges/imports/:batch/approve
    * Omit pledgeIds to authorise the whole batch; pass them for a subset.
    * This is the call that makes the money count.
+   *
+   * acknowledge_flagged (BSS-KKKT-2026-009): a whole-batch approval is
+   * REFUSED with code FLAGGED_ROWS while rows whose pledged, paid and balance
+   * figures disagree are still pending. Resending with it set says the
+   * authoriser has seen them and is approving them anyway. Deliberately not
+   * a default: the refusal is the only thing standing between a bad row in
+   * the register and an SMS quoting it to a member.
    */
-  approve: (batch, pledgeIds) =>
-    api.patch(`/pledges/imports/${encodeURIComponent(batch)}/approve`,
-      pledgeIds?.length ? { pledge_ids: pledgeIds } : {}),
+  approve: (batch, pledgeIds, { acknowledge_flagged = false } = {}) =>
+    api.patch(`/pledges/imports/${encodeURIComponent(batch)}/approve`, {
+      ...(pledgeIds?.length ? { pledge_ids: pledgeIds } : {}),
+      ...(acknowledge_flagged ? { acknowledge_flagged: true } : {}),
+    }),
 
   /** PATCH /api/pledges/imports/:batch/reject */
   reject: (batch, pledgeIds, reason) =>

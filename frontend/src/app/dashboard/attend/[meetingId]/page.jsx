@@ -3,7 +3,7 @@
  * app/attend/[meetingId]/page.jsx
  * ────────────────────────────────
  * Member RSVP page — opened from the WhatsApp link.
- * Requires the member to be logged in (redirects to /get-account if not).
+ * Requires the member to be logged in (redirects to /pata-akaunti if not).
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -117,7 +117,7 @@ export default function AttendPage() {
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('redirect_after_login', window.location.pathname);
       }
-      router.push('/get-account');
+      router.push('/pata-akaunti');
     }
   }, [authLoading, user, router]);
 

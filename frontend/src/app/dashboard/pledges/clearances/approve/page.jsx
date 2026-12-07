@@ -314,7 +314,13 @@ export default function ClearanceApprovalPage() {
                       </td>
                       <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                         {money(r.confirmed_to_date)}
-                        <span className="text-muted"> / {money(r.annual_amount)}</span>
+                        {/* "45,000 / 0" reads as a broken record. Since
+                            BSS-KKKT-2026-010 a member can be subscribed to a
+                            campaign with no stated pledge, so there is simply
+                            no denominator to show. */}
+                        {Number(r.annual_amount || 0) > 0
+                          ? <span className="text-muted"> / {money(r.annual_amount)}</span>
+                          : <span className="text-muted"> · {sw ? 'hakuna ahadi' : 'no pledge set'}</span>}
                       </td>
                       <td>{(METHOD_LABEL[r.payment_method] || {})[sw ? 'sw' : 'en'] || r.payment_method || '—'}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{dateFmt(r.payment_date)}</td>

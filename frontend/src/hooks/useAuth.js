@@ -8,7 +8,7 @@
  * ───────────────────
  * • logout() redirected to /auth/login, which does not exist — lib/api.js
  *   carries a comment saying exactly that, and DashboardShell sends
- *   unauthenticated visitors to /get-account. Signing out landed the user on
+ *   unauthenticated visitors to /pata-akaunti. Signing out landed the user on
  *   a 404 and left them with no way back in.
  *
  * • The server now returns a resolved GRANT from /auth/me (role, department,
@@ -95,7 +95,7 @@ export function AuthProvider({ children }) {
         })
         .catch(() => {
           // Token is invalid / expired — clear everything and let the
-          // auth guard redirect the user to /get-account.
+          // auth guard redirect the user .
           //
           // A stale-session 403 (DEPARTMENT_MISSING) is handled by the axios
           // interceptor, which clears and redirects on its own.
@@ -172,7 +172,7 @@ export function AuthProvider({ children }) {
     setGrant(null);
     // /auth/login does not exist — see the note at the top of this file and
     // the matching comment in lib/api.js.
-    window.location.href = '/get-account';
+    window.location.href = '/pata-akaunti';
   };
 
   const switchLang = (l) => {

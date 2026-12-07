@@ -40,12 +40,32 @@
  */
 
 const db = require('../config/db');
+const { enrolCampaign } = require('../services/pledgeEnrolment');
 const { can, memberView, MODULES } = require('../config/permissions');
 
 // ── Permission helpers ────────────────────────────────────────────────────────
 // Members hold SADAKA at 'read'; managers hold it at 'full'. So 'write' is
 // what separates "may see my own pledge" from "may administer the campaign",
 // and 'delete' marks the destructive tier that was pastor/elder in rev 1.
+
+/**
+ * BSS-KKKT-2026-011. Which rows of v_pledge_summary count as pledges.
+ *
+ * Migration 08 subscribed every numbered member to every church-wide
+ * campaign, so the view carries roughly 2,952 PLACEHOLDER rows: a real
+ * subscription with no amount stated. A LIST of pledges must leave those out
+ * — "who pledged to Jengo" should not name 984 people who have not — while a
+ * lookup of ONE pledge must still find it. That is why this is a clause here
+ * and not a filter inside the view: six handlers in this file do
+ * `SELECT * FROM v_pledge_summary WHERE pledge_id = ?`, and a view that hid
+ * rows would return nothing for a placeholder.
+ *
+ * `OR payment_count > 0` is the part that matters. An elder can now record a
+ * payment for a member with no stated pledge — that is the point of
+ * subscribing everyone — so filtering on is_placeholder alone would hide real
+ * shillings from every report that reads this view.
+ */
+const REAL_PLEDGE = '(is_placeholder = 0 OR payment_count > 0)';
 
 /** May see pledge data at all (managers and members). */
 const canViewSadaka = (user) => can(user, MODULES.SADAKA, 'read');
@@ -294,10 +314,29 @@ exports.createCampaign = async (req, res, next) => {
       WHERE pc.id = ?
     `, [result.insertId]);
 
+    // ── Enrol the parish (BSS-KKKT-2026-010) ──────────────────────────
+    // A church-wide campaign subscribes every numbered member at no stated
+    // amount, so the parish does not have to be re-enrolled by hand each
+    // year and the elders can record a payment against it from the day it
+    // opens. Group- and member-scoped campaigns are left alone: enrolling
+    // 982 members into one jumuiya's campaign is exactly the mistake the
+    // scope column exists to prevent.
+    //
+    // enrolCampaign never throws — the campaign is created either way, and a
+    // gap is repaired by re-running migration 08. Failing the request here
+    // would tell the user the campaign was not created when it was.
+    let enrolled = 0;
+    if (scope === 'church') {
+      enrolled = await enrolCampaign(result.insertId, userId);
+    }
+
     res.status(201).json({
       success: true,
-      message: `Campaign "${name}" created.`,
+      message: scope === 'church' && enrolled
+        ? `Campaign "${name}" created. ${enrolled} members enrolled at no stated amount.`
+        : `Campaign "${name}" created.`,
       data:    newRows[0],
+      ...(scope === 'church' ? { enrolled } : {}),
     });
   } catch (err) { next(err); }
 };
@@ -438,9 +477,11 @@ exports.getCampaignPledges = async (req, res, next) => {
       params.push(groupId);
     }
 
+    // Placeholders excluded: this answers "who pledged", not "who is
+    // subscribed". One with money against it stays — see REAL_PLEDGE.
     const [rows] = await db.execute(`
       SELECT * FROM v_pledge_summary
-      WHERE ${conditions.join(' AND ')}
+      WHERE ${conditions.join(' AND ')} AND ${REAL_PLEDGE}
       ORDER BY member_name
     `, params);
 
@@ -473,6 +514,11 @@ exports.getMemberPledges = async (req, res, next) => {
       }
     }
 
+    // Placeholders are KEPT here, deliberately, unlike the campaign list and
+    // the report. This is one member's own handful of rows, and "you are
+    // subscribed to Jengo, no amount set yet" is something they should see —
+    // it is how a member learns they can state a figure. The screen reads
+    // is_placeholder to label it rather than printing a 0.
     const [rows] = await db.execute(`
       SELECT * FROM v_pledge_summary
       WHERE member_id = ?
@@ -1279,7 +1325,9 @@ exports.getReport = async (req, res, next) => {
 
     // Per-member detail
     const [rows] = await db.execute(
-      `SELECT * FROM v_pledge_summary ${where} ORDER BY campaign_year DESC, member_name`,
+      `SELECT * FROM v_pledge_summary
+         ${where ? where + ' AND ' : 'WHERE '}${REAL_PLEDGE}
+        ORDER BY campaign_year DESC, member_name`,
       params
     );
 

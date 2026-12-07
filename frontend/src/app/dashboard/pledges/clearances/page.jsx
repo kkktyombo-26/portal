@@ -97,6 +97,13 @@ export default function ClearanceEntryPage() {
             pledge_year:    p.pledge_year,
             balance_due:    p.balance_due,
             pending_amount: p.pending_amount,
+            // BSS-KKKT-2026-010. Every numbered member is subscribed to every
+            // church-wide campaign, so most rows arrive as placeholders with
+            // no stated amount. Carried through so the balance column can say
+            // so instead of printing a 0 that reads as "nothing owed".
+            is_placeholder:  p.is_placeholder,
+            pledged_amount:  p.pledged_amount,
+            awaiting_import: p.awaiting_import,
             amount:         '',
             payment_method: 'cash',
             payment_date:   today(),
@@ -306,7 +313,24 @@ export default function ClearanceEntryPage() {
                       )}
                     </td>
                     <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                      {money(b.balance_due)}
+                      {/* A placeholder's balance is 0 because no amount has
+                          been stated, NOT because the member has paid up.
+                          Printing the zero would say the opposite of the
+                          truth, so it is never printed. The elder can still
+                          record what they collected — that is the whole point
+                          of subscribing every member. */}
+                      {b.is_placeholder
+                        ? <span className="text-muted">
+                            {sw ? 'Hakuna ahadi bado' : 'No pledge set'}
+                          </span>
+                        : money(b.balance_due)}
+                      {b.awaiting_import && (
+                        <div>
+                          <span className="badge badge-neutral">
+                            {sw ? 'Ahadi inasubiri idhini ya Fedha' : 'Pledge awaiting Fedha'}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       <input

@@ -5,7 +5,7 @@
  * Wraps every dashboard page with:
  *   • Left sidebar (fixed on desktop, overlay on mobile)
  *   • Mobile top bar with hamburger
- *   • Auth guard — redirects to /get-account if not logged in
+ *   • Auth guard — redirects to /pata-akaunti if not logged in
  *
  * The right info panel is currently disabled. Nothing in this file
  * reserves space for it: the centre column runs to the right edge on
@@ -18,7 +18,7 @@
  *
  * Auth guard behaviour:
  *   loading=true  → show full-screen spinner (avoids flash of redirect)
- *   loading=false, no user → router.replace('/get-account')
+ *   loading=false, no user → router.replace('/pata-akaunti');
  *   loading=false, user present → render layout normally
  */
 
@@ -66,7 +66,7 @@ export default function DashboardShell({ children }) {
   // so the back button does not loop back to a page they can't see.
   useEffect(() => {
     if (!loading && !user) {
-      router.replace('/get-account');
+      router.replace('/pata-akaunti');
     }
   }, [loading, user, router]);
 
@@ -94,7 +94,7 @@ export default function DashboardShell({ children }) {
       <div
         className={[
           'flex flex-col min-h-screen w-full',
-          'md:ml-[280px]',    // desktop: clear the fixed sidebar
+          'md:ml-[280px]',    // desktop: clear the fixed sidebar 
           'overflow-y-auto',
         ].join(' ')}
       >

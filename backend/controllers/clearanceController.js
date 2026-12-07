@@ -222,6 +222,20 @@ exports.lookupByAhadi = async (req, res, next) => {
          mp.pledge_year,
          mp.status          AS pledge_status,
          mp.is_fulfilled,
+         -- BSS-KKKT-2026-010. Every numbered member is subscribed to every
+         -- church-wide campaign, so most of what comes back here is a
+         -- PLACEHOLDER: a real subscription with no stated amount.
+         --
+         -- This must reach the screen. balance_due on a placeholder is 0, and
+         -- an elder reading "Jengo — baki 0/=" concludes the member owes
+         -- nothing, when the truth is that nobody has said what they owe. The
+         -- two are opposite facts behind the same zero.
+         mp.is_placeholder,
+         mp.annual_amount,
+         -- A figure from a sheet that Fedha has not authorised. Shown as
+         -- waiting, never as the pledge: the elder must not record against a
+         -- number that may yet be rejected.
+         (mp.staged_amount IS NOT NULL) AS has_staged_amount,
          pc.id              AS campaign_id,
          pc.name            AS campaign_name,
          pt.name_sw         AS pledge_type_name,
@@ -282,6 +296,12 @@ exports.lookupByAhadi = async (req, res, next) => {
           balance_due:      Number(r.balance_due),
           pending_amount:   Number(r.pending_amount),
           is_fulfilled:     !!r.is_fulfilled,
+          // Still no personal detail of any kind here — an amount and a
+          // campaign say nothing about who the member is, which is the rule
+          // this endpoint exists to keep.
+          is_placeholder:   !!r.is_placeholder,
+          pledged_amount:   Number(r.annual_amount || 0),
+          awaiting_import:  !!r.has_staged_amount,
         })),
       },
     });

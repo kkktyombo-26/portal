@@ -218,7 +218,7 @@ export default function LoginPage() {
             </label>
             <button
               type="button"
-              onClick={() => router.push('/get-account')}
+              onClick={() => router.push('/pata-akaunti')}
               style={styles.textBtn}
             >
               {sw ? 'Umesahau?' : 'Forgot?'}

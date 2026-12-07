@@ -18,6 +18,10 @@ const {
   serializeGrant,
 } = require('../config/permissions');
 const ahadi = require('../config/ahadiNumber');
+// Issuing a pledge number subscribes the member to every church-wide
+// campaign. One copy of that rule, shared with userController and
+// pledgeController — see services/pledgeEnrolment.js.
+const { enrolMember, enrolMembers } = require('../services/pledgeEnrolment');
 
 /**
  * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
@@ -623,6 +627,12 @@ exports.adminCreateUser = async (req, res, next) => {
     // ── Ministries ────────────────────────────────────────────
     await syncMinistries(newUserId, ministries);
 
+    // ── Church-wide campaigns (BSS-KKKT-2026-010) ──────────────
+    // A member created WITH a pledge number is subscribed at once. Created
+    // without one, they join the moment Fedha issues it — see updateUser.
+    let enrolled = 0;
+    if (ahadiCanon) enrolled = await enrolMember(newUserId, req.user.id);
+
     // ── Welcome email ─────────────────────────────────────────
     if (email) {
       sendWelcomeEmail(email, {
@@ -647,6 +657,7 @@ exports.adminCreateUser = async (req, res, next) => {
       message:           `${full_name} has been added successfully.`,
       userId:            newUserId,
       ahadi_number:      ahadiCanon,
+      ...(ahadiCanon ? { enrolled_campaigns: enrolled } : {}),
       temporaryPassword: isGenerated ? rawPassword : undefined,
     });
   } catch (err) {
@@ -865,6 +876,17 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     const skipped = results.filter(r => r.status === 'skipped');
     const errored = results.filter(r => r.status === 'error');
 
+    // ── Church-wide campaigns (BSS-KKKT-2026-010) ──────────────
+    // One statement per 500 members rather than one per member: a bulk upload
+    // of the whole register is 982 rows in a single request, and a query each
+    // would be a thousand round trips inside one HTTP call.
+    //
+    // Only those created WITH a number. The rest join when one is issued.
+    const numberedIds = created.filter(r => r.ahadi_number).map(r => r.userId);
+    const enrolledCount = numberedIds.length
+      ? await enrolMembers(numberedIds, req.user.id)
+      : 0;
+
     if (created.length > 0) {
       broadcast('members_bulk_added_by_admin', {
         count:   created.length,
@@ -890,6 +912,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         created: created.length,
         skipped: skipped.length,
         errored: errored.length,
+        enrolled_placeholders: enrolledCount,
       },
       results,
     });

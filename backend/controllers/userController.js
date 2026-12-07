@@ -44,6 +44,9 @@ const db = require('../config/db');
 // group_id could not read his own profile) and group_id as the only scope
 // key (this parish uses jumuiya; group_id is NULL). See that file.
 const { reachMember } = require('../config/memberReach');
+// A pledge number is what subscribes a member to the church-wide campaigns.
+// One copy of that rule, shared with authController and pledgeController.
+const { enrolMember } = require('../services/pledgeEnrolment');
 
 const bcrypt = require('bcryptjs');
 
@@ -228,6 +231,11 @@ exports.updateUser = async (req, res, next) => {
     const body = req.body;
     const fields = [], params = [];
 
+    // Set when this request issues or corrects a pledge number, so the
+    // enrolment below runs only when one actually landed — not on every
+    // profile save that happened to post the field unchanged.
+    let issuedAhadi = null;
+
     if (canWriteProfile) {
       push(fields, params, 'full_name', body.full_name);
       push(fields, params, 'phone',     body.phone);
@@ -302,6 +310,7 @@ exports.updateUser = async (req, res, next) => {
             });
           }
           push(fields, params, 'ahadi_number', canon);
+          issuedAhadi = canon;
         }
       }
     }
@@ -354,6 +363,23 @@ exports.updateUser = async (req, res, next) => {
 
     params.push(targetId);
     await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
+
+    // ── A pledge number subscribes the member (BSS-KKKT-2026-010) ────────
+    // Every numbered member belongs to every church-wide campaign, at no
+    // stated amount, so an elder can record a payment for them from the
+    // moment the number exists. Runs on a correction too: the member may be
+    // moving onto a number that was never enrolled.
+    //
+    // Deliberately AFTER the UPDATE and deliberately unable to fail it. The
+    // number is saved; if the placeholders cannot be written the member is
+    // not told their number failed, because it did not. Re-running migration
+    // 08 repairs any gap, and listMissing() reports one.
+    if (issuedAhadi) {
+      const added = await enrolMember(targetId, req.user.id);
+      if (added) {
+        console.log(`[enrolment] member ${targetId} joined ${added} church-wide campaign(s)`);
+      }
+    }
 
     // Echo back at the caller's own field tier, not the full profile.
     const own = req.user.id === targetId;

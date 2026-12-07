@@ -54,6 +54,11 @@ export default function ImportBatchPage() {
   const [notice, setNotice]   = useState(null);
   const [busy, setBusy]       = useState(false);
 
+  // The server's refusal to approve a whole batch that still holds flagged
+  // rows (BSS-KKKT-2026-009). Held separately from `notice` because it is a
+  // decision point with its own two ways out, not a message to dismiss.
+  const [flagStop, setFlagStop] = useState(null);
+
   const [selected, setSelected] = useState(() => new Set());
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
@@ -112,12 +117,18 @@ export default function ImportBatchPage() {
     return n;
   }, [data, selected]);
 
-  async function decide(kind) {
-    setBusy(true); setNotice(null);
+  const selectedPaid = useMemo(() => {
+    let n = 0;
+    (data ?? []).forEach(m => m.pledges.forEach(p => { if (selected.has(p.pledge_id)) n += Number(p.paid || 0); }));
+    return n;
+  }, [data, selected]);
+
+  async function decide(kind, { acknowledgeFlagged = false } = {}) {
+    setBusy(true); setNotice(null); setFlagStop(null);
     try {
       const ids = selected.size ? [...selected] : undefined;
       const res = kind === 'approve'
-        ? await pledgeImportApi.approve(batch, ids)
+        ? await pledgeImportApi.approve(batch, ids, { acknowledge_flagged: acknowledgeFlagged })
         : await pledgeImportApi.reject(batch, ids, reason);
       setNotice({ ok: true, text: res.data.message });
       setRejecting(false); setReason('');
@@ -125,13 +136,34 @@ export default function ImportBatchPage() {
       setPreview(null); setSendResult(null);
       await load();
     } catch (err) {
-      if (err.status === 409) {
+      // BSS-KKKT-2026-009. The server refuses a WHOLE-batch approval while
+      // rows whose figures disagree are still pending. It is not an error and
+      // the operator is not stuck: they can select the rows they mean, or say
+      // out loud that they are approving the flagged ones too. Showing the
+      // refusal as a plain failure would leave them clicking the same button.
+      if (err.code === 'FLAGGED_ROWS' || err.response?.data?.code === 'FLAGGED_ROWS') {
+        const body = err.response?.data ?? {};
+        setFlagStop({
+          count: body.flagged_count ?? 0,
+          rows: body.flagged ?? [],
+        });
+      } else if (err.status === 409) {
         setNotice({ ok: false, text: sw ? 'Hakuna kilichobaki kusubiri idhini.' : 'Nothing is still awaiting a decision.' });
         await load();
       } else {
         setNotice({ ok: false, text: err.message || (sw ? 'Hitilafu imetokea.' : 'Something went wrong.') });
       }
     } finally { setBusy(false); }
+  }
+
+  /** Tick every pending pledge the import flagged, so they can be decided alone. */
+  function selectFlagged() {
+    const ids = [];
+    (data ?? []).forEach(m => m.pledges.forEach(pl => {
+      if (pl.flag && pl.status === 'pending') ids.push(pl.pledge_id);
+    }));
+    setSelected(new Set(ids));
+    setFlagStop(null);
   }
 
   // ── SMS, step one: look before you send ─────────────────────────────────
@@ -182,6 +214,49 @@ export default function ImportBatchPage() {
         <p className="page-subtitle" style={{ fontVariantNumeric: 'tabular-nums' }}>{batch}</p>
       </div>
 
+      {/* ── Flagged rows block a whole-batch approval ──────────────────── */}
+      {flagStop && (
+        <div className="banner banner-warning" role="alert">
+          <div style={{ width: '100%' }}>
+            <strong>
+              {sw
+                ? `${flagStop.count} ahadi zina hesabu zisizolingana.`
+                : `${flagStop.count} ${flagStop.count === 1 ? 'pledge has' : 'pledges have'} figures that do not add up.`}
+            </strong>
+            <div className="text-muted mt-1">
+              {sw
+                ? 'Faili lililoingizwa lilisema baki tofauti na ahadi kuondoa malipo. Mojawapo ya tarakimu tatu kwenye daftari si sahihi. Ukiidhinisha hivi, msharika atapata SMS yenye kiasi ambacho usharika haukukiandika.'
+                : 'The sheet gave a balance that does not follow from its own pledged and paid figures, so one of the three numbers in the register is wrong. Approve as-is and the member gets an SMS quoting a figure the parish never wrote.'}
+            </div>
+            {flagStop.rows.length > 0 && (
+              <ul style={{ margin: '0.5rem 0 0', paddingInlineStart: '1.25rem', maxHeight: '10rem', overflowY: 'auto' }}>
+                {flagStop.rows.slice(0, 25).map(r => (
+                  <li key={r.pledge_id}>{r.reason}</li>
+                ))}
+              </ul>
+            )}
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={selectFlagged}>
+                {sw ? 'Nionyeshe hizo tu' : 'Select just those'}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFlagStop(null)}>
+                {sw ? 'Rudi' : 'Back'}
+              </button>
+              {/* Last, ghost, and spelled out. Approving past the check is
+                  allowed — Fedha answers for the batch — but it should take a
+                  sentence to read, not a reflex. */}
+              <button type="button" className="btn btn-ghost btn-sm text-danger"
+                disabled={busy}
+                onClick={() => decide('approve', { acknowledgeFlagged: true })}>
+                {sw
+                  ? 'Nimeziona — idhinisha zote hivyo'
+                  : 'I have seen them — authorise the batch anyway'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {notice && (
         <div className={`banner ${notice.ok ? 'banner-success' : 'banner-danger'}`} role="status">
           {notice.text}
@@ -205,6 +280,16 @@ export default function ImportBatchPage() {
             <div><div className="stat-label">{sw ? 'Washarika' : 'Members'}</div><div className="stat-value">{summary.members}</div></div>
             <div><div className="stat-label">{sw ? 'Ahadi' : 'Pledges'}</div><div className="stat-value">{summary.pledges}</div></div>
             <div><div className="stat-label">{sw ? 'Zinasubiri' : 'Awaiting'}</div><div className="stat-value">{summary.pending}</div></div>
+            <div>
+              <div className="stat-label">{sw ? 'Imelipwa (fungu)' : 'Paid in this batch'}</div>
+              <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>{money(summary.total_paid)}</div>
+            </div>
+            {summary.flagged > 0 && (
+              <div>
+                <div className="stat-label">{sw ? 'Zenye alama' : 'Flagged'}</div>
+                <div className="stat-value text-warning">{summary.flagged}</div>
+              </div>
+            )}
             <div>
               <div className="stat-label">{sw ? 'Kiasi kinachosubiri' : 'Amount awaiting'}</div>
               <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>{money(summary.pending_amount)}</div>
@@ -268,9 +353,36 @@ export default function ImportBatchPage() {
                         {m.pledges.map(p => {
                           const st = STATUS[p.status] || { badge: 'badge-neutral', sw: p.status, en: p.status };
                           return (
-                            <div key={p.pledge_id}>
-                              {p.campaign} · <span style={{ fontVariantNumeric: 'tabular-nums' }}>{money(p.amount)}</span>{' '}
+                            <div key={p.pledge_id} style={{ marginBottom: '0.2rem' }}>
+                              <span>{p.campaign}</span>{' '}
+                              {/* The three figures as the register carries them.
+                                  Balance is arithmetic, never a stored number. */}
+                              {/* A rejected row keeps its place in the batch
+                                  but no longer carries a figure: since
+                                  BSS-KKKT-2026-010 rejecting withdraws the
+                                  amount and leaves the member subscribed.
+                                  Printing 0 would read as a pledge of
+                                  nothing. */}
+                              {p.is_placeholder && !p.staged
+                                ? <span className="text-muted">
+                                    {sw ? 'kiasi kimeondolewa — msharika bado ameandikishwa'
+                                        : 'figure withdrawn — member still subscribed'}
+                                  </span>
+                                : <span className="text-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                    {sw ? 'ahadi' : 'pledged'} {money(p.amount)}
+                                    {' · '}{sw ? 'umelipa' : 'paid'} {money(p.paid)}
+                                    {' · '}{sw ? 'baki' : 'left'} {money(p.balance)}
+                                  </span>}{' '}
                               <span className={`badge ${st.badge}`}>{sw ? st.sw : st.en}</span>
+                              {p.flag && (
+                                <span className="badge badge-warning" style={{ marginInlineStart: '0.25rem' }}
+                                      title={p.flag}>
+                                  {sw ? 'Hakiki' : 'Check'}
+                                </span>
+                              )}
+                              {p.flag && (
+                                <div className="text-warning" style={{ fontSize: '0.8em' }}>{p.flag}</div>
+                              )}
                               {p.rejection_reason && <span className="text-muted"> — {p.rejection_reason}</span>}
                             </div>
                           );
@@ -278,6 +390,12 @@ export default function ImportBatchPage() {
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
                         {money(m.total)}
+                        <div className="text-muted" style={{ fontWeight: 400 }}>
+                          {sw ? 'umelipa' : 'paid'} {money(m.total_paid)}
+                        </div>
+                        <div className="text-muted" style={{ fontWeight: 400 }}>
+                          {sw ? 'baki' : 'left'} {money(m.total_balance)}
+                        </div>
                       </td>
                       <td>
                         {m.has_phone

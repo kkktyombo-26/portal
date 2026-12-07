@@ -1,6 +1,6 @@
 'use client';
 /**
- * app/get-account/page.jsx
+ * app/pata-akaunti/page.jsx
  * ────────────────────────
  * Passwordless phone OTP login — NextSMS backend.
  *
