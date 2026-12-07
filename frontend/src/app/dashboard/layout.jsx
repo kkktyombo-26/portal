@@ -9,12 +9,12 @@
  * 1. router.replace('/auth/login') — that route does not exist. It is the
  *    third copy of this mistake: lib/api.js redirects to /get-account and
  *    carries a comment warning about exactly this, DashboardShell redirects
- *    to /get-account, and useAuth.logout() pointed at /auth/login until 003.
+ *    to /pata-akaunti, and useAuth.logout() pointed at /auth/login until 003.
  *    An unauthenticated visit to /dashboard landed on a 404 with no way back.
  *
  * 2. There were TWO auth guards with DIFFERENT targets. This layout checked
  *    `!user` and redirected to /auth/login; DashboardShell checks the same
- *    condition and redirects to /get-account. Whichever effect ran first won,
+ *    condition and redirects to /pata-akaunti. Whichever effect ran first won,
  *    so the destination depended on render order.
  *
  * The redirect now lives in ONE place — DashboardShell, which already owns
