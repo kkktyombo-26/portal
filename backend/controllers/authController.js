@@ -22,6 +22,9 @@ const ahadi = require('../config/ahadiNumber');
 // campaign. One copy of that rule, shared with userController and
 // pledgeController — see services/pledgeEnrolment.js.
 const { enrolMember, enrolMembers } = require('../services/pledgeEnrolment');
+// A MySQL DATE column refuses an ISO timestamp and fails the whole
+// statement. See config/dateOnly.js — the same fix as userController.
+const { normaliseDates, invalidDateResponse } = require('../config/dateOnly');
 
 /**
  * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
@@ -355,6 +358,12 @@ exports.register = async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════
 exports.adminCreateUser = async (req, res, next) => {
   try {
+    // BSS-KKKT-2026-016. The Add Member screen can post a date picked by a
+    // browser as a full ISO timestamp; a DATE column refuses it and takes
+    // the INSERT with it. Normalised before anything is read off the body.
+    const { body: reqBody, invalid: badDates } = normaliseDates(req.body);
+    if (badDates.length) return res.status(400).json(invalidDateResponse(badDates));
+
     const {
       // ── Account ──────────────────────────────────────────
       full_name,
@@ -415,7 +424,7 @@ exports.adminCreateUser = async (req, res, next) => {
       // ── Relations ────────────────────────────────────────
       dependants  = [],
       ministries  = [],
-    } = req.body;
+    } = reqBody;   // normalised above — dates are YYYY-MM-DD, not timestamps
 
     // ── Role assignment gate ──────────────────────────────────
     // The route lets registry admins (admin:katibu, admin:tehama) through,

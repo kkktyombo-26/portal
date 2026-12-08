@@ -39,6 +39,9 @@ const pool = require('../config/db');
 // group_id could not read his own profile) and group_id as the only scope
 // key (this parish uses jumuiya; group_id is NULL). See that file.
 const { reachMember } = require('../config/memberReach');
+// A MySQL DATE column refuses an ISO timestamp and fails the whole
+// statement — BSS-KKKT-2026-016, same fix as userController.
+const { normaliseDates, invalidDateResponse } = require('../config/dateOnly');
 
 
 const {
@@ -169,20 +172,26 @@ exports.updateProfile = async (req, res, next) => {
       params.push(out === '' ? null : out);
     };
 
+    // BSS-KKKT-2026-016. The screen posts back the ISO timestamp it was
+    // served for a date it never touched, and MySQL refuses the UPDATE over
+    // it — losing every other field in the same save.
+    const { body: reqBody, invalid: badDates } = normaliseDates(req.body);
+    if (badDates.length) return res.status(400).json(invalidDateResponse(badDates));
+
     if (view.canWrite) {
       for (const key of SELF_FIELDS) {
-        if (key in req.body) add(key, req.body[key]);
+        if (key in reqBody) add(key, reqBody[key]);
       }
-    } else if (SELF_FIELDS.some(k => k in req.body)) {
+    } else if (SELF_FIELDS.some(k => k in reqBody)) {
       return denied(res, 'You cannot change personal details');
     }
 
     for (const key of ADMIN_FIELDS) {
-      if (!(key in req.body)) continue;
+      if (!(key in reqBody)) continue;
       if (!isAdministrative) {
         return denied(res, 'Only the parish office can change membership status');
       }
-      add(key, req.body[key]);
+      add(key, reqBody[key]);
     }
 
     if (rejected.length) {
@@ -241,7 +250,10 @@ exports.addDependant = async (req, res, next) => {
     if (notFound) return res.status(404).json({ success: false, message: 'Member not found' });
     if (!ok) return denied(res);
 
-    const { full_name, date_of_birth, relationship } = req.body;
+    const { body: depBody, invalid: badDepDates } = normaliseDates(req.body);
+    if (badDepDates.length) return res.status(400).json(invalidDateResponse(badDepDates));
+
+    const { full_name, date_of_birth, relationship } = depBody;
     if (!full_name || !String(full_name).trim())
       return res.status(400).json({ success: false, message: 'full_name is required' });
 

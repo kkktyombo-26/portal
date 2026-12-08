@@ -37,10 +37,14 @@
  * IDEMPOTENT
  * ──────────
  * Everything here relies on the UNIQUE (member_id, campaign_id) key that
- * migration 08 adds, via INSERT ... ON DUPLICATE KEY UPDATE member_id =
- * member_id — a no-op touch. Running enrolment twice changes nothing, so a
- * caller never has to ask whether it has already run. Without that key the
- * same member would collect a new placeholder on every call.
+ * migration 08 adds, via INSERT ... ON DUPLICATE KEY UPDATE on a column set
+ * to its own value — a no-op touch. Running enrolment twice changes nothing,
+ * so a caller never has to ask whether it has already run. Without that key
+ * the same member would collect a new placeholder on every call.
+ *
+ * The assigned column is qualified as member_pledges.member_id, and has to
+ * be: pledge_campaigns carries a member_id too, so an unqualified one is
+ * ambiguous in a statement that joins both. See NO_OP_ON_DUPLICATE.
  *
  * NEVER THROWS INTO A REQUEST
  * ───────────────────────────
@@ -78,7 +82,16 @@ const PLACEHOLDER_SQL = `
      AND ${MEMBER_IS_LIVE}
 `;
 
-const NO_OP_ON_DUPLICATE = ' ON DUPLICATE KEY UPDATE member_id = member_id';
+// Qualified with the table name, and it must stay that way.
+//
+// In an INSERT ... SELECT ... ON DUPLICATE KEY UPDATE, MySQL resolves the
+// assigned column against BOTH the target table and the SELECT's tables. The
+// SELECT below cross-joins pledge_campaigns, which has a member_id of its own
+// — it is how a scope='member' campaign names its member — so a bare
+// `member_id = member_id` is ambiguous and the statement fails with 1052.
+// That is what broke the first run of migration 08 against the live database.
+const NO_OP_ON_DUPLICATE =
+  ' ON DUPLICATE KEY UPDATE member_pledges.member_id = member_pledges.member_id';
 
 /**
  * Enrol one member into every church-wide campaign.
@@ -159,7 +172,7 @@ async function enrolCampaign(campaignId, actorId = null) {
          CROSS JOIN users u
         WHERE pc.id = ?
           AND u.ahadi_number IS NOT NULL
-          AND ${MEMBER_IS_LIVE}${NO_OP_ON_DUPLICATE}`,
+          AND ${MEMBER_IS_LIVE}${NO_OP_ON_DUPLICATE}`,   // qualified — pc has a member_id too
       [actorId, id]
     );
     return res.affectedRows || 0;   // inserts only — see enrolMember

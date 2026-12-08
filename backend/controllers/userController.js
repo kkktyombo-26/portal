@@ -35,6 +35,15 @@
  *   5/6 for every one of the 982 numbered members.
  * • A self-caller cannot CLEAR the number — a blank from them is ignored
  *   rather than written as NULL. Un-issuing stays with the grant holders.
+ *
+ * What changed in 016
+ * ───────────────────
+ * • Dates are normalised to YYYY-MM-DD before the UPDATE is built. The
+ *   profile screen posts back the ISO timestamp it was served
+ *   ('1991-12-10T00:00:00.000Z'), MySQL refuses a DATE column outright, and
+ *   the WHOLE statement failed — so a member editing their phone number lost
+ *   that edit too, with a 500 naming a field they never touched. Anyone with
+ *   a date on file could not save their profile at all.
  */
 
 const db = require('../config/db');
@@ -60,6 +69,10 @@ const {
   memberColumns,
 } = require('../config/permissions');
 const ahadi = require('../config/ahadiNumber');
+// A MySQL DATE column refuses an ISO timestamp outright and takes the whole
+// statement down with it. The profile screen posts back whatever it was
+// given, and what it was given was an ISO timestamp. See config/dateOnly.js.
+const { normaliseDates, invalidDateResponse } = require('../config/dateOnly');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -228,7 +241,14 @@ exports.updateUser = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'User not found.' });
     if (!ok) return denied(res);
 
-    const body = req.body;
+    // ── Dates, before anything is built (BSS-KKKT-2026-016) ─────────────
+    // '1991-12-10T00:00:00.000Z' is what the screen posts back for a date it
+    // never touched, and MySQL rejects the entire UPDATE over it. A member
+    // correcting their phone number was losing the whole save, phone
+    // included, to a 500 that named a field they had not edited.
+    const { body, invalid: badDates } = normaliseDates(req.body);
+    if (badDates.length) return res.status(400).json(invalidDateResponse(badDates));
+
     const fields = [], params = [];
 
     // Set when this request issues or corrects a pledge number, so the
@@ -577,7 +597,10 @@ exports.addDependant = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Member not found.' });
     if (!ok) return denied(res);
 
-    const { full_name, relationship, date_of_birth } = req.body;
+    const { body: depBody, invalid: badDepDates } = normaliseDates(req.body);
+    if (badDepDates.length) return res.status(400).json(invalidDateResponse(badDepDates));
+
+    const { full_name, relationship, date_of_birth } = depBody;
     if (!full_name || !String(full_name).trim())
       return res.status(400).json({ success: false, message: 'Full name is required.' });
 
@@ -615,7 +638,10 @@ exports.updateDependant = async (req, res, next) => {
     if (dep.length === 0)
       return res.status(404).json({ success: false, message: 'Dependant not found.' });
 
-    const { full_name, date_of_birth, relationship } = req.body;
+    const { body: depBody, invalid: badDepDates } = normaliseDates(req.body);
+    if (badDepDates.length) return res.status(400).json(invalidDateResponse(badDepDates));
+
+    const { full_name, date_of_birth, relationship } = depBody;
     const fields = [], params = [];
     push(fields, params, 'full_name',     full_name);
     push(fields, params, 'date_of_birth', date_of_birth);
