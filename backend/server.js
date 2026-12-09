@@ -24,6 +24,8 @@ const errorHandler        = require('./middleware/errorHandler');
 const meetingRoutes = require('./routes/meetingsRoutes');
 const projectsRoutes = require('./routes/project-routes');
 
+const verifications = require('./routes/verifications');
+
 const r2Routes = require('./routes/r2-routes');
 
 const app    = express();
@@ -57,6 +59,7 @@ app.use('/api/auth', phoneLoginRoutes);
 app.use('/api/meetings', meetingRoutes);
 app.use('/api/projects',projectsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/verifications', verifications);
 
 app.use((req, res) => res.status(404).json({ success: false, message: 'Route not found' }));
 app.use(errorHandler);

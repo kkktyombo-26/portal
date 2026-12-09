@@ -86,6 +86,12 @@ const ICONS = {
       <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>
     </svg>
   ),
+  verified: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>
+      <path d="M9.5 9.5l1.8 1.8L15 7.5"/>
+    </svg>
+  ),
   pledges: (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.5-1.5a1.5 1.5 0 0 0-2 2.2l3.5 3.8A6 6 0 0 0 8 21h8a6 6 0 0 0 6-6v-4a2 2 0 0 0-4 0"/>
@@ -335,6 +341,22 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleSw: 'wanaosubiri kuidhinishwa',
         },
         access.canManageOthers && { href: '/dashboard/groups',          labelEn: 'Groups',           labelSw: 'Vikundi',     icon: ICONS.groups  },
+
+        // ── Phone-verification register (BSS-KKKT-2026-017) ────────────────
+        //
+        // Gated on UTHIBITISHO, which exactly three keys hold: admin:fedha,
+        // admin:katibu and super_admin. Not canReadMembers — most roles have
+        // that, and this is not for most roles.
+        //
+        // 'read' is the only level anyone holds, and the screen has no
+        // action on it. Do not add one: re-sending a code resets the
+        // member's password. See verificationController.js.
+        access.can('uthibitisho', 'read') && {
+          href:    '/dashboard/uthibitisho',
+          labelEn: 'Phone Verification',
+          labelSw: 'Uthibitisho wa Simu',
+          icon:    ICONS.verified,
+        },
       ].filter(Boolean),
     },
     {

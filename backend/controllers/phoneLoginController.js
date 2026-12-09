@@ -26,6 +26,17 @@
  *     5. If user exists and is active → login path (JWT)
  *        If no user found → registration path (verifiedToken only)
  *
+ * ── BSS-KKKT-2026-017: what "verified" means here ──────────────────────────
+ * A successful verify stamps phone_login_otps.verified_at, .user_id and
+ * .purpose. That is the phone-verification register, read by Fedha na
+ * Mipango, the Katibu Msaidizi and the Mchungaji at /dashboard/uthibitisho.
+ *
+ * ⚠ It does NOT touch users.is_verified, and must never be changed to.
+ * That column means "an admin has approved this registration" — authController
+ * sets it on approval and the pending queue is WHERE is_active = 0 AND
+ * is_verified = 0. Setting it from an OTP would let anyone who can receive one
+ * SMS approve their own membership and vanish from the Katibu's queue.
+ *
  * Security:
  *   • OTP stored as bcrypt hash — never plain text
  *   • 5-minute OTP expiry
@@ -436,10 +447,22 @@ exports.verifyPhoneOTP = async (req, res, next) => {
     const verifiedToken  = crypto.randomBytes(32).toString('hex');
     const tokenExpiresAt = new Date(Date.now() + VERIFIED_TOKEN_MINUTES * 60 * 1000);
 
+    // verified_at is stamped in the SAME statement as the token, because the
+    // token is the thing that proves the code was accepted — writing one
+    // without the other is how the register ends up disagreeing with itself.
+    // Ref: BSS-KKKT-2026-017.
+    //
+    // ⚠ expires_at is overwritten here with the TOKEN's 15-minute expiry,
+    // not the OTP's. That is pre-existing behaviour, kept as-is: used = 1 is
+    // already set above so the code cannot be replayed. But it does mean
+    // expires_at means two different things depending on the row, and the
+    // token_expires_at column this file's header asks for is never written.
+    // Do not read expires_at as the OTP window on a verified row.
     await db.execute(
       `UPDATE phone_login_otps
-          SET verified_token   = ?,
-              expires_at = ?
+          SET verified_token = ?,
+              expires_at     = ?,
+              verified_at    = NOW()
         WHERE id = ?`,
       [verifiedToken, tokenExpiresAt, record.id]
     );
@@ -455,6 +478,40 @@ exports.verifyPhoneOTP = async (req, res, next) => {
        LIMIT  1`,
       variants
     );
+
+    // ── 4c. Attribute the verification ───────────────────────────────────────
+    // Ref: BSS-KKKT-2026-017. Feeds the phone-verification register read by
+    // Fedha na Mipango, the Katibu Msaidizi and the Mchungaji.
+    //
+    // WHY THIS CANNOT THROW
+    // The three columns arrive with migration 13. If the code is deployed
+    // before the migration runs, this UPDATE fails with 1054 Unknown column —
+    // and an unguarded failure here would take down LOGIN ITSELF for every
+    // member, to keep a report tidy. The register may lag; sign-in may not.
+    // (pledgeEnrolment.js swallows its errors for the same reason, and a
+    // deploy gap on that one is exactly how member 440 ended up unenrolled.)
+    //
+    // user_id is set HERE rather than when the code is issued, so that an
+    // unverified request stays unattributed. The register counts
+    // verifications, not attempts.
+    try {
+      await db.execute(
+        `UPDATE phone_login_otps
+            SET user_id = ?,
+                purpose = ?
+          WHERE id = ?`,
+        [
+          userRows.length ? userRows[0].id : null,
+          userRows.length ? 'login' : 'registration',
+          record.id,
+        ]
+      );
+    } catch (recordErr) {
+      console.warn(
+        `[PhoneOTP] verification not recorded (otp id=${record.id}): ${recordErr.message}` +
+        (recordErr.errno === 1054 ? ' — run backend/migrate-verification-13.js' : '')
+      );
+    }
 
     // ── Registration path — phone verified but no account yet ────────────────
     if (userRows.length === 0) {

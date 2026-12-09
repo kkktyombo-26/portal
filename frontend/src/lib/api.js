@@ -37,7 +37,7 @@ function clearSession() {
   for (const key of SESSION_KEYS) {
     try { localStorage.removeItem(key); } catch { /* nothing to do */ }
   }
-  window.location.href = '/pata-akaunti';
+  window.location.href = '/get-account';
 }
 
 api.interceptors.response.use(
@@ -52,7 +52,7 @@ api.interceptors.response.use(
       'Something went wrong';
 
     // 401 = token missing or expired.
-    // ⚠️  Use /pata-akaunti, not /auth/login (that route doesn't exist).
+    // ⚠️  Use /get-account, not /auth/login (that route doesn't exist).
     if (status === 401) {
       clearSession();
     }
@@ -787,6 +787,61 @@ export const pledgeImportApi = {
   notify: (batch, confirm = false) =>
     api.post(`/pledges/imports/${encodeURIComponent(batch)}/notify`,
       confirm ? { confirm: true } : {}),
+};
+
+/** Matches DEFAULT_LIMIT / MAX_LIMIT in verificationController.js. */
+export const VERIFICATIONS_PAGE_DEFAULT = 100;
+export const VERIFICATIONS_PAGE_MAX     = 1000;
+
+export const verificationApi = {
+  /**
+   * GET /api/verifications — the phone-verification register.
+   * Ref: BSS-KKKT-2026-017
+   *
+   * uthibitisho:read — admin:fedha, admin:katibu, super_admin only.
+   *
+   * ⚠ READ-ONLY, and that is a security property rather than a missing
+   * feature. There is no resend-code call here because triggering an OTP
+   * resets the member's password before anything is verified — see the
+   * warning at the head of controllers/verificationController.js. Do not add
+   * one to this object.
+   *
+   * WHICH FIELDS COME BACK depends on the caller's tier, resolved server-side:
+   * admin:fedha and admin:katibu get the four the role spec allows them
+   * (namba ya ahadi, jina, phone, mtaa/jumuiya); the Mchungaji gets the full
+   * record. `data.fields` names the tier so the table can pick a layout. A
+   * missing key IS the denial — never fill one in from another endpoint.
+   *
+   * @param {{ status?: 'all'|'verified'|'never', q?: string, jumuiya?: string,
+   *           limit?: number, offset?: number }} opts
+   * @returns {Promise<{ data: { success: boolean, data: {
+   *   summary: { members: number, verified: number, never_verified: number,
+   *              verified_today: number, verified_week: number },
+   *   rows: Array<Record<string, unknown>>,
+   *   total: number, limit: number, offset: number,
+   *   status: string, fields: 'full'|'leader'|'basic'|'own',
+   * } } }>}
+   */
+  list: ({ status = 'all', q = '', jumuiya = '', limit = VERIFICATIONS_PAGE_DEFAULT, offset = 0 } = {}) =>
+    api.get('/verifications', {
+      params: {
+        status,
+        ...(q       ? { q }       : {}),
+        ...(jumuiya ? { jumuiya } : {}),
+        limit: Math.min(limit, VERIFICATIONS_PAGE_MAX),
+        offset,
+      },
+    }),
+
+  /**
+   * GET /api/verifications/incomplete — phones that passed OTP with no
+   * account behind them: registrations that were begun and abandoned.
+   *
+   * Returns phone numbers and timings only. There is no member record to
+   * show, so there is no name being withheld.
+   */
+  incomplete: ({ limit = 50 } = {}) =>
+    api.get('/verifications/incomplete', { params: { limit: Math.min(limit, 50) } }),
 };
 
 export default api;

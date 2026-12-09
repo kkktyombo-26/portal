@@ -37,7 +37,13 @@ export const MODULES = {
   NYARAKA:       'nyaraka',
   VIONGOZI:      'viongozi',
   USAJILI:       'usajili',
+  // UWAKILI was missing from this list while the sidebar gated on the bare
+  // string 'uwakili'. It worked, because access.can() takes a string and
+  // never consults this object — which is exactly why the omission went
+  // unnoticed. Names only; the rules are all server-side.
+  UWAKILI:       'uwakili',
   TEHAMA:        'tehama',
+  UTHIBITISHO:   'uthibitisho',
 };
 
 /**
@@ -226,3 +232,5 @@ export function createAccess(grant) {
 }
 
 export const DENY_ALL_ACCESS = createAccess(null);
+
+

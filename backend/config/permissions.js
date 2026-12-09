@@ -101,6 +101,12 @@ const MODULES = {
   USAJILI:       'usajili',        // The member register: admitting, approving
   UWAKILI:       'uwakili',        // Pledge clearances: submit, then approve
   TEHAMA:        'tehama',         // Users, roles, backup, audit trail
+  // Phone-verification register: who has proved their phone by OTP and can
+  // therefore actually sign in. Its own module because the three keys the
+  // parish named for it — Fedha na Mipango, Katibu Msaidizi, Super Admin —
+  // match no existing one. usajili would have handed it to Tehama, and
+  // tehama would have hidden it from Fedha.
+  UTHIBITISHO:   'uthibitisho',
 };
 
 const MODULE_LIST = Object.values(MODULES);
@@ -270,6 +276,9 @@ const MATRIX = {
       // sadaka: whoever records the money must not be able to authorise it,
       // and the authorising step has exactly one owner.
       [MODULES.UWAKILI]:       'full',
+      // Read-only, and read-only is the whole grant — see the note on
+      // admin:katibu below for why this register has no write action at all.
+      [MODULES.UTHIBITISHO]:   'read',
     },
   },
 
@@ -290,6 +299,17 @@ const MATRIX = {
       // Admitting a member to the register is the Katibu's function, and the
       // Katibu Msaidizi deputises for him.
       [MODULES.USAJILI]:      'write',
+      // Who can actually sign in. The Katibu keeps the register, so he is the
+      // one who chases the members whose phone has never been verified.
+      //
+      // ⚠ 'read' — NEVER 'write' or 'full', for this key or any other.
+      // There is no write action to grant: see the warning at the head of
+      // controllers/verificationController.js. Triggering an OTP resets the
+      // member's PASSWORD before anything is verified, so a "resend" button
+      // on this screen would let its holder lock any member out of their own
+      // account and post them a new password by SMS. The register is a
+      // report. Keep it one.
+      [MODULES.UTHIBITISHO]:  'read',
     },
   },
 
