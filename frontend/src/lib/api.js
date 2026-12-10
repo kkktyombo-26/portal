@@ -844,4 +844,30 @@ export const verificationApi = {
     api.get('/verifications/incomplete', { params: { limit: Math.min(limit, 50) } }),
 };
 
+/**
+ * A member's own annual pledge commitments.
+ * Ref: BSS-KKKT-2026-019
+ *
+ * Fedha na Mipango open the campaigns; the member commits an amount against
+ * each. There is deliberately no member_id in either call — the server always
+ * uses the caller — so these cannot be pointed at anyone else's record.
+ *
+ * ⚠ Order matters when saving alongside the profile: committing requires a
+ * pledge number on the account, so userApi.update must RESOLVE before save()
+ * is called. A member filling in their Namba ya Ahadi and their pledge amount
+ * in the same visit would otherwise get NO_AHADI_NUMBER from a race.
+ */
+export const commitmentApi = {
+  /** @param {number} year e.g. 2027 */
+  list: (year) => api.get('/pledges/my-commitments', { params: { year } }),
+
+  /**
+   * @param {number} year
+   * @param {Array<{campaign_id: number, annual_amount: number|string}>} commitments
+   * Per-campaign outcomes come back in data.results; a locked entry does not
+   * fail the others.
+   */
+  save: (year, commitments) => api.put('/pledges/my-commitments', { year, commitments }),
+};
+
 export default api;

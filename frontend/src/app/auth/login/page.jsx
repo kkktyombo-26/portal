@@ -1,4 +1,52 @@
 'use client';
+/**
+ * app/auth/login/page.jsx
+ * ───────────────────────
+ * Sign in with a phone number, a pledge number or an email address.
+ * Ref: BSS-KKKT-2026-018
+ *
+ * ── WHY THE AUTO-DETECTION HAD TO GO ───────────────────────────────────────
+ * The field used to guess which kind of identifier you were typing:
+ *
+ *     if (v.includes('@'))          → email
+ *     if (v && !/^[+0-9]/.test(v))  → ahadi      ← only if it starts with a LETTER
+ *     otherwise                     → phone
+ *
+ * Pledge numbers at KKKT DMP Yombo are plain numbers — 1500, 1501, 0999. Every
+ * one of them starts with a digit, so every one of them fell through to the
+ * phone branch. Typing 1501 reformatted it to "150 1" and left Sign In
+ * disabled forever, because phone mode waits for nine digits and a pledge
+ * number has four. The ahadi branch could only ever fire for something like
+ * "AH-001", which is not what the register holds.
+ *
+ * So pledge-number sign-in did not work at all. It was not a near miss or an
+ * awkward interaction: there was no sequence of keystrokes that reached it.
+ * The mode is now chosen explicitly, which is both clearer and the only way
+ * a numeric pledge number can be told apart from a phone number at all.
+ *
+ * ── THE MODE IS A UI CONCERN ONLY ──────────────────────────────────────────
+ * POST /api/auth/login takes one `identifier` and tries email,
+ * namba_ya_usharika, ahadi_number and the phone variants against it. It does
+ * not know or care which box was ticked here, and nothing on the server
+ * changed for this screen. What the selector fixes is this page's ability to
+ * SEND the value intact instead of mangling it into a half-formatted phone
+ * number.
+ *
+ * ⚠ One consequence of that server-side OR worth knowing, not fixed here:
+ * the query matches four columns at once and takes rows[0] with no ORDER BY.
+ * A pledge number that happens to equal somebody else's namba_ya_usharika
+ * returns two rows, and the password is then checked against whichever row
+ * MySQL returned first — so the real owner can be told "invalid credentials"
+ * with the right password. Both columns hold plain numbers in the same range
+ * here, so a collision is plausible. Now that the mode is explicit the page
+ * could pass it and let the server narrow to one column; that is a change to
+ * the login path, so it is flagged rather than made.
+ *
+ * Styling note: this page is a standalone auth card outside the dashboard
+ * shell and keeps its own inline palette, deliberately — it loads before the
+ * app chrome and must not depend on it.
+ */
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -13,24 +61,12 @@ function formatLocal(digits) {
   return d.slice(0, 3) + ' ' + d.slice(3, 6) + ' ' + d.slice(6);
 }
 
-// ─── Identifier helpers ───────────────────────────────────────────────────────
-
-/**
- * Auto-detect what the user is typing:
- *   'phone'  — empty, starts with digit or +, no @
- *   'email'  — contains @
- *   'ahadi'  — starts with a letter (but no @), e.g. "AH-001"
- */
-function detectIdMode(val) {
-  const v = val.trim();
-  if (v.includes('@')) return 'email';
-  if (v && !/^[+0-9]/.test(v)) return 'ahadi';
-  return 'phone';
-}
-
 /**
  * Extract the 9-digit local subscriber number from any phone-shaped input.
  * "+255712345678", "0712345678", "712345678" → "712345678"
+ *
+ * Only ever applied in phone mode now. Running it on a pledge number is what
+ * turned 1501 into "150 1".
  */
 function extractDigits(val) {
   let d = val.replace(/\D/g, '');
@@ -39,12 +75,20 @@ function extractDigits(val) {
   return d.slice(0, 9);
 }
 
+// ─── the three ways in ───────────────────────────────────────────────────────
+const MODES = [
+  { key: 'phone', tabSw: 'Simu',   tabEn: 'Phone'  },
+  { key: 'ahadi', tabSw: 'Ahadi',  tabEn: 'Pledge' },
+  { key: 'email', tabSw: 'Email',  tabEn: 'Email'  },
+];
+
 export default function LoginPage() {
   const { login, lang } = useAuth();
   const { t }           = useTranslation(lang);
   const router          = useRouter();
   const sw              = lang === 'sw';
 
+  const [idMode,   setIdMode]   = useState('phone');   // chosen, never guessed
   const [inputVal, setInputVal] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -52,28 +96,39 @@ export default function LoginPage() {
   const [error,    setError]    = useState(null);
 
   // ── Derived identifier state ───────────────────────────────────────────────
-  const idMode      = detectIdMode(inputVal);
   const localDigits = idMode === 'phone' ? extractDigits(inputVal) : '';
 
-  // Value sent to the backend
+  // Value sent to the backend. Phone is normalised to the 255XXXXXXXXX form
+  // the register stores; the other two go as typed, trimmed.
   const identifier = idMode === 'phone'
     ? (localDigits.length === 9 ? '255' + localDigits : '')
     : inputVal.trim();
 
-  // Is the identifier fully valid?
-  const isIdComplete = idMode === 'phone'
-    ? localDigits.length === 9
-    : inputVal.trim().length >= 2;
+  // Is the identifier fully formed for the mode in use?
+  //
+  // Pledge numbers are NOT length-checked beyond "not empty". The register
+  // holds legacy numbers of several shapes, and a rule that refused one of
+  // them would lock its owner out with no way to tell them why.
+  const isIdComplete =
+    idMode === 'phone' ? localDigits.length === 9
+    : idMode === 'email' ? inputVal.trim().length >= 3 && inputVal.includes('@')
+    : inputVal.trim().length >= 1;
+
+  // ── Mode switch ────────────────────────────────────────────────────────────
+  // Clearing the field is the point, not tidiness: a half-typed "712 345"
+  // carried into pledge mode would be submitted as a pledge number, and
+  // "juma@x.com" carried into phone mode would silently become empty.
+  const handleModeChange = (mode) => {
+    if (mode === idMode) return;
+    setIdMode(mode);
+    setInputVal('');
+    setError(null);
+  };
 
   // ── Input handler ──────────────────────────────────────────────────────────
   const handleIdChange = (raw) => {
     setError(null);
-    if (detectIdMode(raw) === 'phone') {
-      // Keep only digits, strip country prefix, format with spaces
-      setInputVal(formatLocal(extractDigits(raw)));
-    } else {
-      setInputVal(raw);
-    }
+    setInputVal(idMode === 'phone' ? formatLocal(extractDigits(raw)) : raw);
   };
 
   // ── Login handler ──────────────────────────────────────────────────────────
@@ -96,19 +151,19 @@ export default function LoginPage() {
     ? (sw ? 'Nambari ya Simu'  : 'Phone Number')
     : idMode === 'email'
     ? (sw ? 'Barua Pepe'       : 'Email Address')
-    : (sw ? 'Namba ya Ahadi'   : 'Ahadi Number');
+    : (sw ? 'Namba ya Ahadi'   : 'Pledge Number');
 
   const idPlaceholder = idMode === 'phone'
     ? '712 345 678'
     : idMode === 'email'
     ? (sw ? 'mfano@barua.com'  : 'you@example.com')
-    : (sw ? 'namba ya ahadi'   : 'ahadi number');
+    : '1501';
 
-  const idInputType  = idMode === 'email' ? 'email' : idMode === 'ahadi' ? 'text' : 'tel';
-  const idInputMode  = idMode === 'phone' ? 'numeric' : idMode === 'email' ? 'email' : 'text';
+  const idInputType    = idMode === 'email' ? 'email' : idMode === 'ahadi' ? 'text' : 'tel';
+  const idInputMode    = idMode === 'phone' ? 'numeric' : idMode === 'email' ? 'email' : 'text';
   const idAutoComplete = idMode === 'phone' ? 'tel-national' : idMode === 'email' ? 'email' : 'off';
 
-  // Green dot: complete / orange dot: in-progress
+  // Green dot: complete / grey dot: in-progress
   const dotColor = isIdComplete
     ? '#16A34A'
     : (inputVal.length > 0 ? '#E5E7EB' : null);
@@ -133,20 +188,43 @@ export default function LoginPage() {
       <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {error && <ErrorBanner msg={error} />}
 
-        {/* ── Identifier — phone / email / ahadi ── */}
+        {/* ── Identifier — phone / pledge number / email ── */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <label style={{ ...styles.label, margin: 0 }}>
-              {idLabel}
-            </label>
-            {/* Subtle hint showing all three are accepted */}
-            <span style={{ fontSize: 10, color: '#B0B7C3', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-              {sw ? 'Simu · Email · Ahadi' : 'Phone · Email · Ahadi'}
-            </span>
+          {/* Static selector. Three buttons, one chosen; nothing is inferred
+              from what gets typed. role=radiogroup rather than three pressed
+              buttons, because the choice is mutually exclusive. */}
+          <div
+            role="radiogroup"
+            aria-label={sw ? 'Ingia kwa kutumia' : 'Sign in using'}
+            style={styles.segmented}
+          >
+            {MODES.map((m) => {
+              const active = idMode === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => handleModeChange(m.key)}
+                  style={{
+                    ...styles.segment,
+                    ...(active ? styles.segmentActive : null),
+                  }}
+                >
+                  {sw ? m.tabSw : m.tabEn}
+                </button>
+              );
+            })}
           </div>
 
+          <label style={{ ...styles.label, margin: '0 0 6px' }} htmlFor="login-identifier">
+            {idLabel}
+          </label>
+
           <div style={styles.phoneWrap}>
-            {/* ── Left badge — adapts by mode ── */}
+            {/* ── Left badge — follows the chosen mode ── */}
             <div style={styles.countryBadge}>
               {idMode === 'phone' ? (
                 <>
@@ -175,6 +253,10 @@ export default function LoginPage() {
             <div style={styles.phoneDivider} />
 
             <input
+              id="login-identifier"
+              // Remounts on a mode change, so the browser does not offer
+              // phone autofill into the pledge-number box.
+              key={idMode}
               type={idInputType}
               inputMode={idInputMode}
               value={inputVal}
@@ -200,7 +282,8 @@ export default function LoginPage() {
             )}
           </div>
 
-          {/* Phone-mode digit countdown */}
+          {/* Phone-mode digit countdown. Phone only: a pledge number has no
+              expected length, so counting down to one would be a lie. */}
           {idMode === 'phone' && localDigits.length > 0 && localDigits.length < 9 && (
             <p style={{ margin: '4px 0 0', fontSize: 11, color: '#9CA3AF' }}>
               {sw
@@ -213,7 +296,7 @@ export default function LoginPage() {
         {/* ── Password ── */}
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <label style={{ ...styles.label, margin: 0 }}>
+            <label style={{ ...styles.label, margin: 0 }} htmlFor="login-password">
               {sw ? 'Nenosiri' : 'Password'}
             </label>
             <button
@@ -226,6 +309,7 @@ export default function LoginPage() {
           </div>
           <div style={{ position: 'relative' }}>
             <input
+              id="login-password"
               className="field-input"
               type={showPass ? 'text' : 'password'}
               value={password}
@@ -286,9 +370,13 @@ export default function LoginPage() {
                 key={digits}
                 type="button"
                 onClick={() => {
-                  // Set as a formatted phone number — clears any email/ahadi input
+                  // These are phone numbers, so switch the selector too —
+                  // filling the box while Pledge is ticked would submit a
+                  // 9-digit phone number as a pledge number and fail.
+                  setIdMode('phone');
                   setInputVal(formatLocal(digits));
                   setPassword(pass);
+                  setError(null);
                 }}
                 style={{
                   display: 'grid', gridTemplateColumns: '1fr auto auto',
@@ -335,6 +423,22 @@ const styles = {
     background: 'none', border: 'none', padding: 0, cursor: 'pointer',
     fontSize: 12, color: '#1B3A6B', fontWeight: 600,
     textDecoration: 'underline', textUnderlineOffset: 2,
+  },
+  segmented: {
+    display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)',
+    gap: 3, padding: 3, marginBottom: 12,
+    background: '#F3EFE6', border: '1px solid #DDD8CE', borderRadius: 9,
+  },
+  segment: {
+    appearance: 'none', border: 'none', cursor: 'pointer',
+    padding: '8px 4px', borderRadius: 6,
+    fontSize: 12, fontWeight: 600, letterSpacing: '0.01em',
+    background: 'transparent', color: '#6B7280',
+    transition: 'background 140ms ease, color 140ms ease',
+  },
+  segmentActive: {
+    background: '#1B3A6B', color: '#FDFCF9',
+    boxShadow: '0 1px 2px rgba(27,58,107,0.25)',
   },
   phoneWrap: {
     display: 'flex', alignItems: 'center', height: 44,

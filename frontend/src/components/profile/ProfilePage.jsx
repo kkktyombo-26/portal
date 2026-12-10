@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useTranslation } from '../../lib/i18n';
-import { userApi, dependantApi, groupApi } from '../../lib/api';
+import { userApi, dependantApi, groupApi, commitmentApi } from '../../lib/api';
 import R2UploadService from '../../lib/r2UploadService';
 import { JUMUIYA_LIST } from '../../lib/constants';
 
@@ -68,6 +68,27 @@ const icons = {
   tag:       'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01',
 };
 
+/**
+ * The year the member is committing FOR.
+ * Ref: BSS-KKKT-2026-019
+ *
+ * The parish opens next year's pledges towards the end of the current one, so
+ * from October the form commits for the year ahead: in December 2026 that is
+ * 2027. Hardcoding 2027 would have quietly stopped being true next December
+ * and nobody would have noticed until members committed against a closed year.
+ *
+ * The heading always prints the year, so which year is being committed is
+ * never left to be inferred.
+ */
+function commitmentYear(now = new Date()) {
+  return now.getMonth() >= 9 ? now.getFullYear() + 1 : now.getFullYear();
+}
+
+const money = (n) => new Intl.NumberFormat('en-TZ').format(Number(n || 0));
+
+/** Digits only — the server strips separators, but never let a letter leave here. */
+const amountDigits = (v) => String(v ?? '').replace(/[^0-9]/g, '').slice(0, 12);
+
 // ── Labels for the prerequisite block ─────────────────────────────────────
 // Kept local so the screen does not depend on new i18n keys existing yet.
 // Move them into lib/i18n when convenient and swap L() for t().
@@ -102,6 +123,22 @@ const LABELS = {
                    en: 'Answer "Yes" to Baptised above to record a date.' },
   notConfirmed:  { sw: 'Jibu "Ndio" kwenye Kipaimara juu kuweka tarehe.',
                    en: 'Answer "Yes" to Confirmed above to record a date.' },
+  pledges:       { sw: 'Ahadi za Mwaka',  en: 'Annual pledges' },
+  pledgesSub:    { sw: 'Kiasi unachojitolea kutoa kwa mwaka mzima kwa kila ahadi ya kanisa.',
+                   en: 'The amount you commit to give over the whole year, for each church pledge.' },
+  pledgesNone:   { sw: 'Fedha na Mipango hawajafungua ahadi za mwaka huu bado.',
+                   en: 'Fedha na Mipango have not opened this year\u2019s pledges yet.' },
+  pledgeNeedNo:  { sw: 'Weka Namba ya Ahadi juu, hifadhi, kisha uweke ahadi zako.',
+                   en: 'Record your pledge number above, save, then commit your amounts.' },
+  pledgeCommitted: { sw: 'Imekwisha wekwa. Wasiliana na Fedha na Mipango kuibadilisha.',
+                     en: 'Committed. Contact Fedha na Mipango to change it.' },
+  pledgeAwaiting:  { sw: 'Inasubiri idhini ya Fedha na Mipango.',
+                     en: 'Awaiting authorisation from Fedha na Mipango.' },
+  pledgeNotYet:  { sw: 'Bado hujaweka',   en: 'Not committed yet' },
+  pledgeTotal:   { sw: 'Jumla',           en: 'Total' },
+  perYear:       { sw: 'kwa mwaka',       en: 'per year' },
+  pledgeOnce:    { sw: 'Unaweka kiasi mara moja; baada ya hapo Fedha na Mipango peke yao wanaweza kukibadilisha.',
+                   en: 'You set the amount once; after that only Fedha na Mipango can change it.' },
 };
 
 // ── Primitives on the design system ───────────────────────────────────────
@@ -284,6 +321,16 @@ export default function ProfilePage() {
   const [depForm,    setDepForm]    = useState({ full_name: '', relationship: '', date_of_birth: '' });
   const [depError,   setDepError]   = useState('');
 
+  // ── Annual pledge commitments (BSS-KKKT-2026-019) ───────────────────────
+  // commitYear is fixed for the life of the mount rather than recomputed on
+  // every render: a member filling the form across midnight on 30 September
+  // would otherwise watch the heading change year under them mid-edit.
+  const [commitYear] = useState(() => commitmentYear());
+  const [commitments,    setCommitments]    = useState(null);   // null = not loaded
+  const [commitDraft,    setCommitDraft]    = useState({});     // campaign_id → digits
+  const [commitCanCommit, setCommitCanCommit] = useState(false);
+  const [commitNote,     setCommitNote]     = useState(null);
+
   const [pwForm,  setPwForm]  = useState({ current_password: '', new_password: '', confirm: '' });
   const [pwError, setPwError] = useState('');
   const [showPw,  setShowPw]  = useState({ current_password: false, new_password: false, confirm: false });
@@ -296,6 +343,36 @@ export default function ProfilePage() {
       .catch(() => setError('Could not load profile. Please refresh.'))
       .finally(() => setLoading(false));
   }, [authUser?.id]);
+
+  // The pledge block sits on the PRIMARY form, so it loads with the page
+  // rather than on a tab. A failure here must not blank the essentials: the
+  // six fields above are independent of it, so the list is simply left null
+  // and the block reports that it could not load.
+  const loadCommitments = useCallback(async () => {
+    if (!authUser?.id) return;
+    try {
+      const res = await commitmentApi.list(commitYear);
+      const d = res.data?.data ?? {};
+      setCommitments(d.campaigns ?? []);
+      setCommitCanCommit(Boolean(d.can_commit));
+      // Seed the draft from committed figures so the boxes are not blank for
+      // amounts that already exist; open ones stay empty.
+      setCommitDraft(prev => {
+        const next = { ...prev };
+        for (const c of d.campaigns ?? []) {
+          if (next[c.campaign_id] === undefined) {
+            next[c.campaign_id] = c.amount === null ? '' : String(c.amount);
+          }
+        }
+        return next;
+      });
+    } catch {
+      setCommitments([]);
+      setCommitCanCommit(false);
+    }
+  }, [authUser?.id, commitYear]);
+
+  useEffect(() => { loadCommitments(); }, [loadCommitments]);
 
   // Spiritual groups load when the Spiritual tab is first opened inside the
   // advanced disclosure.
@@ -370,8 +447,10 @@ export default function ProfilePage() {
 
       setSaved(sectionKey, true);
       setTimeout(() => setSaved(sectionKey, false), 2500);
+      return true;
     } catch (err) {
       alert(err?.response?.data?.message ?? 'Save failed. Please try again.');
+      return false;
     } finally {
       setSaving(sectionKey, false);
     }
@@ -452,6 +531,15 @@ export default function ProfilePage() {
   const toSelect = v => (v === true ? 'yes' : v === false ? 'no' : '');
 
   // ── Prerequisite completeness ───────────────────────────────────────────
+  // Campaigns that count towards the badge: the ones the member can act on,
+  // plus the ones already settled. A campaign locked for want of a pledge
+  // number is left OUT — the number is itself one of the six above, so
+  // counting its consequence as well would hold the score below 100% for a
+  // reason already on screen and make the bar impossible to finish.
+  const countableCommitments = (commitments ?? []).filter(
+    c => c.locked !== 'no_number' && c.locked !== 'not_live'
+  );
+
   const essentials = profile ? [
     !!profile.ahadi_number,
     !!profile.marital_status,
@@ -459,22 +547,91 @@ export default function ProfilePage() {
     !!profile.elder_name,
     baptized  !== null,
     confirmed !== null,
+    // Committed or awaiting a decision both count as answered; only 'open'
+    // is outstanding.
+    ...countableCommitments.map(c => c.state !== 'open'),
   ] : [];
   const filled = essentials.filter(Boolean).length;
   const total  = essentials.length || 6;
   const pct    = Math.round((filled / total) * 100);
 
-  const saveEssentials = () => saveSection('essentials', {
-    ahadi_number:   profile.ahadi_number   ?? null,
-    marital_status: profile.marital_status ?? null,
-    jumuiya:        profile.jumuiya        ?? null,
-    elder_name:     profile.elder_name     ?? null,
-    elder_phone:    profile.elder_phone    ?? null,
-    is_baptized:    baptized,
-    is_confirmed:   confirmed,
-    baptism_date:      baptized  ? (profile.baptism_date      || null) : null,
-    confirmation_date: confirmed ? (profile.confirmation_date || null) : null,
-  });
+  // Only open campaigns are editable, so only those are sent.
+  const openCommitments = (commitments ?? []).filter(c => c.locked === null);
+  const committedTotal  = (commitments ?? [])
+    .filter(c => c.state === 'committed' || c.state === 'awaiting')
+    .reduce((sum, c) => sum + Number(c.amount || 0), 0);
+
+  /**
+   * Saves the six fields, then the pledge commitments.
+   *
+   * ⚠ SEQUENTIAL, NOT Promise.all. Committing requires a pledge number on the
+   * account, and a member typing their Namba ya Ahadi and their pledge amount
+   * in the same visit is the ordinary first-time case. Run in parallel, the
+   * commitment would reach a server that has not yet seen the number and come
+   * back NO_AHADI_NUMBER — on the one save where it matters most.
+   */
+  const saveEssentials = async () => {
+    setCommitNote(null);
+
+    const ok = await saveSection('essentials', {
+      ahadi_number:   profile.ahadi_number   ?? null,
+      marital_status: profile.marital_status ?? null,
+      jumuiya:        profile.jumuiya        ?? null,
+      elder_name:     profile.elder_name     ?? null,
+      elder_phone:    profile.elder_phone    ?? null,
+      is_baptized:    baptized,
+      is_confirmed:   confirmed,
+      baptism_date:      baptized  ? (profile.baptism_date      || null) : null,
+      confirmation_date: confirmed ? (profile.confirmation_date || null) : null,
+    });
+    // The pledge number may have failed validation; committing against a
+    // number the server rejected would be worse than not committing.
+    if (!ok) return;
+
+    // Empty boxes are not sent. A blank is "I have not decided", which is
+    // what a placeholder already means — sending 0 would record a stated
+    // commitment of nothing and lock the field on a member who simply
+    // skipped it.
+    const payload = openCommitments
+      .map(c => ({ campaign_id: c.campaign_id, digits: amountDigits(commitDraft[c.campaign_id]) }))
+      .filter(x => x.digits !== '')
+      .map(x => ({ campaign_id: x.campaign_id, annual_amount: Number(x.digits) }));
+
+    if (!payload.length) { await loadCommitments(); return; }
+
+    setSaving('essentials', true);
+    try {
+      const res     = await commitmentApi.save(commitYear, payload);
+      const results = res.data?.data?.results ?? [];
+      const blocked = results.filter(r => r.outcome !== 'committed');
+      if (blocked.length) {
+        setCommitNote({
+          kind: 'warn',
+          text: blocked
+            .map(r => `${r.campaign_name ?? r.campaign_id}: ${
+              r.outcome === 'already_committed'      ? L('pledgeCommitted')
+              : r.outcome === 'awaiting_authorisation' ? L('pledgeAwaiting')
+              : r.outcome === 'changed_meanwhile'      ? L('pledgeAwaiting')
+              : r.outcome === 'invalid_amount'         ? (lang === 'sw' ? 'Kiasi si sahihi' : 'Invalid amount')
+              : r.outcome
+            }`)
+            .join(' · '),
+        });
+      } else {
+        setSaved('essentials', true);
+        setTimeout(() => setSaved('essentials', false), 2500);
+      }
+    } catch (err) {
+      setCommitNote({
+        kind: 'error',
+        text: err?.response?.data?.message
+          ?? (lang === 'sw' ? 'Imeshindwa kuhifadhi ahadi.' : 'Could not save the pledges.'),
+      });
+    } finally {
+      setSaving('essentials', false);
+      await loadCommitments();
+    }
+  };
 
   const savePersonal = () => saveSection('personal', {
     full_name: profile.full_name, email: profile.email, phone: profile.phone,
@@ -795,6 +952,108 @@ export default function ProfilePage() {
                 </Select>
               </Field>
             </Grid>
+
+            {/* ══ Ahadi za Mwaka — the church-wide campaigns for the year ══
+                Ref: BSS-KKKT-2026-019
+
+                Fedha na Mipango open the campaigns; this block only reads
+                whichever ones exist for commitYear and lets the member state
+                their own amount. It creates nothing and names nobody.
+
+                An amount can be set ONCE. After that the box locks and the
+                hint says to contact Fedha na Mipango. That is not politeness:
+                clearance measures payments against the promise, so an
+                editable promise would let a member pledge 500,000, pay
+                100,000, then drop the pledge to 100,000 and read as cleared. */}
+            <div style={{ marginTop: '1.75rem' }}>
+              <SubHeading>{`${L('pledges')} ${commitYear}`}</SubHeading>
+              <p className="form-hint" style={{ margin: '-0.5rem 0 1rem' }}>
+                {L('pledgesSub')}
+              </p>
+
+              {commitments === null ? (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '1rem 0' }}>
+                  <Spinner size={16} />
+                </div>
+              ) : commitments.length === 0 ? (
+                /* No campaigns for this year yet. Says so rather than
+                   rendering an empty grid that looks broken. */
+                <p className="form-hint">{L('pledgesNone')}</p>
+              ) : (
+                <>
+                  {!commitCanCommit && (
+                    <div className="banner banner-gold" style={{ marginBottom: '1rem', alignItems: 'center' }}>
+                      <span>{L('pledgeNeedNo')}</span>
+                    </div>
+                  )}
+
+                  <Grid min={260}>
+                    {commitments.map((c) => {
+                      const editable = c.locked === null;
+                      // One place decides the hint, from the server's own
+                      // `locked`, so the screen cannot invent a reason the
+                      // server does not recognise.
+                      const hint =
+                        c.locked === 'committed' ? L('pledgeCommitted')
+                        : c.locked === 'awaiting'  ? L('pledgeAwaiting')
+                        : c.locked === 'no_number' ? L('pledgeNeedNo')
+                        : (c.description || undefined);
+                      const draft = commitDraft[c.campaign_id] ?? '';
+                      const shown = editable
+                        ? (draft === '' ? '' : money(draft))
+                        : (c.amount === null ? '' : money(c.amount));
+                      return (
+                        <Field
+                          key={c.campaign_id}
+                          label={`${c.campaign_name} (TSh)`}
+                          hint={hint}
+                          id={`commit-${c.campaign_id}`}
+                        >
+                          <Input
+                            id={`commit-${c.campaign_id}`}
+                            value={shown}
+                            onChange={e => setCommitDraft(d => ({
+                              ...d, [c.campaign_id]: amountDigits(e.target.value),
+                            }))}
+                            disabled={!editable}
+                            placeholder={editable ? '0' : L('pledgeNotYet')}
+                            inputMode="numeric"
+                            pattern="[0-9,]*"
+                            autoComplete="off"
+                          />
+                        </Field>
+                      );
+                    })}
+                  </Grid>
+
+                  {committedTotal > 0 && (
+                    <p style={{
+                      marginTop: '0.75rem', fontSize: '0.8125rem',
+                      color: 'var(--text-secondary)',
+                    }}>
+                      {L('pledgeTotal')}:{' '}
+                      <strong style={{ color: 'var(--text-primary)' }}>
+                        {money(committedTotal)}/=
+                      </strong>{' '}
+                      {L('perYear')}
+                    </p>
+                  )}
+
+                  {commitCanCommit && openCommitments.length > 0 && (
+                    <p className="form-hint" style={{ marginTop: '0.5rem' }}>
+                      {L('pledgeOnce')}
+                    </p>
+                  )}
+
+                  {commitNote && (
+                    <p className={commitNote.kind === 'error' ? 'form-error' : 'form-hint'}
+                      style={{ marginTop: '0.5rem' }}>
+                      {commitNote.text}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
 
             {filled === total && (
               <div className="banner banner-success" style={{ marginTop: '1.25rem', alignItems: 'center' }}>

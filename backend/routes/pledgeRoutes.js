@@ -102,6 +102,7 @@ const ctrl = require('../controllers/pledgeController');
 const clr  = require('../controllers/clearanceController');
 const ahadi = require('../config/ahadiNumber');
 const imp  = require('../controllers/pledgeImportController');
+const commit = require('../controllers/pledgeCommitmentController');
 
 // Local aliases — the whole file is one module, so name the three tiers once.
 const SADAKA = MODULES.SADAKA;
@@ -459,6 +460,47 @@ router.post(
   ],
   validate,
   ctrl.addMemberPledge
+);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// MY COMMITMENTS (BSS-KKKT-2026-019)
+//
+// A member commits their own annual amount against the church-wide campaigns
+// Fedha na Mipango has opened for a year. Fedha creates the campaigns; the
+// member states the amount.
+//
+// canReadSadaka, not canManageSadaka: a plain member holds sadaka at 'read'
+// and that is the grant this is for. 'write' would exclude every member and
+// let elders in, who hold no sadaka at all — the parish spec says
+// "Elder – Not Sadaka".
+//
+// blockReadOnly on the PUT so the auditor cannot commit on a read-only key.
+//
+// Both paths are literal and declared BEFORE '/members/:userId' and
+// '/member-pledges/:pledgeId', so neither is read as an id.
+//
+// ⚠ There is no member_id parameter anywhere here, on purpose. The member is
+// always req.user.id, which is what makes committing on someone else's behalf
+// impossible rather than merely guarded.
+// ═════════════════════════════════════════════════════════════════════════════
+router.get(
+  '/my-commitments',
+  canReadSadaka,
+  [query('year').toInt().isInt({ min: 2000, max: 2100 }).withMessage('year must be between 2000 and 2100')],
+  validate,
+  commit.getMyCommitments
+);
+
+router.put(
+  '/my-commitments',
+  blockReadOnly,
+  canReadSadaka,
+  [
+    body('year').toInt().isInt({ min: 2000, max: 2100 }).withMessage('year must be between 2000 and 2100'),
+    body('commitments').isArray({ min: 1, max: 50 }).withMessage('commitments must be an array of 1 to 50 entries'),
+  ],
+  validate,
+  commit.putMyCommitments
 );
 
 // ── All pledges for one member ────────────────────────────────────────────────
