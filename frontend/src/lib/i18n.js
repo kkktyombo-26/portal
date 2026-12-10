@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 // Bilingual translations — English (en) and Swahili (sw)
 export const translations = {
   en: {
@@ -330,10 +332,7 @@ pl_pick_campaign_first:   'Select a campaign first',
 pl_pick_campaign_hint:    'Choose a campaign above to see its members.',
 pl_select_campaign_first: 'Select a campaign...',
 pl_filter_campaign:       'Campaign',
-pl_pick_member:           'Select a Member',
 pl_search_member:         'Search by name or phone...',
-pl_no_members_found:      'No members found.',
-pl_err_load_members:      'Failed to load members.',
 
 // English
 pl_change_member: 'Change member',
@@ -548,6 +547,83 @@ profile_pw_tooshort: 'Password must be at least 8 characters.',
 
 
 
+
+    // ── Pledges page header (pg_*) ───────────────────────────────────────
+    // ⚠ These existed in sw only, so in English every one of them rendered
+    // as its own key: the page header read "pg_title" and the tabs read
+    // "pg_tab_campaigns". t() falls back sw → en → THE KEY ITSELF, and the
+    // last step is silent, so a missing English string looks like a bug in
+    // the page rather than a gap here. Ref: BSS-KKKT-2026-022.
+    pg_eyebrow:        'Financial Stewardship',
+    pg_title:          'PLEDGES, BUILDING, STEWARDSHIP AND CONTRIBUTIONS',
+    pg_subtitle:       'Track pledges, instalment payments and campaign progress for the Yombo congregation.',
+    pg_stat_campaigns: 'Active Campaigns',
+    pg_stat_members:   'Total Members',
+    pg_stat_pledged:   'Total Pledged',
+    pg_stat_collected: 'Total Collected',
+    pg_stat_rate:      'Collection Rate',
+    pg_tab_campaigns:  'Campaigns',
+    pg_tab_pledges:    'Pledges',
+    pg_tab_payments:   'Payments',
+    pg_tab_report:     'Report',
+    pg_err_load:       'Failed to load pledge data.',
+
+    // ── Member-facing pledges screen (pledges_*, payment_*, pledge_*) ────
+    pledges_target:             'Campaign target',
+    pledges_make_pledge:        'Make a Pledge',
+    pledges_already_subscribed: 'You are already subscribed to every active campaign.',
+    pledges_campaign:           'Campaign',
+    pledges_select:             '\u2014 Select \u2014',
+    pledges_amount_label:       'My pledge amount (TZS)',
+    pledges_how_pay:            'How will I pay?',
+    pledges_pay_full:           'Full amount, lump sum',
+    pledges_pay_monthly:        'Monthly instalments',
+    pledges_pay_weekly:         'Weekly instalments',
+    pledges_pay_once:           'One-time gift',
+    pledges_note_label:         'Notes (optional)',
+    pledges_note_placeholder:   'Anything you would like the church leaders to know\u2026',
+    pledges_approval_notice:    'Your pledge goes to the church leaders for approval before it becomes active.',
+    pledges_submit:             'Submit Pledge',
+    pledges_submitting:         'Submitting\u2026',
+    pledges_withdraw_confirm:   'Withdraw this pledge?',
+    pledges_withdraw:           'Withdraw',
+    pledges_history:            'Payment History',
+    pledges_no_payments:        'No payments recorded yet.',
+    pledges_total_confirmed:    'Total Confirmed',
+    pledges_last_payment:       'Last payment:',
+    pledges_pending_notice:     'Awaiting approval from the church leaders.',
+    pledges_rejected_notice:    'This pledge was not approved. Please speak to the church leadership.',
+    pledges_pledge:             'pledge',
+    pledges_pledged:            'Pledged',
+    pledges_paid:               'Paid',
+    pledges_balance:            'Balance',
+    pledges_no_pledges:         'No pledges yet',
+    pledges_no_pledges_sub:     'Join a campaign to start giving',
+    pledges_browse:             'Browse Campaigns',
+    pledges_available_notice:   'Your pledge will be sent to the church leaders for approval.',
+    pledges_all_subscribed:     'You are subscribed to every active campaign.',
+    pledges_no_campaigns:       'No campaigns are running at the moment.',
+    pledges_eyebrow:            'My Giving',
+    pledges_title:              'My Offerings and Pledges',
+    pledges_subtitle:           'Track your pledges and payment progress',
+    pledges_active:             'Active',
+    pledges_total_pledged:      'Total Pledged',
+    pledges_total_paid:         'Total Paid',
+
+    payment_confirmed: 'Confirmed',
+    payment_pending:   'Pending',
+    payment_rejected:  'Rejected',
+
+    pledge_annual:   'Annual',
+    pledge_monthly:  'Monthly',
+    pledge_weekly:   'Weekly',
+    pledge_one_time: 'One-time',
+
+    // Used by the NoAccess panel in app/dashboard/pledges/page.jsx. These
+    // were in NEITHER block, so the panel told people "pg_no_access_title"
+    // in both languages.
+    pg_no_access_title: 'No access to this section',
+    pg_no_access_body:  'Your role does not include offerings and pledges.',
   },
 
   sw: {
@@ -902,17 +978,12 @@ pl_pick_campaign_first:   'Chagua kampeni kwanza',
 pl_pick_campaign_hint:    'Chagua kampeni hapo juu ili uone washirika wake.',
 pl_select_campaign_first: 'Chagua kampeni...',
 pl_filter_campaign:       'Kampeni',
-pl_pick_member:           'Chagua Msharika',
 pl_search_member:         'Tafuta kwa jina au simu...',
-pl_no_members_found:      'Hakuna washarika waliopatikana.',
-pl_err_load_members:      'Imeshindwa kupakia washarika.',
 pl_viewing_member: 'Anaangaliwa',
 
 pl_change_member: 'Badilisha msharika',
 
 // sw translations — pledges_* keys missing from sw block
-pledges_target:           'Lengo la kampeni',
-pledges_make_pledge:      'Weka Ahadi',
 pledges_already_subscribed: 'Umesajiliwa tayari kwenye kampeni zote zinazofanya kazi.',
 pledges_campaign:         'Kampeni',
 pledges_select:           '— Chagua —',
@@ -1006,19 +1077,6 @@ py_delete:                      'Futa',
 py_rejection_reason:            'Sababu:',
 
 // ── Page (page.jsx) ──────────────────────────────────────────
-pg_eyebrow:           'Uwakili wa Fedha',
-pg_title:             'AHADI, JENGO, UWAKILI NA MICHANGO',
-pg_subtitle:          'Fuatilia ahadi, malipo ya awamu, na utekelezaji wa kampeni kwa mkutano wa Yombo.',
-pg_stat_campaigns:    'Kampeni Zinazoendelea',
-pg_stat_members:      'Jumla ya Washarika',
-pg_stat_pledged:      'Jumla Iliyoahidiwa',
-pg_stat_collected:    'Jumla Iliyokusanywa',
-pg_stat_rate:         'Kiwango cha Ukusanyaji',
-pg_tab_campaigns:     'Kampeni',
-pg_tab_pledges:       'Ahadi',
-pg_tab_payments:      'Malipo',
-pg_tab_report:        'Ripoti',
-pg_err_load:          'Imeshindwa kupakia data ya ahadi.',
 
 
 profile_my_profile: 'Wasifu Wangu',
@@ -1161,10 +1219,41 @@ profile_pw_hint: 'Herufi 8 au zaidi. Tumia mchanganyiko wa herufi, nambari, na a
 profile_pw_mismatch: 'Nywila mpya hazifanani.',
 profile_pw_tooshort: 'Nywila lazima iwe na herufi 8 au zaidi.',
 
+
+    // Used by the NoAccess panel in app/dashboard/pledges/page.jsx — missing
+    // from both blocks, so it rendered as its own key. BSS-KKKT-2026-022.
+    pg_no_access_title: 'Huna ruhusa ya sehemu hii',
+    pg_no_access_body:  'Wadhifa wako haujumuishi sadaka na ahadi.',
   },
 };
 
+/**
+ * useTranslation
+ * ──────────────
+ * Ref: BSS-KKKT-2026-021
+ *
+ * ⚠ MEMOISED, AND IT HAS TO STAY THAT WAY.
+ *
+ * This used to build a new object with a new `t` on every call:
+ *
+ *     const t = (key) => ...;
+ *     return { t };
+ *
+ * Any component listing t in a dependency array therefore got a new identity
+ * on every render. On app/dashboard/pledges/page.jsx that produced an endless
+ * loop — loadAll depended on t, the effect depended on loadAll, loadAll called
+ * setLoading(true), and round it went. Measured at 124 requests in 500ms
+ * against the parish server, with the page flickering between its skeleton and
+ * its content for as long as the tab stayed open.
+ *
+ * useMemo on [lang] makes both the object and the function stable, so
+ * depending on t is safe. Note it must be the OBJECT that is memoised:
+ * `{ t: useCallback(...) }` still hands back a fresh object each render and
+ * breaks any caller that keeps the whole thing.
+ */
 export const useTranslation = (lang = 'en') => {
-  const t = (key) => translations[lang]?.[key] ?? translations['en']?.[key] ?? key;
-  return { t };
+  return useMemo(() => {
+    const t = (key) => translations[lang]?.[key] ?? translations.en?.[key] ?? key;
+    return { t };
+  }, [lang]);
 };
