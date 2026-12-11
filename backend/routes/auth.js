@@ -151,6 +151,22 @@ router.post(
       .isIn(DEPARTMENT_LIST)
       .withMessage(`Invalid department. Allowed: ${DEPARTMENT_LIST.join(', ')}`),
 
+    // Additional roles beyond `role` above (BSS-KKKT-2026-027). Shape only;
+    // the CONTROLLER decides who may assign them and which combinations the
+    // parish allows — a validator cannot see who is calling.
+    body('extra_roles')
+      .optional()
+      .isArray({ max: 10 })
+      .withMessage('extra_roles must be an array of at most 10 entries.'),
+    body('extra_roles.*.role')
+      .optional()
+      .isIn(ROLE_LIST)
+      .withMessage(`Invalid role. Allowed: ${ROLE_LIST.join(', ')}`),
+    body('extra_roles.*.department')
+      .optional({ nullable: true, checkFalsy: true })
+      .isIn(DEPARTMENT_LIST)
+      .withMessage(`Invalid department. Allowed: ${DEPARTMENT_LIST.join(', ')}`),
+
     body('password')
       .optional()
       .isLength({ min: 6 })

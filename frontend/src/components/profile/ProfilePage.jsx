@@ -6,6 +6,9 @@ import { useTranslation } from '../../lib/i18n';
 import { userApi, dependantApi, groupApi, commitmentApi } from '../../lib/api';
 import R2UploadService from '../../lib/r2UploadService';
 import { JUMUIYA_LIST } from '../../lib/constants';
+// BSS-KKKT-2026-027 — a member may hold more than one role, and the card
+// below used to print users.role raw.
+import { allRoleLabels } from '../../lib/permissions';
 
 /* ─── Structure ───────────────────────────────────────────────────────────────
  * TAARIFA MUHIMU (prerequisite) — six fields, always open, saved on their own:
@@ -753,6 +756,22 @@ export default function ProfilePage() {
 
   const avatarSrc = profile?._photoPreview || profile?.profile_photo_url || null;
 
+  /**
+   * Every role this member holds, labelled and in the current language.
+   *
+   * Built from authUser rather than from `profile`, because getOne() returns
+   * the member field tier — which carries u.role but NOT u.department, so an
+   * admin could not be told apart from another admin. /api/auth/me carries
+   * both, plus extra_roles. This is always the viewer's own profile, so the
+   * two are the same person.
+   *
+   * Falls back to the plain role if the session predates 027.
+   */
+  const roleLine = (authUser
+    ? allRoleLabels(authUser, authUser.extra_roles ?? [], lang === 'sw' ? 'sw' : 'en')
+    : []
+  ).join(' · ');
+
   if (loading) return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '16rem' }}>
       <Spinner size={24} />
@@ -845,8 +864,21 @@ export default function ProfilePage() {
             <p style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {profile.full_name}
             </p>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', textTransform: 'capitalize' }}>
-              {profile.role} · {MEMBER_STATUS.find(s => s.value === profile.member_status)?.label ?? t('member')}
+            {/* ⚠ NOT {profile.role} (BSS-KKKT-2026-027).
+                That printed the raw column — "mweka_hazina", which
+                textTransform: capitalize rendered as "Mweka_hazina" — and for
+                an admin it printed "admin" with no department, so a Fedha
+                admin and a Milki admin read identically on their own profile.
+                It also showed ONE role, which is now wrong for anyone the
+                parish has deliberately given two.
+
+                allRoleLabels() takes the primary plus the extras from
+                /api/auth/me and returns them properly labelled in the current
+                language: "Mweka Hazina · Mzee wa Kanisa". */}
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+              {roleLine || t('member')}
+              {' · '}
+              {MEMBER_STATUS.find(s => s.value === profile.member_status)?.label ?? t('member')}
             </p>
             {photoError && <p className="form-error">{photoError}</p>}
             {!avatarSrc && photoStage === 'idle' && (

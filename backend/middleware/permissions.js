@@ -32,6 +32,7 @@ const {
   memberView,
   isReadOnly,
   permissionKey,
+  permissionKeys,
   ROLES,
   MODULES,
 } = require('../config/permissions');
@@ -69,12 +70,14 @@ function authorize(...allowed) {
   return (req, res, next) => {
     if (!req.user || !req.user.role) return deny(res, 'Not authenticated.');
 
-    // A bare role name matches any department of that role.
+    // ⚠ EVERY role held, not just the primary (BSS-KKKT-2026-027). A member
+    // may hold several; authorize('admin:fedha') has to admit the one who
+    // holds Fedha second, or the role the parish granted does nothing.
     if (allowedSet.has(req.user.role)) return next();
-
-    // A department key matches only that department.
-    const key = permissionKey(req.user);
-    if (key && allowedSet.has(key)) return next();
+    if ((req.user.roles || []).some(r => allowedSet.has(typeof r === 'string' ? r : r && r.role))) {
+      return next();
+    }
+    if (permissionKeys(req.user).some(k => allowedSet.has(k))) return next();
 
     return deny(res);
   };

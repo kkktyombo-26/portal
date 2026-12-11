@@ -332,7 +332,16 @@ pl_pick_campaign_first:   'Select a campaign first',
 pl_pick_campaign_hint:    'Choose a campaign above to see its members.',
 pl_select_campaign_first: 'Select a campaign...',
 pl_filter_campaign:       'Campaign',
-pl_search_member:         'Search by name or phone...',
+pl_search_member:         'Search by name, phone or ahadi number...',
+
+// BSS-KKKT-2026-028 — the member picker now searches the parish register
+// rather than one campaign's subscribers, so it needs its own wording. The
+// pl_pick_campaign_* pair above is left in place for any other caller.
+pl_no_member_selected:    'No member selected',
+pl_pick_member_hint:      'Search the register by name, phone or ahadi number.',
+pl_refine_search:         'narrow the search to see the rest',
+pl_already_subscribed_msg:
+  'That member already has a pledge in this campaign. It is open below for the amount to be set.',
 
 // English
 pl_change_member: 'Change member',
@@ -622,6 +631,20 @@ profile_pw_tooshort: 'Password must be at least 8 characters.',
     // Used by the NoAccess panel in app/dashboard/pledges/page.jsx. These
     // were in NEITHER block, so the panel told people "pg_no_access_title"
     // in both languages.
+    // Year filter (BSS-KKKT-2026-023)
+    // ── Pledge editing (BSS-KKKT-2026-025 / 026) ─────────────────────────
+    // pl_all_campaigns was already missing from BOTH blocks, so the campaign
+    // filter on the Pledges tab rendered the literal "pl_all_campaigns".
+    pl_all_campaigns:  'All campaigns',
+    pl_edit_amount:    'Edit amount',
+    pl_set_amount:     'Set amount',
+    pl_amount_saved:   'Pledge amount saved.',
+    pl_no_amount_set:  'Not set',
+    pl_no_amount_hint: 'Subscribed, no amount stated yet.',
+    pl_staged_notice:  'Awaiting authorisation',
+    pl_edit_blocked:   'Decide the pending amount first',
+    pg_year:      'Year',
+    pg_all_years: 'All years',
     pg_no_access_title: 'No access to this section',
     pg_no_access_body:  'Your role does not include offerings and pledges.',
   },
@@ -978,7 +1001,12 @@ pl_pick_campaign_first:   'Chagua kampeni kwanza',
 pl_pick_campaign_hint:    'Chagua kampeni hapo juu ili uone washirika wake.',
 pl_select_campaign_first: 'Chagua kampeni...',
 pl_filter_campaign:       'Kampeni',
-pl_search_member:         'Tafuta kwa jina au simu...',
+pl_search_member:         'Tafuta kwa jina, simu au namba ya ahadi...',
+pl_no_member_selected:    'Hakuna msharika aliyechaguliwa',
+pl_pick_member_hint:      'Tafuta kwenye daftari kwa jina, simu au namba ya ahadi.',
+pl_refine_search:         'punguza utafutaji ili kuona wengine',
+pl_already_subscribed_msg:
+  'Msharika huyo tayari ana ahadi katika kampeni hii. Imefunguliwa hapa chini ili kuweka kiasi.',
 pl_viewing_member: 'Anaangaliwa',
 
 pl_change_member: 'Badilisha msharika',
@@ -1222,6 +1250,18 @@ profile_pw_tooshort: 'Nywila lazima iwe na herufi 8 au zaidi.',
 
     // Used by the NoAccess panel in app/dashboard/pledges/page.jsx — missing
     // from both blocks, so it rendered as its own key. BSS-KKKT-2026-022.
+    // Year filter (BSS-KKKT-2026-023)
+    // ── Pledge editing (BSS-KKKT-2026-025 / 026) ─────────────────────────
+    pl_all_campaigns:  'Kampeni zote',
+    pl_edit_amount:    'Badilisha kiasi',
+    pl_set_amount:     'Weka kiasi',
+    pl_amount_saved:   'Kiasi cha ahadi kimehifadhiwa.',
+    pl_no_amount_set:  'Hakijawekwa',
+    pl_no_amount_hint: 'Amejiandikisha, bado hajaweka kiasi.',
+    pl_staged_notice:  'Inasubiri idhini',
+    pl_edit_blocked:   'Amua kuhusu kiasi kinachosubiri kwanza',
+    pg_year:      'Mwaka',
+    pg_all_years: 'Miaka yote',
     pg_no_access_title: 'Huna ruhusa ya sehemu hii',
     pg_no_access_body:  'Wadhifa wako haujumuishi sadaka na ahadi.',
   },

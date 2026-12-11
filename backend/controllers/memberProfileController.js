@@ -50,6 +50,7 @@ const {
   can,
   memberView,
   memberColumns,
+  isSuperAdmin,
 } = require('../config/permissions');
 
 // Profile fields a member may set on their OWN record. member_status is
@@ -142,7 +143,12 @@ exports.updateProfile = async (req, res, next) => {
 
     const view = memberView(req.user);
     const isAdministrative =
-      req.user.role === ROLES.SUPER_ADMIN || can(req.user, MODULES.TEHAMA, 'manage');
+      // BSS-KKKT-2026-027: isSuperAdmin() asks EVERY role the caller holds.
+      // `req.user.role === ROLES.SUPER_ADMIN` reads the PRIMARY role only, so it
+      // refused a Katibu who holds super_admin as a second role — and those are
+      // exactly the checks that guard granting power, where a wrong no is as bad
+      // as a wrong yes.
+      isSuperAdmin(req.user) || can(req.user, MODULES.TEHAMA, 'manage');
 
     if (!view.canWrite && !isAdministrative) return denied(res);
 

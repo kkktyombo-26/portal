@@ -4,10 +4,50 @@
  * CampaignsTab.jsx
  * ─────────────────
  * Tab 1 — Campaign list with create / edit modals.
- * Role guards:
- *   pastor / elder      → create any scope, soft-delete
- *   group_leader        → create group-scope only (own group)
- *   member              → read-only (this tab is hidden for them anyway)
+ *
+ * ⚠ THIS TAB HAD NO CONTROLS AT ALL (BSS-KKKT-2026-029)
+ * ─────────────────────────────────────────────────────
+ * The same fault as PledgesTab (BSS-KKKT-2026-026). It gated on role names:
+ *
+ *     const canCreate = ['pastor', 'elder', 'group_leader'].includes(role);
+ *     const canDelete = ['pastor', 'elder'].includes(role);
+ *
+ * page.jsx passes `perms` and never passes `role`, so `role` was undefined,
+ * both lists missed, and New campaign, Edit and Deactivate were hidden from
+ * the entire parish. Mounted exactly as page.jsx mounts it, a Fedha admin
+ * got ZERO buttons: the only thing the tab offered was "view pledges".
+ * That is why no one could add a pledge — the campaign it hangs off could
+ * not be created either.
+ *
+ * It now asks the grant, same source as the controller's own can() checks:
+ *
+ *     canCreate → perms.canCreateCampaign   (sadaka:write)
+ *     canEdit   → perms.canEditCampaign     (sadaka:write)
+ *     canDelete → perms.canDeleteCampaign   (sadaka:delete)
+ *
+ * Note Edit used to share canCreate; it asks canEditCampaign now, so the
+ * two can diverge without this file changing again.
+ *
+ * ⚠ AND TWO SCOPES COULD NEVER BE SAVED
+ * ──────────────────────────────────────
+ * createCampaign refuses scope 'group' without a group_id and scope
+ * 'member' without a member_id:
+ *
+ *     if (scope === 'group'  && !group_id)  → 400
+ *     if (scope === 'member' && !member_id) → 400
+ *
+ * This form sends neither. Both buttons were therefore a guaranteed 400 —
+ * and a group-scoped manager, whose scope was LOCKED to 'group', could
+ * never create a campaign of any kind. Only the scopes this form can
+ * actually submit are offered now, and a manager who is left with none is
+ * told why rather than being walked into the 400. Restoring the other two
+ * means a group picker and a member picker in this modal; see the note at
+ * the foot of the file.
+ *
+ * Also: updateCampaign only writes name, description, dates, target and
+ * is_active — scope, type and year are immutable once a campaign exists.
+ * The edit form offered Type and Year anyway and silently discarded them,
+ * so both are now disabled on edit and say so.
  *
  * Bilingual: all strings go through t() (en / sw). Pass `lang` from page.jsx.
  * Add the keys from translations-campaigns.js to src/lib/i18n.js.
@@ -73,14 +113,25 @@ function MiniProgress({ pct }) {
 }
 
 // ── Create / Edit modal ───────────────────────────────────────────────────────
-function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast, t, lang }) {
+function CampaignModal({ pledgeTypes, perms, editing, onClose, onSaved, addToast, t, lang }) {
   const isEdit = !!editing;
   const currentYear = new Date().getFullYear();
+
+  /**
+   * Which scopes this form can actually submit.
+   *
+   * 'group' needs a group_id and 'member' needs a member_id, and this form
+   * collects neither — createCampaign 400s on both. Offering a button that
+   * cannot succeed is worse than not offering it, so the list holds only
+   * what will go through. When a group picker lands here, add 'group' back.
+   */
+  const canChurchWide = Boolean(perms?.canCreateChurchWideCampaign);
+  const SUBMITTABLE   = canChurchWide ? ['church'] : [];
 
   const [form, setForm] = useState({
     name:           editing?.name           || '',
     pledge_type_id: editing?.pledge_type_id || '',
-    scope:          editing?.scope          || (role === 'group_leader' ? 'group' : 'church'),
+    scope:          editing?.scope          || SUBMITTABLE[0] || 'church',
     pledge_year:    editing?.pledge_year    || currentYear,
     target_amount:  editing?.target_amount  || '',
     start_date:     editing?.start_date     ? editing.start_date.slice(0, 10) : '',
@@ -98,6 +149,9 @@ function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast,
     if (!form.name.trim())    return setError(t('cp_err_name'));
     if (!form.pledge_type_id) return setError(t('cp_err_type'));
     if (!form.pledge_year)    return setError(t('cp_err_year'));
+    // Belt and braces: never post a scope the server will refuse for want of
+    // a group_id or a member_id this form does not collect.
+    if (!isEdit && !SUBMITTABLE.includes(form.scope)) return setError(t('cp_err_scope_unavailable'));
 
     setSaving(true);
     try {
@@ -125,7 +179,6 @@ function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast,
     }
   };
 
-  const canSetScope = role !== 'group_leader';
   const typeName = (pt) => (lang === 'sw' ? pt.name_sw || pt.name_en : pt.name_en || pt.name_sw);
 
   return (
@@ -170,6 +223,7 @@ function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast,
                   className="select"
                   value={form.pledge_type_id}
                   onChange={e => set('pledge_type_id', e.target.value)}
+                  disabled={isEdit}
                 >
                   <option value="">{t('cp_select_type')}</option>
                   {pledgeTypes.map(pt => (
@@ -183,16 +237,25 @@ function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast,
                   className="input" type="number" min="2000" max="2100"
                   value={form.pledge_year}
                   onChange={e => set('pledge_year', e.target.value)}
+                  disabled={isEdit}
                 />
               </div>
             </div>
 
-            {/* Scope — hidden for group_leader (locked to 'group') */}
-            {canSetScope && !isEdit && (
+            {/* updateCampaign writes name, description, dates, target and
+                is_active only. Type and year are immutable once the campaign
+                exists, so editing them here changed nothing and said nothing.
+                Disabled, with the reason, rather than silently discarded. */}
+            {isEdit && <p className="form-hint" style={{ marginTop: '-0.5rem' }}>{t('cp_fixed_after_create')}</p>}
+
+            {/* Scope — only what this form can actually save. 'group' and
+                'member' need an id the form does not collect, so they are
+                not offered; see the header note. */}
+            {!isEdit && SUBMITTABLE.length > 1 && (
               <div className="form-group">
                 <label className="form-label">{t('cp_scope')}</label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  {['church', 'group', 'member'].map(s => (
+                  {SUBMITTABLE.map(s => (
                     <button
                       key={s}
                       type="button"
@@ -205,6 +268,25 @@ function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast,
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* One scope left: say which, rather than a row of one button. */}
+            {!isEdit && SUBMITTABLE.length === 1 && (
+              <div className="form-group">
+                <label className="form-label">{t('cp_scope')}</label>
+                <p style={{ margin: 0 }}>
+                  <span className={`badge ${SCOPE_BADGE[SUBMITTABLE[0]] || SCOPE_BADGE.church}`}>
+                    {t(`cp_scope_${SUBMITTABLE[0]}`)}
+                  </span>
+                </p>
+              </div>
+            )}
+
+            {/* None left: a group-scoped manager. The server would refuse a
+                church-wide campaign and this form cannot name their group,
+                so say so here instead of at the 400. */}
+            {!isEdit && SUBMITTABLE.length === 0 && (
+              <div className="banner banner-warning">{t('cp_scope_none_available')}</div>
             )}
 
             {/* Target amount */}
@@ -254,7 +336,11 @@ function CampaignModal({ pledgeTypes, role, editing, onClose, onSaved, addToast,
 
           <div className="modal-footer" style={{ flexShrink: 0 }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>{t('cancel')}</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={saving || (!isEdit && SUBMITTABLE.length === 0)}
+            >
               {saving ? t('cp_saving') : isEdit ? t('cp_save_changes') : t('cp_create')}
             </button>
           </div>
@@ -322,7 +408,7 @@ function ConfirmDeleteModal({ campaign, onClose, onDeleted, addToast, t }) {
 // CAMPAIGNS TAB
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function CampaignsTab({
-  campaigns, pledgeTypes, role, onRefresh, onDrill, addToast, fmtMoney, fmtDate, pctBar, lang,
+  campaigns, pledgeTypes, perms = {}, onRefresh, onDrill, addToast, fmtMoney, fmtDate, pctBar, lang,
 }) {
   const { t } = useTranslation(lang);
 
@@ -334,9 +420,22 @@ export default function CampaignsTab({
   const [filterActive, setFilterActive] = useState('1'); // '1' | '0' | ''
   const [expandedId,   setExpandedId]   = useState(null);
 
-  const canCreate = ['pastor', 'elder', 'group_leader'].includes(role);
-  const canDelete = ['pastor', 'elder'].includes(role);
+  /**
+   * Asked of the grant, never of a role name. page.jsx resolves these from
+   * the same MATRIX pledgeController consults, so a button cannot appear for
+   * someone the endpoint will refuse — nor stay hidden from someone it
+   * would allow. See the note at the top of this file.
+   */
+  const canCreate = Boolean(perms.canCreateCampaign);
+  const canEdit   = Boolean(perms.canEditCampaign);
+  const canDelete = Boolean(perms.canDeleteCampaign);
 
+  /**
+   * page.jsx owns the year filter now (BSS-KKKT-2026-023) and hands this tab
+   * an already-filtered list, so this local one usually has a single year in
+   * it and duplicates the header control. Shown only when it has a real
+   * choice to offer — that is, when the header is on "all years".
+   */
   const years = [...new Set(campaigns.map(c => c.pledge_year))].sort((a, b) => b - a);
 
   const filtered = campaigns.filter(c => {
@@ -356,11 +455,13 @@ export default function CampaignsTab({
     <>
       {/* ── Toolbar ──────────────────────────────────────────────────────── */}
       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', margin: '1.5rem 0' }}>
-        <select className="select" style={{ width: 130 }} value={filterYear}
-          onChange={e => setFilterYear(e.target.value)}>
-          <option value="">{t('cp_all_years')}</option>
-          {years.map(y => <option key={y} value={y}>{y}</option>)}
-        </select>
+        {years.length > 1 && (
+          <select className="select" style={{ width: 130 }} value={filterYear}
+            onChange={e => setFilterYear(e.target.value)}>
+            <option value="">{t('cp_all_years')}</option>
+            {years.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
+        )}
 
         <select className="select" style={{ width: 150 }} value={filterScope}
           onChange={e => setFilterScope(e.target.value)}>
@@ -511,7 +612,7 @@ export default function CampaignsTab({
                     <button className="btn btn-secondary btn-sm" onClick={() => onDrill(c)}>
                       {t('cp_view_pledges')} ({c.subscriber_count || 0})
                     </button>
-                    {canCreate && (
+                    {canEdit && (
                       <button className="btn btn-ghost btn-sm" onClick={() => setEditing(c)}>
                         {t('edit')}
                       </button>
@@ -545,7 +646,7 @@ export default function CampaignsTab({
       {(showCreate || editing) && (
         <CampaignModal
           pledgeTypes={pledgeTypes}
-          role={role}
+          perms={perms}
           editing={editing}
           onClose={() => { setShowCreate(false); setEditing(null); }}
           onSaved={handleSaved}
@@ -566,3 +667,32 @@ export default function CampaignsTab({
     </>
   );
 }
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ⚠ GROUP AND MEMBER CAMPAIGNS NEED TWO PICKERS (BSS-KKKT-2026-029)
+ *
+ * createCampaign accepts three scopes, but two of them need an id that this
+ * form has no field for:
+ *
+ *     scope === 'group'   → group_id  required, else 400
+ *     scope === 'member'  → member_id required, else 400
+ *
+ * so both buttons were a guaranteed failure and are no longer offered. To
+ * bring them back this modal needs:
+ *
+ *   • a group selector  — groupApi.getAll() from lib/api.js, sending
+ *     group_id. A group-scoped manager is pinned to their own group, which
+ *     createCampaign re-checks: Number(group_id) !== groupId → 403.
+ *
+ *   • a member search   — authApi.getMembers({ search }) from lib/api.js,
+ *     the same call the member picker on the Pledges tab uses, sending
+ *     member_id.
+ *
+ * The group one also unblocks group-scoped managers, who cannot create any
+ * campaign at all today: church-wide is refused by the server and group is
+ * refused for want of the id. Nobody holds sadaka at group scope in the
+ * current matrix, so this is latent rather than live — it becomes real the
+ * day a group leader is given sadaka.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */

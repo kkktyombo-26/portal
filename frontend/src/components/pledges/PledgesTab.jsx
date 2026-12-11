@@ -14,17 +14,64 @@
  * Bilingual: every visible string goes through t() (en / sw). Add the keys
  * from translations-pledges.js to src/lib/i18n.js.
  *
- * Roles:
- *   pastor / elder     → subscribe any member, approve / reject, delete
- *   group_leader       → subscribe members of their group, delete within group
- *   member             → read own pledges only
+ * ⚠ THIS TAB'S CONTROLS WERE DEAD FOR EVERY USER (BSS-KKKT-2026-026)
+ * ──────────────────────────────────────────────────────────────────
+ * It gated on role names:
+ *
+ *     const canManage  = ['pastor', 'elder', 'group_leader'].includes(role);
+ *     const canApprove = ['pastor', 'elder'].includes(role);
+ *
+ * Three things were wrong with that at once:
+ *
+ *   1. page.jsx passes `perms`, NOT `role`. So `role` was undefined, both
+ *      lists missed, and Subscribe, Change member, Approve, Reject and
+ *      Remove were hidden from EVERYONE — Fedha na Mipango included. The tab
+ *      rendered as read-only for the whole parish and nothing said why.
+ *
+ *   2. 'pastor' stopped being a role value at migration 003.
+ *
+ *   3. elder and group_leader now hold NO sadaka grant at all — the parish
+ *      spec says "Elder – Not Sadaka" and "Group Leader – Not SADAKA" — so
+ *      had `role` been passed, the lists would have admitted exactly the two
+ *      roles that must be kept out and excluded the four that belong.
+ *
+ * ⚠ AND THE TAB WAS A DEAD END EVEN ONCE THEY WERE BACK (BSS-KKKT-2026-028)
+ * ──────────────────────────────────────────────────────────────────────────
+ * Fixing the gating above was not enough, because the controls lived in a
+ * bar that only renders AFTER a member is selected — and the only way to
+ * select one was a picker that said "choose a campaign above" with no
+ * campaign selector anywhere above it. Arriving on this tab from the sidebar,
+ * a Fedha admin got:
+ *
+ *     no member  →  member picker  →  "pick a campaign first"  →  nothing
+ *
+ * The campaign filter, Change member and Subscribe were all inside the
+ * member bar behind that same `if (!selectedMember) return …`. The only way
+ * in was to drill from the Campaigns tab, which seeds initialCampaign.
+ *
+ * Two changes close it:
+ *
+ *   • The bar is built once as `toolbar` and rendered in BOTH branches, so
+ *     the campaign selector is there before a member is chosen — the hint
+ *     now points at a control that exists.
+ *
+ *   • MemberPicker searches the PARISH REGISTER (authApi.getMembers) rather
+ *     than the selected campaign's existing subscribers. It listed pledge
+ *     rows from getCampaignPledges, so a campaign nobody has subscribed to
+ *     yet — 2027, opened this month — offered an empty list and there was
+ *     no way to add its first pledge. The register is scoped and column-
+ *     filtered by the caller's own grant server-side, so this widens nobody.
+ *
+ * It now asks `perms`, which page.jsx derives from the grant the server
+ * sent. Same source as the controller's own can() checks, so the buttons and
+ * the endpoints cannot disagree. No role name appears in this file.
  *
  * Props (from page.jsx):
  *   selectedMember    { id, name } | null   — controlled from page; can be set here too
  *   onSelectMember    fn({ id, name })       — lifts member selection up to page
  *   initialCampaign   { id } | null          — pre-selects a campaign filter
  *   campaigns         Campaign[]
- *   role              string
+ *   perms             resolved grant from page.jsx — see its `perms` useMemo
  *   fmtMoney / fmtDate / pctBar             formatters
  *   onDrillPayments   fn(pledge)
  *   addToast          fn(msg, type)
@@ -33,6 +80,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { pledgeApi } from '../../lib/pledgeApi';
+import { authApi } from '../../lib/api';
 import { useTranslation } from '../../lib/i18n';
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
@@ -85,76 +133,72 @@ function ProgressBar({ pct }) {
 
 // ─── Member picker ────────────────────────────────────────────────────────────
 /**
- * Shown at the top of the tab whenever no member is selected.
- * Fetches the member list from the API (filtered by campaign if one is active)
- * and lets the user pick one.
+ * Shown whenever no member is selected.
+ *
+ * Searches the parish register, NOT the campaign's subscribers. The previous
+ * version read getCampaignPledges and built the list from pledge rows, which
+ * meant you could only ever pick someone who already had a pledge in the
+ * campaign — so a new campaign could never receive its first one, and the
+ * picker needed a campaign before it would show anybody at all.
+ *
+ * GET /api/auth/members applies the caller's field tier and row scope on the
+ * server, so the columns below are rendered only when the response actually
+ * carries them. An elder holds no sadaka grant and never reaches this tab;
+ * anyone who does reach it sees exactly the columns their tier allows.
  *
  * For the 'member' role we skip the picker entirely — the page wires
  * selectedMember to the logged-in user before rendering this tab.
  */
 
-function MemberPicker({ campaignId, onSelect, t }) {
+/** One page of the register. 200 is the server's hard maximum; 25 keeps the
+ *  list short enough to scan, and the search narrows it from there. */
+const PICKER_PAGE = 25;
+
+function MemberPicker({ onSelect, t }) {
   const [query,   setQuery]   = useState('');
   const [members, setMembers] = useState([]);
+  const [total,   setTotal]   = useState(0);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
 
+  // Debounced, so typing a name does not fire a request per keystroke. The
+  // empty query runs immediately on mount: landing on a list of real members
+  // reads as a working screen, where an empty box reads as a broken one.
   useEffect(() => {
-    // No campaign selected → can't fetch members (no /members endpoint exists)
-    if (!campaignId) return;
-
     let cancelled = false;
-    const loadMembers = async () => {       // ← renamed from 'fetch' (was shadowing global)
+
+    const run = async () => {
       setLoading(true);
       setError('');
       try {
-        const res = await pledgeApi.getCampaignMembers(campaignId);
-        const pledges = res.data?.data ?? res.data ?? [];
-
-        // Extract unique members from pledge records returned by getCampaignPledges
-        const seen = new Set();
-        const list = pledges
-          .filter(p => p.member_id && !seen.has(p.member_id) && seen.add(p.member_id))
-          .map(p => ({
-            id:    p.member_id,
-            name:  p.member_name,
-            phone: p.member_phone ?? '',
-          }));
-
-        if (!cancelled) setMembers(list);
+        const res = await authApi.getMembers({
+          search: query.trim() || undefined,
+          limit:  PICKER_PAGE,
+          page:   1,
+          sortBy: 'full_name',
+          order:  'asc',
+        });
+        const list = res.data?.members ?? [];
+        if (!cancelled) {
+          setMembers(list);
+          setTotal(Number(res.data?.meta?.total ?? list.length));
+        }
       } catch (e) {
         if (!cancelled) setError(e?.response?.data?.message ?? t('pl_err_load_members'));
       } finally {
         if (!cancelled) setLoading(false);
       }
     };
-    loadMembers();
-    return () => { cancelled = true; };
-  }, [campaignId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // No campaign selected: prompt to pick one first
-  if (!campaignId) {
-    return (
-      <div className="empty-state">
-        <svg className="empty-state-icon" viewBox="0 0 36 36" fill="none">
-          <rect x="4" y="8" width="28" height="20" rx="3" stroke="currentColor" strokeWidth="1.5"/>
-          <path d="M12 18h12M12 23h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-        </svg>
-        <p className="empty-state-title">{t('pl_pick_campaign_first')}</p>
-        <p className="empty-state-body">{t('pl_pick_campaign_hint')}</p>
-      </div>
-    );
-  }
-
-  const filtered = members.filter(m =>
-    !query.trim() ||
-    m.name?.toLowerCase().includes(query.toLowerCase()) ||
-    m.phone?.includes(query)
-  );
+    const handle = setTimeout(run, query ? 300 : 0);
+    return () => { cancelled = true; clearTimeout(handle); };
+  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div style={{ maxWidth: 480 }}>
-      <p className="card-title" style={{ marginBottom: '0.75rem' }}>{t('pl_pick_member')}</p>
+    <div style={{ maxWidth: 520 }}>
+      <p className="card-title" style={{ marginBottom: '0.25rem' }}>{t('pl_pick_member')}</p>
+      <p className="form-hint" style={{ marginBottom: '0.75rem' }}>{t('pl_pick_member_hint')}</p>
+
       <div style={{ position: 'relative', marginBottom: '0.75rem' }}>
         <span style={{
           position: 'absolute', left: '0.75rem', top: '50%',
@@ -169,6 +213,7 @@ function MemberPicker({ campaignId, onSelect, t }) {
           placeholder={t('pl_search_member')}
           value={query}
           onChange={e => setQuery(e.target.value)}
+          autoComplete="off"
         />
       </div>
 
@@ -180,32 +225,49 @@ function MemberPicker({ campaignId, onSelect, t }) {
             <div key={i} className="skeleton" style={{ height: 44, borderRadius: 8 }} />
           ))}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : members.length === 0 ? (
         <p className="form-hint">{t('pl_no_members_found')}</p>
       ) : (
-        <div style={{
-          display: 'flex', flexDirection: 'column', gap: '0.25rem',
-          maxHeight: 320, overflowY: 'auto',
-        }}>
-          {filtered.map(m => (
-            <button
-              key={m.id}
-              className="btn btn-ghost"
-              style={{
-                justifyContent: 'flex-start', textAlign: 'left',
-                padding: '0.5rem 0.75rem', borderRadius: 8,
-              }}
-              onClick={() => onSelect({ id: m.id, name: m.name })}
-            >
-              <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{m.name}</span>
-              {m.phone && (
-                <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
-                  {m.phone}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+        <>
+          <div style={{
+            display: 'flex', flexDirection: 'column', gap: '0.25rem',
+            maxHeight: 360, overflowY: 'auto',
+          }}>
+            {members.map(m => {
+              // Whichever identifying number this caller's tier carries.
+              const idNumber = m.ahadi_number ?? m.namba_ya_usharika ?? '';
+              return (
+                <button
+                  key={m.id}
+                  className="btn btn-ghost"
+                  style={{
+                    justifyContent: 'flex-start', textAlign: 'left',
+                    padding: '0.5rem 0.75rem', borderRadius: 8, gap: '0.5rem',
+                  }}
+                  onClick={() => onSelect({ id: m.id, name: m.full_name })}
+                >
+                  {idNumber !== '' && (
+                    <span className="badge badge-neutral" style={{ flexShrink: 0 }}>{idNumber}</span>
+                  )}
+                  <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{m.full_name}</span>
+                  {m.phone && (
+                    <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+                      {m.phone}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Say when the register is longer than the page, so a member who is
+              simply on page 2 is not read as a member who does not exist. */}
+          {total > members.length && (
+            <p className="form-hint" style={{ marginTop: '0.5rem' }}>
+              {members.length}/{total} · {t('pl_refine_search')}
+            </p>
+          )}
+        </>
       )}
     </div>
   );
@@ -332,7 +394,7 @@ export default function PledgesTab({
   onSelectMember,
   initialCampaign,
   campaigns = [],
-  role,
+  perms = {},
   fmtMoney,
   fmtDate,
   pctBar,
@@ -347,6 +409,8 @@ export default function PledgesTab({
   const [error,         setError]         = useState('');
   const [showSubscribe, setShowSubscribe] = useState(false);
   const [actionLoading, setActionLoading] = useState({}); // pledgeId → bool
+  const [editingId,     setEditingId]     = useState(null);
+  const [editDraft,     setEditDraft]     = useState('');
 
   // Campaign filter — pre-seeded from drillToPledges, user can change it
   const [filterCampaign, setFilterCampaign] = useState(initialCampaign?.id ?? '');
@@ -356,8 +420,16 @@ export default function PledgesTab({
     setFilterCampaign(initialCampaign?.id ?? '');
   }, [initialCampaign?.id]);
 
-  const canManage  = ['pastor', 'elder', 'group_leader'].includes(role);
-  const canApprove = ['pastor', 'elder'].includes(role);
+  /**
+   * Asked of the grant, never of a role name. page.jsx resolves these from
+   * the same MATRIX the controller consults, so a button can never appear
+   * for someone the endpoint will refuse — or stay hidden from someone it
+   * would allow.
+   */
+  const canManage  = Boolean(perms.canEditPledge);     // sadaka:write
+  const canApprove = Boolean(perms.canApprovePledge);  // sadaka:delete
+  const canRemove  = Boolean(perms.canDeletePledge);   // sadaka:delete
+  const isSelfOnly = Boolean(perms.isSelfOnly);        // a member reading their own
 
   const money = (n) => (fmtMoney ? fmtMoney(n) : Number(n).toLocaleString());
   const date  = (d) => (fmtDate  ? fmtDate(d)  : d);
@@ -380,13 +452,38 @@ export default function PledgesTab({
   useEffect(() => { load(); }, [load]);
 
   // ── Subscribe ───────────────────────────────────────────────────────────────
+  //
+  // addMemberPledge refuses a second row for the same member and campaign with
+  // 409 and the id of the one that exists. That is not a rare race here:
+  // migration 08 gave every numbered member a PLACEHOLDER row in the standing
+  // campaigns, so for those, Subscribe can only ever refuse — the real action
+  // is to set an amount on the row they already have.
+  //
+  // The modal filters those campaigns out of its list, so reaching this is
+  // either a stale list or a campaign subscribed from another screen. Either
+  // way, refusing with a red banner and leaving the user to find the card
+  // themselves is no answer: narrow to that campaign, open its pledge for
+  // editing, and say why.
   const handleSubscribe = async (campaignId, data) => {
-    await pledgeApi.addMemberPledge(campaignId, {
-      member_id:     selectedMember.id,
-      annual_amount: data.amount,
-      pledge_type:   data.pledge_type,
-      notes:         data.notes,
-    });
+    try {
+      await pledgeApi.addMemberPledge(campaignId, {
+        member_id:     selectedMember.id,
+        annual_amount: data.amount,
+        pledge_type:   data.pledge_type,
+        notes:         data.notes,
+      });
+    } catch (e) {
+      const existing = e?.response?.data?.existing_pledge_id;
+      if (e?.response?.status === 409 && existing) {
+        await load();
+        setFilterCampaign(String(campaignId));
+        setEditingId(existing);
+        setEditDraft('');
+        if (addToast) addToast(t('pl_already_subscribed_msg'), 'danger');
+        return;   // resolve, so the modal closes onto the card it means
+      }
+      throw e;    // anything else is the modal's to report
+    }
     await load();
   };
 
@@ -402,6 +499,49 @@ export default function PledgesTab({
     } finally {
       setActionLoading(prev => ({ ...prev, [pledgeId]: false }));
     }
+  };
+
+  // ── Edit the pledged amount (BSS-KKKT-2026-025) ─────────────────────────────
+  //
+  // This is the escape hatch the commitment design promises a member: they
+  // state an amount once on their profile, the field locks, and the hint
+  // says "contact Fedha na Mipango to change it". This is where that lands.
+  //
+  // The saved row is read back FROM THE SERVER rather than from what was
+  // typed: updateMemberPledge also clears is_placeholder and may canonicalise
+  // the figure, and a card showing the typed value would disagree with the
+  // database until the next reload.
+  const handleSaveAmount = async (pledgeId) => {
+    const digits = String(editDraft ?? '').replace(/[^0-9]/g, '');
+    if (digits === '') { setError(t('pl_err_invalid_amount')); return; }
+
+    setActionLoading(prev => ({ ...prev, [pledgeId]: true }));
+    setError('');
+    try {
+      await pledgeApi.updateMemberPledge(pledgeId, { annual_amount: Number(digits) });
+      setEditingId(null);
+      setEditDraft('');
+      await load();
+      if (addToast) addToast(t('pl_amount_saved'), 'success');
+    } catch (e) {
+      // 409 STAGED_AWAITING_AUTHORISATION: an import has a figure waiting on
+      // Fedha. The server's message already names the batch, so show it
+      // rather than a generic failure — the user needs to know WHICH batch
+      // to decide before this edit can go through.
+      setError(e?.message ?? e?.response?.data?.message ?? t('pl_err_action'));
+    } finally {
+      setActionLoading(prev => ({ ...prev, [pledgeId]: false }));
+    }
+  };
+
+  const startEdit = (pledge) => {
+    setError('');
+    setEditingId(pledge.pledge_id);
+    // A placeholder opens EMPTY, not at 0 — 0 is a stated pledge of nothing
+    // and pre-filling it would invite someone to save it by accident.
+    setEditDraft(
+      Number(pledge.is_placeholder) === 1 ? '' : String(pledge.annual_amount ?? '')
+    );
   };
 
   // ── Delete ──────────────────────────────────────────────────────────────────
@@ -426,30 +566,110 @@ export default function PledgesTab({
 
   const subscribedIds = pledges.map(p => p.campaign_id).filter(Boolean);
 
+  /**
+   * ── The toolbar (BSS-KKKT-2026-028) ──────────────────────────────────────
+   * Built here, above the early return, and rendered in BOTH branches. It
+   * used to be written inline inside the member-selected return only, which
+   * is what made this tab a dead end: the campaign selector it carries was
+   * unreachable until a member had been picked, and a member could not be
+   * picked until a campaign had been. See the note at the top of this file.
+   */
+  const toolbar = (
+    <div style={{
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      gap: '1rem', flexWrap: 'wrap', marginTop: '1.5rem',
+      padding: '0.75rem 1rem',
+      background: 'var(--surface-card)',
+      borderRadius: 10,
+      border: '1px solid var(--border-subtle)',
+    }}>
+      <div>
+        <p style={{ fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: '0.125rem' }}>
+          {selectedMember ? t('pl_viewing_member') : t('pl_no_member_selected')}
+        </p>
+
+        {selectedMember ? (
+          <>
+            <p className="card-title" style={{ fontSize: '1rem' }}>{selectedMember.name}</p>
+            <p className="form-hint" style={{ marginTop: '0.125rem' }}>
+              {visiblePledges.length}{' '}
+              {visiblePledges.length === 1 ? t('pl_subscription_one') : t('pl_subscription_many')}
+              {filterCampaign && campaigns.find(c => String(c.id) === String(filterCampaign)) && (
+                <> · {campaigns.find(c => String(c.id) === String(filterCampaign)).name}</>
+              )}
+            </p>
+          </>
+        ) : (
+          <p className="form-hint" style={{ marginTop: '0.125rem' }}>
+            {isSelfOnly ? t('pl_select_member') : t('pl_pick_member_hint')}
+          </p>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        {/* Campaign filter — narrows the cards below, and seeds the campaign
+            the Subscribe modal opens on. Present with or without a member. */}
+        {campaigns.length > 0 && (
+          <select
+            className="select"
+            style={{ width: 200 }}
+            value={filterCampaign}
+            onChange={e => setFilterCampaign(e.target.value)}
+            aria-label={t('pl_campaign')}
+          >
+            <option value="">{t('pl_all_campaigns')}</option>
+            {campaigns.map(c => (
+              <option key={c.id} value={c.id}>{c.name} ({c.pledge_year})</option>
+            ))}
+          </select>
+        )}
+
+        {/* Change member — only once there is one to change. */}
+        {selectedMember && canManage && (
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => onSelectMember(null)}
+          >
+            {t('pl_change_member')}
+          </button>
+        )}
+
+        {/* Subscribe — needs a member, since the pledge is theirs. */}
+        {selectedMember && canManage && (
+          <button onClick={() => setShowSubscribe(true)} className="btn btn-primary btn-sm">
+            <PlusIcon />
+            {t('pl_subscribe_title')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
   // ── If no member selected: show picker (or empty state for 'member' role) ───
   if (!selectedMember) {
-    // 'member' role: page.jsx should wire selectedMember = logged-in user.
-    // If it doesn't, show a soft message rather than the picker.
-    if (role === 'member') {
+    // A self-only caller: page.jsx wires selectedMember to the logged-in
+    // user. If that has not landed yet, show a soft message rather than a
+    // member picker they have no business seeing.
+    if (isSelfOnly) {
       return (
-        <div className="empty-state">
-          <svg className="empty-state-icon" viewBox="0 0 40 40" fill="none">
-            <circle cx="20" cy="20" r="18" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M20 13v7M20 24v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          <p className="empty-state-body">{t('pl_select_member')}</p>
+        <div className="flex flex-col gap-6">
+          {toolbar}
+          <div className="empty-state">
+            <svg className="empty-state-icon" viewBox="0 0 40 40" fill="none">
+              <circle cx="20" cy="20" r="18" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M20 13v7M20 24v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <p className="empty-state-body">{t('pl_select_member')}</p>
+          </div>
         </div>
       );
     }
 
-    // For leaders / admins: show the member picker
+    // For leaders / admins: the toolbar, then the register search.
     return (
-      <div style={{ marginTop: '1.5rem' }}>
-        <MemberPicker
-          campaignId={filterCampaign || null}
-          onSelect={onSelectMember}
-          t={t}
-        />
+      <div className="flex flex-col gap-6">
+        {toolbar}
+        <MemberPicker onSelect={onSelectMember} t={t} />
       </div>
     );
   }
@@ -458,64 +678,7 @@ export default function PledgesTab({
   return (
     <div className="flex flex-col gap-6">
 
-      {/* ── Member context bar ───────────────────────────────────────────── */}
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        gap: '1rem', flexWrap: 'wrap', marginTop: '1.5rem',
-        padding: '0.75rem 1rem',
-        background: 'var(--surface-card)',
-        borderRadius: 10,
-        border: '1px solid var(--border-subtle)',
-      }}>
-        <div>
-          <p style={{ fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: '0.125rem' }}>
-            {t('pl_viewing_member')}
-          </p>
-          <p className="card-title" style={{ fontSize: '1rem' }}>{selectedMember.name}</p>
-          <p className="form-hint" style={{ marginTop: '0.125rem' }}>
-            {visiblePledges.length}{' '}
-            {visiblePledges.length === 1 ? t('pl_subscription_one') : t('pl_subscription_many')}
-            {filterCampaign && campaigns.find(c => String(c.id) === String(filterCampaign)) && (
-              <> · {campaigns.find(c => String(c.id) === String(filterCampaign)).name}</>
-            )}
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          {/* Campaign filter */}
-          {campaigns.length > 0 && (
-            <select
-              className="select"
-              style={{ width: 200 }}
-              value={filterCampaign}
-              onChange={e => setFilterCampaign(e.target.value)}
-            >
-              <option value="">{t('pl_all_campaigns')}</option>
-              {campaigns.map(c => (
-                <option key={c.id} value={c.id}>{c.name} ({c.pledge_year})</option>
-              ))}
-            </select>
-          )}
-
-          {/* Change member (leaders only) */}
-          {canManage && (
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => onSelectMember(null)}
-            >
-              {t('pl_change_member')}
-            </button>
-          )}
-
-          {/* Subscribe button */}
-          {canManage && (
-            <button onClick={() => setShowSubscribe(true)} className="btn btn-primary btn-sm">
-              <PlusIcon />
-              {t('pl_subscribe_title')}
-            </button>
-          )}
-        </div>
-      </div>
+      {toolbar}
 
       {/* ── Error banner ─────────────────────────────────────────────────── */}
       {error && <div className="banner banner-danger">{error}</div>}
@@ -557,6 +720,14 @@ const total = Number(pledge.annual_amount ?? 0);
         const busy       = !!actionLoading[pledge.pledge_id];
         const isPending  = pledge.pledge_status === 'pending';
         const isRejected = pledge.pledge_status === 'rejected';
+        const isEditing  = editingId === pledge.pledge_id;
+        const isPlaceholder = Number(pledge.is_placeholder) === 1;
+        // A figure waiting on Fedha. The server refuses an edit while this is
+        // set (409 STAGED_AWAITING_AUTHORISATION), so the button is hidden
+        // rather than offered and then rejected.
+        const staged = pledge.staged_amount === null || pledge.staged_amount === undefined
+          ? null
+          : Number(pledge.staged_amount);
 
         const borderColor = isPending
           ? 'var(--warning)'
@@ -590,14 +761,48 @@ const total = Number(pledge.annual_amount ?? 0);
                 <span>
                   {t('pl_paid')}: <strong style={{ color: 'var(--text-primary)' }}>{money(paid)}</strong>
                 </span>
-                <span>
-                  {t('pl_pledged')}: <strong style={{ color: 'var(--text-primary)' }}>{money(total)}</strong>
-                </span>
+                {isEditing ? (
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+                    <label className="form-label" style={{ margin: 0 }} htmlFor={`amt-${pledge.pledge_id}`}>
+                      {t('pl_pledged')}
+                    </label>
+                    <input
+                      id={`amt-${pledge.pledge_id}`}
+                      className="input"
+                      style={{ width: 130, textAlign: 'right' }}
+                      value={editDraft === '' ? '' : money(editDraft)}
+                      onChange={e => setEditDraft(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter')  handleSaveAmount(pledge.pledge_id);
+                        if (e.key === 'Escape') { setEditingId(null); setEditDraft(''); }
+                      }}
+                      inputMode="numeric"
+                      autoFocus
+                      autoComplete="off"
+                    />
+                  </span>
+                ) : (
+                  <span>
+                    {t('pl_pledged')}:{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {/* ⚠ A placeholder is NOT a pledge of zero. getMemberPledges
+                          keeps these rows on purpose so a member can see they are
+                          subscribed with no amount set; printing money(0) here told
+                          them they had pledged nothing. */}
+                      {isPlaceholder ? t('pl_no_amount_set') : money(total)}
+                    </strong>
+                  </span>
+                )}
               </div>
               <ProgressBar pct={pct} />
               <p className="form-hint" style={{ marginTop: 0 }}>
-                {Math.round(pct)}% {t('pl_fulfilled')}
+                {isPlaceholder ? t('pl_no_amount_hint') : `${Math.round(pct)}% ${t('pl_fulfilled')}`}
               </p>
+              {staged !== null && (
+                <p className="form-hint" style={{ marginTop: 0, color: 'var(--warning)' }}>
+                  {t('pl_staged_notice')}: <strong>{money(staged)}</strong>
+                </p>
+              )}
             </div>
 
             {/* Meta */}
@@ -633,6 +838,37 @@ const total = Number(pledge.annual_amount ?? 0);
                 </button>
               )}
 
+              {canManage && !isPending && (
+                isEditing ? (
+                  <span style={{ display: 'flex', gap: '0.5rem', marginLeft: 'auto' }}>
+                    <button
+                      onClick={() => { setEditingId(null); setEditDraft(''); }}
+                      className="btn btn-ghost btn-sm"
+                    >
+                      {t('cancel')}
+                    </button>
+                    <button
+                      onClick={() => handleSaveAmount(pledge.pledge_id)}
+                      className="btn btn-primary btn-sm"
+                    >
+                      {t('save')}
+                    </button>
+                  </span>
+                ) : staged !== null ? (
+                  <span className="form-hint" style={{ marginLeft: 'auto' }}>
+                    {t('pl_edit_blocked')}
+                  </span>
+                ) : (
+                  <button
+                    onClick={() => startEdit(pledge)}
+                    className="btn btn-secondary btn-sm"
+                    style={{ marginLeft: 'auto' }}
+                  >
+                    {isPlaceholder ? t('pl_set_amount') : t('pl_edit_amount')}
+                  </button>
+                )
+              )}
+
               {canApprove && isPending && (
                 <div className="flex items-center gap-2 ml-auto">
                   <button
@@ -651,10 +887,10 @@ const total = Number(pledge.annual_amount ?? 0);
                 </div>
               )}
 
-              {canManage && !isPending && (
+              {canRemove && !isPending && (
                 <button
                   onClick={() => handleDelete(pledge.pledge_id)}
-                  className="btn btn-ghost btn-sm ml-auto"
+                  className="btn btn-ghost btn-sm"
                   style={{ color: 'var(--danger)' }}
                 >
                   {t('pl_remove')}

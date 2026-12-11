@@ -16,6 +16,7 @@ const {
   memberView,
   memberColumns,
   serializeGrant,
+  isSuperAdmin,
 } = require('../config/permissions');
 const ahadi = require('../config/ahadiNumber');
 // Issuing a pledge number subscribes the member to every church-wide
@@ -25,6 +26,10 @@ const { enrolMember, enrolMembers } = require('../services/pledgeEnrolment');
 // A MySQL DATE column refuses an ISO timestamp and fails the whole
 // statement. See config/dateOnly.js — the same fix as userController.
 const { normaliseDates, invalidDateResponse } = require('../config/dateOnly');
+// Additional roles beyond users.role — BSS-KKKT-2026-027. Fail-closed: a
+// read that fails returns [], so the caller keeps their primary role and
+// login is never taken down by it.
+const { listExtraRoles, addRole } = require('../services/userRoles');
 
 /**
  * ── BSS-KKKT-2026-003 ──────────────────────────────────────────────────────
@@ -41,6 +46,12 @@ const generateToken = (user) => jwt.sign(
     role:       user.role,
     name:       user.full_name,
     department: user.department ?? null,
+    // BSS-KKKT-2026-027. Additional roles, [{ role, department }, ...].
+    // The PRIMARY role above is unaffected and still stands alone; this is
+    // what makes the Mweka Hazina who is also a Mzee wa Kanisa work.
+    // Empty for anyone with one role, which is nearly everybody, so the
+    // token does not grow for them.
+    roles:      Array.isArray(user.roles) ? user.roles : [],
     groupId:    user.group_id,
   },
   process.env.JWT_SECRET,
@@ -66,7 +77,12 @@ function resolveAssignedRole(caller, wantedRole, wantedDepartment) {
     return { error: `Invalid role. Allowed: ${ROLE_LIST.join(', ')}` };
   }
 
-  if (wantedRole !== ROLES.MEMBER && caller.role !== ROLES.SUPER_ADMIN) {
+  // BSS-KKKT-2026-027: isSuperAdmin() asks EVERY role the caller holds.
+  // `req.user.role === ROLES.SUPER_ADMIN` reads the PRIMARY role only, so it
+  // refused a Katibu who holds super_admin as a second role — and those are
+  // exactly the checks that guard granting power, where a wrong no is as bad
+  // as a wrong yes.
+  if (wantedRole !== ROLES.MEMBER && !isSuperAdmin(caller)) {
     return {
       error: 'Only a Super Admin may assign a role other than member. ' +
              'Create the account as a member, then change the role from the members screen.',
@@ -424,6 +440,11 @@ exports.adminCreateUser = async (req, res, next) => {
       // ── Relations ────────────────────────────────────────
       dependants  = [],
       ministries  = [],
+
+      // ── Additional roles (BSS-KKKT-2026-027) ─────────────
+      // [{ role, department }]. The PRIMARY role is `role` above; these are
+      // the others, written to user_roles once the member exists.
+      extra_roles = [],
     } = reqBody;   // normalised above — dates are YYYY-MM-DD, not timestamps
 
     // ── Role assignment gate ──────────────────────────────────
@@ -636,6 +657,38 @@ exports.adminCreateUser = async (req, res, next) => {
     // ── Ministries ────────────────────────────────────────────
     await syncMinistries(newUserId, ministries);
 
+    // ── Additional roles (BSS-KKKT-2026-027) ──────────────────
+    // AFTER the insert, because they are rows in user_roles pointing at a
+    // member who has to exist first.
+    //
+    // ⚠ Same gate as the primary role: only a super_admin may hand out
+    // anything. resolveAssignedRole() already refused a registry admin who
+    // tried to set `role`, and without this they could simply have passed the
+    // same value in extra_roles instead — the second lock on the same door.
+    //
+    // A refused entry does NOT undo the member. They are created with their
+    // primary role and the refusals are reported, because the alternative is
+    // losing a complete member record over a role that can be added in one
+    // click afterwards.
+    const roleResults = [];
+    const wantedExtra = Array.isArray(extra_roles) ? extra_roles.slice(0, 10) : [];
+    if (wantedExtra.length && !isSuperAdmin(req.user)) {
+      roleResults.push({
+        outcome: 'refused',
+        reason: 'Only a Super Admin may assign additional roles.',
+      });
+    } else {
+      for (const entry of wantedExtra) {
+        if (!entry || !entry.role) continue;
+        const outcome = await addRole(
+          newUserId, entry.role, entry.department ?? null, req.user.id
+        );
+        roleResults.push(outcome.ok
+          ? { outcome: 'added', role: entry.role, department: entry.department ?? null }
+          : { outcome: 'refused', role: entry.role, reason: outcome.reason });
+      }
+    }
+
     // ── Church-wide campaigns (BSS-KKKT-2026-010) ──────────────
     // A member created WITH a pledge number is subscribed at once. Created
     // without one, they join the moment Fedha issues it — see updateUser.
@@ -667,6 +720,8 @@ exports.adminCreateUser = async (req, res, next) => {
       userId:            newUserId,
       ahadi_number:      ahadiCanon,
       ...(ahadiCanon ? { enrolled_campaigns: enrolled } : {}),
+      // Per-entry, so a refused role is visible rather than quietly dropped.
+      ...(roleResults.length ? { extra_roles: roleResults } : {}),
       temporaryPassword: isGenerated ? rawPassword : undefined,
     });
   } catch (err) {
@@ -980,6 +1035,12 @@ exports.login = async (req, res, next) => {
 
     await db.execute('UPDATE users SET last_login = NOW() WHERE id = ?', [user.id]);
 
+    // Loaded here, not in generateToken, because minting a token is sync and
+    // this is a query. Anyone signed in before this deploy carries a token
+    // with no `roles` — they resolve to their primary role until they sign
+    // in again, which is the old behaviour rather than a lockout.
+    user.roles = await listExtraRoles(user.id);
+
     const token = generateToken(user);
 
     const { password: _, ...safeUser } = user;
@@ -1109,12 +1170,20 @@ exports.me = async (req, res, next) => {
     // client never carries a second copy of the matrix that can drift out of
     // step with this one. It decides what to draw; the server still re-checks
     // every request.
+    // BSS-KKKT-2026-027. The extra roles come from the TABLE, not from the
+    // token: a role granted since the caller signed in should appear on the
+    // identity strip straight away. It does not widen their ACCESS — that
+    // still comes from the token's own `roles` through serializeGrant, and
+    // widens only when they sign in again.
+    const extraRoles = await listExtraRoles(req.user.id);
+
     res.json({
       success: true,
-      user: rows[0],
+      user: { ...rows[0], extra_roles: extraRoles },
       access: {
         role:       rows[0].role,
         department: rows[0].department || null,
+        extraRoles,
         ...serializeGrant(req.user),
       },
     });

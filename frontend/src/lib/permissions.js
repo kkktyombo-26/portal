@@ -88,6 +88,35 @@ export function roleLabel(user, lang = 'en', fallback = null) {
   return dept ? `${role} — ${dept}` : role;
 }
 
+/**
+ * Every role a person holds, as one line: "Mweka Hazina · Mzee wa Kanisa".
+ * Ref: BSS-KKKT-2026-027
+ *
+ * Use this wherever an identity is shown. roleLabel() above names the
+ * PRIMARY role only, and for someone the parish has deliberately given two,
+ * showing one of them is showing half the truth — the Mweka Hazina who is
+ * also a Mzee wa Kanisa should not have to wonder why he can see the
+ * clearance screen.
+ *
+ * `extra` is the additional-roles array from GET /api/auth/me.
+ */
+export function allRoleLabels(user, extra = [], lang = 'en') {
+  const seen = new Set();
+  const out  = [];
+  const push = (role, department) => {
+    const key = `${role}:${department || ''}`;
+    if (!role || seen.has(key)) return;
+    seen.add(key);
+    out.push(roleLabel({ role, department }, lang));
+  };
+  push(user?.role, user?.department);
+  for (const r of Array.isArray(extra) ? extra : []) {
+    if (typeof r === 'string') push(r, null);
+    else push(r?.role, r?.department);
+  }
+  return out.filter(Boolean);
+}
+
 const LEVELS = ['none', 'read', 'write', 'full'];
 const RANK = LEVELS.reduce((a, l, i) => { a[l] = i; return a; }, {});
 
@@ -219,7 +248,22 @@ export function createAccess(grant) {
      * For anything that is about reaching people rather than granting power,
      * use canManageOthers or can(module, action) instead.
      */
-    isSuperAdmin: g.role === 'super_admin',
+    // ⚠ Taken from the SERVER'S answer, not re-derived here
+    // (BSS-KKKT-2026-027). `g.role === 'super_admin'` reads the primary role
+    // only, so a Katibu who holds super_admin as a second role rendered
+    // without the controls the server would in fact have allowed them —
+    // the UI and the API disagreeing, which is the whole thing this file
+    // exists to prevent. The fallback keeps a pre-027 server working.
+    isSuperAdmin: typeof g.isSuperAdmin === 'boolean'
+      ? g.isSuperAdmin
+      : (g.keys ? g.keys.includes('super_admin') : g.role === 'super_admin'),
+
+    /** Every permission key held, primary first. */
+    keys:   Array.isArray(g.keys)   ? g.keys   : (g.key ? [g.key] : []),
+    /** Their labels, for an identity strip that must not pick one of two truths. */
+    labels: Array.isArray(g.labels) ? g.labels : (g.label ? [g.label] : []),
+    /** True when the parish has given this person more than one role. */
+    hasManyRoles: Array.isArray(g.keys) && g.keys.length > 1,
 
     level,
     can,
@@ -232,5 +276,3 @@ export function createAccess(grant) {
 }
 
 export const DENY_ALL_ACCESS = createAccess(null);
-
-

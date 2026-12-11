@@ -42,13 +42,24 @@
  * Row scoping for members stays in pledgeController — it is the only layer
  * that knows which pledge belongs to whom.
  *
- * ⚠ pledgeController STILL NEEDS A PASS. Its per-role field restrictions
- * in updateMemberPledge reference 'pastor', 'elder' and 'group_leader'.
- * 'pastor' no longer exists as a role value (migration 003), and the other
- * two now hold no sadaka grant at all. The replacement should be:
- *     can(req.user, MODULES.SADAKA, 'write')  → all fields incl. status
- *     member, own pledge, status 'pending'    → annual_amount, notes
- * There is no middle tier any more.
+ * ✅ RESOLVED. updateMemberPledge no longer names retired roles; it asks
+ * canViewSadaka / canManageSadaka / canDeleteSadaka and scopes rows with
+ * sadakaScope(). The tiers it now applies are:
+ *     sadaka:write   → amount, pledge_number, signed_date, is_fulfilled
+ *     sadaka:delete  → status as well (approve / reject)
+ *     member         → amount and notes, own pledge, while status='pending'
+ *
+ * ⚠ In practice no member reaches that last branch any more. Enrolment
+ * leaves a member's row at status='active' — the SUBSCRIPTION is live, and
+ * whether an amount has been stated is carried by is_placeholder — so the
+ * `status !== 'pending'` guard refuses them. That is intended: a member
+ * states their amount once through PUT /api/pledges/my-commitments, and
+ * after that only the office may change it. See the warning in
+ * controllers/pledgeCommitmentController.js for why the figure locks.
+ *
+ * ⚠ An edit is REFUSED with 409 STAGED_AWAITING_AUTHORISATION while the
+ * pledge carries a staged_amount, so a direct edit cannot be silently undone
+ * later by whoever approves the import batch. BSS-KKKT-2026-025.
  *
  * Mount in app.js / server.js:
  *   const pledgeRoutes = require('./routes/pledgeRoutes');
@@ -525,10 +536,14 @@ router.put(
   canReadSadaka,
   [
     param('pledgeId').isInt({ min: 1 }),
+    // min 0, not 1: a manager may correct a mis-keyed pledge down to zero,
+    // which under the enrolment model is a STATED amount of nothing rather
+    // than an absent one. The controller applies the real floor per role —
+    // members still cannot go below 1. BSS-KKKT-2026-025.
     body('annual_amount')
       .optional()
-      .isFloat({ min: 1 })
-      .withMessage('annual_amount must be greater than 0'),
+      .isFloat({ min: 0 })
+      .withMessage('annual_amount must be 0 or more'),
     body('pledge_number')
       .optional({ nullable: true })
       .isString(),

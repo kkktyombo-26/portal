@@ -63,6 +63,7 @@ const {
   can,
   memberView,
   memberColumns,
+  isSuperAdmin,
 } = require('../config/permissions');
 
 const GROUP_JOIN = 'FROM users u LEFT JOIN `groups` g ON u.group_id = g.id';
@@ -180,7 +181,12 @@ const createMember = async (req, res, next) => {
     if (role !== undefined && role !== null && role !== '') {
       if (!ALLOWED.role.has(role))
         return res.status(400).json({ success: false, message: `Invalid role. Allowed: ${ROLE_LIST.join(', ')}` });
-      if (role !== ROLES.MEMBER && req.user.role !== ROLES.SUPER_ADMIN)
+      // BSS-KKKT-2026-027: isSuperAdmin() asks EVERY role the caller holds.
+      // `req.user.role === ROLES.SUPER_ADMIN` reads the PRIMARY role only, so it
+      // refused a Katibu who holds super_admin as a second role — and those are
+      // exactly the checks that guard granting power, where a wrong no is as bad
+      // as a wrong yes.
+      if (role !== ROLES.MEMBER && !isSuperAdmin(req.user))
         return denied(res, 'Only a Super Admin may assign a role other than member');
       if (role === ROLES.ADMIN) {
         if (!department || !ALLOWED.department.has(department))
@@ -263,7 +269,7 @@ const updateMember = async (req, res, next) => {
     const view            = memberView(req.user);
     const canWriteProfile = view.canWrite;
     const isAdministrative =
-      req.user.role === ROLES.SUPER_ADMIN || can(req.user, MODULES.TEHAMA, 'manage');
+      isSuperAdmin(req.user) || can(req.user, MODULES.TEHAMA, 'manage');
 
     if (!canWriteProfile && !isAdministrative) return denied(res);
 
@@ -295,7 +301,7 @@ const updateMember = async (req, res, next) => {
 
     // Role and department: super_admin only, and validated.
     if (body.role !== undefined || body.department !== undefined) {
-      if (req.user.role !== ROLES.SUPER_ADMIN)
+      if (!isSuperAdmin(req.user))
         return denied(res, 'Only a Super Admin can change roles');
 
       if (body.role !== undefined && !ALLOWED.role.has(body.role))
@@ -345,7 +351,7 @@ const updateMember = async (req, res, next) => {
 // one before this surprises somebody.
 const deleteMember = async (req, res, next) => {
   try {
-    if (req.user.role !== ROLES.SUPER_ADMIN) return denied(res);
+    if (!isSuperAdmin(req.user)) return denied(res);
 
     const targetId = parseInt(req.params.id, 10);
     if (Number.isNaN(targetId))

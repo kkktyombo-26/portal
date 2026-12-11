@@ -727,6 +727,44 @@ exports.updateMemberPledge = async (req, res, next) => {
 
     const { annual_amount, pledge_number, signed_date, is_fulfilled, notes, status } = req.body;
 
+    /**
+     * ── BSS-KKKT-2026-025: an edit must not race an import ──────────────────
+     *
+     * staged_amount holds a figure waiting for Fedha na Mipango to authorise
+     * it. Writing annual_amount over a pledge in that state leaves BOTH
+     * values on the row, and whoever approves the batch later copies the
+     * staged figure over the edit — silently undoing it, possibly weeks on.
+     *
+     * The Treasurer and the Accountant hold sadaka:write and can reach this
+     * endpoint, but only admin:fedha can authorise an import, so without this
+     * check one of them could quietly empty the other's queue.
+     *
+     * Refusing is the honest answer: decide the staged figure first, then
+     * edit. The alternative — clearing staged_amount here — discards a
+     * financial figure somebody entered, with nothing to show it ever
+     * existed.
+     */
+    // `!= null`, loosely, on purpose: it catches null AND undefined. Strict
+    // !== null fires on undefined too, so a row read by a query that does not
+    // select staged_amount — or one read before migration 07 adds the column —
+    // would refuse EVERY edit with a message about an import that does not
+    // exist. Only an actual staged figure should block.
+    if (annual_amount !== undefined && pledge.staged_amount != null) {
+      return res.status(409).json({
+        success: false,
+        code: 'STAGED_AWAITING_AUTHORISATION',
+        message:
+          'Ahadi hii ina kiasi kinachosubiri idhini' +
+          (pledge.import_batch ? ` (${pledge.import_batch})` : '') +
+          '. Amua kuhusu kiasi hicho kwanza, kisha ubadilishe. ' +
+          '/ This pledge has an amount awaiting authorisation' +
+          (pledge.import_batch ? ` (${pledge.import_batch})` : '') +
+          '. Decide on it first, then edit.',
+        staged_amount: Number(pledge.staged_amount),
+        import_batch:  pledge.import_batch ?? null,
+      });
+    }
+
     // Validate status transition (senior admins only)
     const VALID_STATUSES = ['pending', 'active', 'rejected'];
     if (status !== undefined) {
@@ -745,10 +783,53 @@ exports.updateMemberPledge = async (req, res, next) => {
 
     // Members can only change amount and notes
     if (annual_amount !== undefined) {
-      if (Number(annual_amount) <= 0) {
-        return res.status(400).json({ success: false, message: 'annual_amount must be greater than 0.' });
+      const amount = Number(annual_amount);
+
+      // ⚠ A manager may set 0; a member may not.
+      //
+      // Under the enrolment model 0 is a real answer — "stated, and the
+      // amount is nothing" — as distinct from a placeholder, which means
+      // nobody has spoken. Fedha correcting a mis-keyed pledge down to zero
+      // is a legitimate correction, and refusing it would leave them
+      // rejecting the whole row instead. A member reaching this path is
+      // editing their own unreviewed pledge, where 0 is a mistake.
+      const floor = isMember ? 1 : 0;
+      if (!Number.isFinite(amount) || amount < floor) {
+        return res.status(400).json({
+          success: false,
+          message: isMember
+            ? 'annual_amount must be greater than 0.'
+            : 'annual_amount must be a number of 0 or more.',
+        });
       }
-      fields.push('annual_amount = ?'); params.push(Number(annual_amount));
+      fields.push('annual_amount = ?'); params.push(amount);
+
+      /**
+       * ── BSS-KKKT-2026-025: state the amount, do not just write it ────────
+       *
+       * is_placeholder = 1 means NOBODY HAS STATED AN AMOUNT. Writing
+       * annual_amount while leaving that flag set produced a row that
+       * contradicted itself, and the contradiction had teeth:
+       *
+       *   1. Fedha corrects a member's pledge to 500,000.
+       *   2. is_placeholder stays 1, so the member's profile still shows the
+       *      campaign as open with an empty box.
+       *   3. The member types 50,000 and saves. putMyCommitments accepts it,
+       *      because its guard is `is_placeholder = 1 AND staged_amount IS
+       *      NULL` — which is still true.
+       *   4. Fedha's figure is gone, and nothing recorded that it was there.
+       *
+       * An amount entered by the office IS a stated amount, so say so. That
+       * closes step 3: the member's field locks and reads "Committed.
+       * Contact Fedha na Mipango to change it."
+       *
+       * rejection_reason is cleared with it — a reason attached to a figure
+       * that has since been replaced is just a stale accusation on the row.
+       */
+      if (!isMember) {
+        fields.push('is_placeholder = 0');
+        fields.push('rejection_reason = NULL');
+      }
     }
     if (notes !== undefined) { fields.push('notes = ?'); params.push(notes || null); }
 

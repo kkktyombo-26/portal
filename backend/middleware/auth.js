@@ -5,6 +5,7 @@ const {
   LEGACY_ROLES,
   resolveLegacyRole,
   permissionKey,
+  permissionKeys,
   allKeys,
 } = require('../config/permissions');
 
@@ -49,6 +50,12 @@ function normaliseUser(decoded) {
   // Absent in tokens issued before 003. Normalised to null so callers can
   // test it without worrying about undefined.
   user.department = user.department ?? null;
+
+  // BSS-KKKT-2026-027. Additional roles. Absent in every token minted before
+  // that change, so it is normalised to an empty array — such a caller
+  // resolves to their primary role alone, which is what they had before.
+  // Never undefined, so permissionKeys() can read it without a guard.
+  user.roles = Array.isArray(user.roles) ? user.roles : [];
 
   // Tokens minted before 003 carry retired role names. Translating here
   // means a signed-in pastor is not locked out mid-session.
@@ -136,12 +143,20 @@ const authorize = (...roles) => {
       return res.status(401).json({ success: false, message: 'Access denied. No token provided.' });
     }
 
+    // ⚠ Checked against EVERY role held, not just the primary
+    // (BSS-KKKT-2026-027). authorize('admin:fedha') has to admit someone who
+    // holds Fedha as their second role, or a multi-role account would be
+    // refused the very routes the parish gave them the role for.
+    const keys = permissionKeys(req.user);
+
     // A bare role name matches any department of that role...
     if (allowed.has(req.user.role)) return next();
+    if ((req.user.roles || []).some(r => allowed.has(typeof r === 'string' ? r : r && r.role))) {
+      return next();
+    }
 
     // ...while a department key matches only that department.
-    const key = permissionKey(req.user);
-    if (key && allowed.has(key)) return next();
+    if (keys.some(k => allowed.has(k))) return next();
 
     // An admin whose token predates 003 has no department, so it resolves to
     // null and is denied. Say why, rather than leaving it as a bare 403.

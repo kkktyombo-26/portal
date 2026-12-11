@@ -106,6 +106,33 @@ const EMPTY_FORM = {
 
 const EMPTY_DEPENDANT = { full_name: '', date_of_birth: '', relationship: '' };
 
+/**
+ * Additional roles (BSS-KKKT-2026-027).
+ *
+ * `role` + `department` on step 0 is the PRIMARY role. These are the others:
+ * the Mweka Hazina who is also a Mzee wa Kanisa, the Katibu Msaidizi who also
+ * runs a jumuiya. They are written to user_roles after the member exists.
+ */
+const EMPTY_EXTRA_ROLE = { role: '', department: '' };
+
+/**
+ * Mirrors canCombine() in config/permissions.js.
+ *
+ * ⚠ A COURTESY, NOT A RULE. The server refuses the same combination and is
+ * the only thing that decides; this exists so the person assigning roles is
+ * told at the point of choosing rather than after pressing Add.
+ * If the two ever disagree, the server wins and this is the one to fix.
+ */
+function combinationProblem(roles) {
+  const held = roles.filter(Boolean);
+  if (held.length > 1 && held.includes('auditor')) {
+    return 'The Auditor role cannot be combined with another role — an ' +
+           'auditor reviews the work of others and must not also be able to ' +
+           'change it.';
+  }
+  return null;
+}
+
 const WIZARD_STEPS = [
   { short: 'Account',    label: 'Account basics',      icon: ICONS.user },
   { short: 'Personal',   label: 'Personal details',    icon: ICONS.user },
@@ -519,6 +546,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
   const [step, setStep]             = useState(0);
   const [form, setForm]             = useState(EMPTY_FORM);
   const [dependants, setDependants] = useState([]);
+  const [extraRoles, setExtraRoles] = useState([]);
   const [errors, setErrors]         = useState({});
   const [saving, setSaving]         = useState(false);
   const [showPw, setShowPw]         = useState(false);
@@ -557,6 +585,32 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
         e.role = 'Only a Super Admin may assign a role other than member.';
       if (form.role === 'admin' && !form.department)
         e.department = "Role 'admin' requires a department.";
+
+      // ── Additional roles ──────────────────────────────────────────────
+      const filled = extraRoles.filter(r => r.role);
+      if (filled.length && !canAssignRoles) {
+        e.extra_roles = 'Only a Super Admin may assign additional roles.';
+      } else if (filled.length) {
+        if (filled.some(r => r.role === 'admin' && !r.department)) {
+          e.extra_roles = "An additional 'admin' role needs a department.";
+        } else {
+          // A duplicate is not an error the server would reject loudly — it
+          // answers ALREADY_HELD and moves on — but silently accepting the
+          // same role twice on the form makes it look as though two were
+          // added. Key on role + department: admin:fedha and admin:katibu
+          // are genuinely two.
+          const keys = filled.map(r => `${r.role}:${r.department || ''}`);
+          const primary = `${form.role}:${form.role === 'admin' ? form.department : ''}`;
+          if (new Set(keys).size !== keys.length) {
+            e.extra_roles = 'The same role is listed twice.';
+          } else if (keys.includes(primary)) {
+            e.extra_roles = 'That is already the main role above.';
+          } else {
+            const problem = combinationProblem([form.role, ...filled.map(r => r.role)]);
+            if (problem) e.extra_roles = problem;
+          }
+        }
+      }
     }
     if (s === 7) {
       if (!form.autoPassword && form.password.length < 6)
@@ -579,6 +633,14 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
   const updateDependant = (i, k, v) => setDependants(d =>
     d.map((dep, idx) => idx === i ? { ...dep, [k]: v } : dep)
   );
+
+  const addExtraRole    = ()        => setExtraRoles(r => [...r, { ...EMPTY_EXTRA_ROLE }]);
+  const removeExtraRole = (i)       => setExtraRoles(r => r.filter((_, idx) => idx !== i));
+  const updateExtraRole = (i, k, v) => setExtraRoles(r => r.map((row, idx) =>
+    // Switching away from 'admin' drops the department with it, so a stale
+    // value cannot ride along on a role that has no departments.
+    idx === i ? { ...row, [k]: v, ...(k === 'role' && v !== 'admin' ? { department: '' } : {}) } : row
+  ));
 
   // ── Final submit ──────────────────────────────────────────────────────────
   const handleSingleSubmit = async () => {
@@ -615,6 +677,18 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
             relationship:   relationship   || undefined,
           })),
         password: form.autoPassword ? undefined : form.password,
+        // Only sent when there is something to send, so an ordinary
+        // single-role creation posts exactly what it posted before.
+        ...(extraRoles.some(r => r.role)
+          ? {
+              extra_roles: extraRoles
+                .filter(r => r.role)
+                .map(r => ({
+                  role: r.role,
+                  department: r.role === 'admin' ? r.department : undefined,
+                })),
+            }
+          : {}),
       };
       const res  = await authApi.adminCreate(payload);
       const data = res.data;
@@ -736,7 +810,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
           <div className="flex gap-2">
             <button
-              onClick={() => { setForm(EMPTY_FORM); setDependants([]); setResult(null); setStep(0); }}
+              onClick={() => { setForm(EMPTY_FORM); setDependants([]); setExtraRoles([]); setResult(null); setStep(0); }}
               className="btn btn-secondary flex-1">
               Add another
             </button>
@@ -898,6 +972,84 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                       hint="Only a Super Admin may assign another role. Create the account, then change the role from the members screen.">
                       <TextInput value="Member" disabled readOnly />
                     </Field>
+                  )}
+
+                  {/* ── Additional roles (BSS-KKKT-2026-027) ──────────────
+                      One person is often two things here: the Mweka Hazina
+                      who is also a Mzee wa Kanisa, the Katibu Msaidizi who
+                      also runs a jumuiya. The role above is the PRIMARY one —
+                      what the identity strip shows; these are added on top
+                      and the permission matrix unions them. */}
+                  {canAssignRoles && (
+                    <>
+                      <div className="divider" />
+                      <SectionLabel>Additional roles</SectionLabel>
+
+                      {extraRoles.length === 0 ? (
+                        <div className="flex items-center justify-between gap-3 flex-wrap">
+                          <p className="form-hint" style={{ margin: 0 }}>
+                            Most members hold one role. Add another only when this
+                            person genuinely does both jobs.
+                          </p>
+                          <button type="button" onClick={addExtraRole} className="btn btn-secondary btn-sm">
+                            <Icon path={ICONS.plus} size={13} />
+                            Add a role
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {extraRoles.map((r, i) => (
+                            <div key={i} className="flex items-end gap-2">
+                              <Field label={i === 0 ? 'Role' : undefined} className="flex-1 mb-0">
+                                <SelectInput
+                                  value={r.role}
+                                  onChange={e => updateExtraRole(i, 'role', e.target.value)}
+                                >
+                                  <option value="">— Select —</option>
+                                  {roleOptions(lang)
+                                    /* 'member' is what everyone already is, so
+                                        offering it as an EXTRA role is noise. */
+                                    .filter(o => o.value !== 'member')
+                                    .map(o => (
+                                      <option key={o.value} value={o.value}>{o.label}</option>
+                                    ))}
+                                </SelectInput>
+                              </Field>
+
+                              {r.role === 'admin' && (
+                                <Field label={i === 0 ? 'Department' : undefined} className="flex-1 mb-0">
+                                  <SelectInput
+                                    value={r.department}
+                                    onChange={e => updateExtraRole(i, 'department', e.target.value)}
+                                  >
+                                    <option value="">— Select —</option>
+                                    {departmentOptions(lang).map(o => (
+                                      <option key={o.value} value={o.value}>{o.label}</option>
+                                    ))}
+                                  </SelectInput>
+                                </Field>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => removeExtraRole(i)}
+                                className="btn btn-ghost btn-icon btn-sm text-[var(--text-disabled)] hover:text-[var(--danger)] mb-1"
+                                aria-label="Remove this role"
+                              >
+                                <Icon path={ICONS.trash} size={13} />
+                              </button>
+                            </div>
+                          ))}
+
+                          <button type="button" onClick={addExtraRole} className="btn btn-secondary btn-sm">
+                            <Icon path={ICONS.plus} size={13} />
+                            Add another role
+                          </button>
+                        </div>
+                      )}
+
+                      {errors.extra_roles && <p className="form-error">{errors.extra_roles}</p>}
+                    </>
                   )}
                 </>
               )}

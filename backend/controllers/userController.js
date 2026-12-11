@@ -67,6 +67,7 @@ const {
   can,
   memberView,
   memberColumns,
+  isSuperAdmin,
 } = require('../config/permissions');
 const ahadi = require('../config/ahadiNumber');
 // A MySQL DATE column refuses an ISO timestamp outright and takes the whole
@@ -336,7 +337,12 @@ exports.updateUser = async (req, res, next) => {
     }
 
     // ── Membership status — administrative, never self-service ──
-    if (can(req.user, MODULES.TEHAMA, 'manage') || req.user.role === ROLES.SUPER_ADMIN) {
+    // BSS-KKKT-2026-027: isSuperAdmin() asks EVERY role the caller holds.
+    // `req.user.role === ROLES.SUPER_ADMIN` reads the PRIMARY role only, so it
+    // refused a Katibu who holds super_admin as a second role — and those are
+    // exactly the checks that guard granting power, where a wrong no is as bad
+    // as a wrong yes.
+    if (can(req.user, MODULES.TEHAMA, 'manage') || isSuperAdmin(req.user)) {
       push(fields, params, 'is_active',     body.is_active);
       push(fields, params, 'member_status', body.member_status, ALLOWED.member_status);
       push(fields, params, 'group_id',      body.group_id);
@@ -346,7 +352,7 @@ exports.updateUser = async (req, res, next) => {
     // Deliberately not granted to admin:tehama: a role you can edit is a
     // role you can escalate, and ICT holding that key defeats the point of
     // separating Fedha from Milki in the first place.
-    if (req.user.role === ROLES.SUPER_ADMIN) {
+    if (isSuperAdmin(req.user)) {
       if (body.role !== undefined && !ALLOWED.role.has(body.role)) {
         return res.status(400).json({
           success: false,
@@ -428,7 +434,7 @@ exports.updateUser = async (req, res, next) => {
 
 exports.deleteUser = async (req, res, next) => {
   try {
-    if (req.user.role !== ROLES.SUPER_ADMIN) return denied(res);
+    if (!isSuperAdmin(req.user)) return denied(res);
 
     const targetId = parseInt(req.params.id, 10);
     if (Number.isNaN(targetId))
@@ -704,7 +710,7 @@ exports.changePassword = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Invalid user id.' });
 
     const isSelf  = callerId === targetId;
-    const isSuper = req.user.role === ROLES.SUPER_ADMIN;
+    const isSuper = isSuperAdmin(req.user);
 
     // Everyone may change their own password. Only a super_admin may reset
     // someone else's. The old route allowed 'pastor' and 'member' only,

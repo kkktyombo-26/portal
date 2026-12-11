@@ -1,66 +1,72 @@
 /**
- * migrate-member-profile-03.js
- * ────────────────────────────
- * Migration: role model expansion + department scoping
- * Ref: BSS-KKKT-2026-003
- * Follows: BSS-KKKT-2026-002 (migrate-member-profile-02.js)
+ * migrate-user-roles-14.js
+ * ────────────────────────
+ * Migration: a member may hold more than one role
+ * Ref: BSS-KKKT-2026-027
  *
- * Why this exists
- * ───────────────
- * The system had four roles (pastor, elder, group_leader, member). The
- * parish role spec needs eleven, plus a department for the four admin
- * committees, because `role = 'admin'` alone cannot distinguish a Milki
- * admin from a Fedha admin.
+ * WHY
+ * ───
+ * At KKKT DMP Yombo one person is routinely two things. The Mweka Hazina is
+ * also a Mzee wa Kanisa. The Katibu Msaidizi also runs a jumuiya. Until now
+ * users.role held exactly one value, so whoever assigned it had to choose
+ * which half of somebody's job the system would know about — and the other
+ * half simply did not work for them.
  *
- * Role mapping applied below:
- *   pastor        → super_admin     (Mchungaji, Katibu)
- *   elder         → elder           (unchanged)
- *   group_leader  → group_leader    (unchanged)
- *   member        → member          (unchanged)
+ * ⚠ WHAT THIS TABLE IS NOT
+ * ────────────────────────
+ * It does NOT hold the primary role. users.role and users.department stay
+ * exactly as they are: still single, still what the identity strip shows,
+ * still what every existing query reads. This table holds the ADDITIONAL
+ * roles and nothing else.
  *
- * New roles, assigned by hand afterwards (see the closing note):
- *   admin (+ department), mweka_hazina, mhasibu, auditor,
- *   muinjilisti, mtheolojia, parish_worker
+ * That split is deliberate, and the alternative is worse. Had the primary
+ * been copied in here as well, changing somebody's role on the members
+ * screen would update users.role and leave a stale row behind — and the
+ * resolver, which unions the two, would hand the person back the role they
+ * were just moved off. A demotion that silently does nothing is the kind of
+ * bug nobody finds until it matters.
  *
- * The enum change is done in three steps, not one. ALTER TABLE ... MODIFY
- * to the final ENUM while rows still read 'pastor' would coerce every
- * unmatched value to '' — silently stripping the pastor's own access.
- * So: widen to VARCHAR, remap, then narrow.
+ * So: the table starts EMPTY. Deploying this changes no one's access. Access
+ * changes only when somebody is deliberately given a second role.
  *
- * No AFTER clauses: a missing anchor column raises errno 1054, which is
- * not in the skip list, and would abort the run.
+ * ⚠ NEVER USE DOUBLE QUOTES FOR A SQL STRING HERE.
+ * The first cut wrote COMMENT "Only for role 'admin'..." with double quotes,
+ * because the text contained apostrophes. That is a valid string literal in
+ * default MySQL and a SYNTAX ERROR on this parish's server, which runs with
+ * ANSI_QUOTES in sql_mode — there a double quote is an IDENTIFIER quote, so
+ * the comment parsed as a column name and the whole CREATE TABLE failed with
+ * errno 1064. Single quotes mean the same thing under both modes. Write
+ * comments without apostrophes rather than switching quote style.
  *
- * Usage (run from project root):
- *   node backend/migrate-roles-03.js
+ * ⚠ department is NOT NULL DEFAULT '' on purpose.
+ * MySQL treats NULLs as distinct in a UNIQUE index, so with a nullable
+ * column (12, 'elder', NULL) could be inserted twice over and the key would
+ * not complain. The empty string makes the uniqueness real.
+ *
+ * Safe to run twice.
+ *
+ * Usage (from project root):
+ *   node backend/migrate-user-roles-14.js
+ *   node backend/migrate-user-roles-14.js --dry-run
  */
 
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const pool = require('../config/db');
+const { ROLE_LIST, DEPARTMENT_LIST } = require('../config/permissions');
 
-const ROLE_VALUES = [
-  'super_admin', 'admin', 'mweka_hazina', 'mhasibu', 'auditor',
-  'elder', 'group_leader', 'muinjilisti', 'mtheolojia',
-  'parish_worker', 'member',
-];
+const DRY_RUN = process.argv.includes('--dry-run');
 
-const DEPARTMENT_VALUES = ['milki', 'tehama', 'fedha', 'katibu'];
-
-const ROLE_ENUM = ROLE_VALUES.map(r => `'${r}'`).join(',');
-const DEPT_ENUM = DEPARTMENT_VALUES.map(d => `'${d}'`).join(',');
-
-// ── Helper: run a query and log result ──────────────────────────────────────
-async function run(label, sql, params = []) {
+async function run(label, sql) {
+  if (DRY_RUN) { console.log(`  · ${label} (dry run, not applied)`); return null; }
   try {
-    const [res] = await pool.query(sql, params);
-    const extra = res && res.affectedRows != null ? ` (${res.affectedRows} rows)` : '';
-    console.log(`  ✓ ${label}${extra}`);
+    const [res] = await pool.query(sql);
+    console.log(`  ✓ ${label}`);
     return res;
   } catch (err) {
-    // 1060 = Duplicate column, 1061 = Duplicate index — safe to skip
-    if ([1060, 1061].includes(err.errno)) {
-      console.log(`  ~ ${label} (already exists, skipped)`);
+    if ([1050, 1060, 1061, 1826].includes(err.errno)) {
+      console.log(`  ~ ${label} (already there, skipped)`);
       return null;
     }
     console.error(`  ✗ ${label}`);
@@ -69,173 +75,102 @@ async function run(label, sql, params = []) {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-
 async function main() {
   console.log('\n╔══════════════════════════════════════════════╗');
-  console.log('║  KKKT — Role Model Migration 03             ║');
-  console.log('║  Ref: BSS-KKKT-2026-003                     ║');
+  console.log('║  KKKT — Additional roles 14                 ║');
+  console.log('║  Ref: BSS-KKKT-2026-027                     ║');
   console.log('╚══════════════════════════════════════════════╝\n');
+  if (DRY_RUN) console.log('   DRY RUN — nothing will be written.\n');
 
   try {
+    console.log('── 1. Table');
 
-    // ── 0. Snapshot before touching anything ─────────────────
-    console.log('── 0. Current role distribution');
-
-    const [before] = await pool.query(`
-      SELECT role, COUNT(*) AS n FROM users GROUP BY role ORDER BY n DESC
+    await run('user_roles', `
+      CREATE TABLE IF NOT EXISTS user_roles (
+        id          INT AUTO_INCREMENT PRIMARY KEY,
+        user_id     INT         NOT NULL,
+        role        VARCHAR(32) NOT NULL
+                    COMMENT 'One of config/permissions ROLE_LIST',
+        department  VARCHAR(16) NOT NULL DEFAULT ''
+                    COMMENT 'Only for role admin. Empty string not NULL so UNIQUE works',
+        granted_by  INT         NULL,
+        created_at  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_user_role (user_id, role, department),
+        KEY idx_user_roles_user (user_id),
+        CONSTRAINT fk_user_roles_user
+          FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+        CONSTRAINT fk_user_roles_grantor
+          FOREIGN KEY (granted_by) REFERENCES users (id) ON DELETE SET NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        COMMENT='ADDITIONAL roles only. The primary stays on users.role.'
     `);
-    before.forEach(r =>
-      console.log(`     ${String(r.role ?? 'NULL').padEnd(16)} ${r.n}`)
-    );
-    if (before.length === 0) console.log('     (no rows)');
 
-    // Anything not in the known-old set would be coerced to '' by the
-    // narrowing step. Stop now rather than lose it.
-    const KNOWN_OLD = new Set([
-      'pastor', 'elder', 'group_leader', 'member', ...ROLE_VALUES,
-    ]);
-    const unknown = before
-      .map(r => r.role)
-      .filter(r => r != null && !KNOWN_OLD.has(r));
+    if (!DRY_RUN) {
+      console.log('\n── 2. Verify');
 
-    if (unknown.length) {
-      console.error(`\n❌  Unmapped role value(s): ${unknown.join(', ')}`);
-      console.error('    Add a mapping below before re-running, or these rows');
-      console.error('    would be blanked by the ENUM narrowing step.');
-      process.exit(1);
+      const [cols] = await pool.query(`
+        SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+          FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_roles'
+         ORDER BY ORDINAL_POSITION
+      `);
+      if (!cols.length) {
+        console.error('\n❌  user_roles was not created.');
+        process.exit(1);
+      }
+      cols.forEach(c => console.log(`  ✓ ${c.COLUMN_NAME.padEnd(12)} ${c.COLUMN_TYPE}` +
+        `${c.IS_NULLABLE === 'NO' ? ' NOT NULL' : ''}`));
+
+      const [[dept]] = await pool.query(`
+        SELECT IS_NULLABLE FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_roles'
+           AND COLUMN_NAME = 'department'
+      `);
+      if (dept.IS_NULLABLE === 'YES') {
+        console.log('\n⚠   department is NULLABLE. MySQL does not enforce UNIQUE across');
+        console.log('    NULLs, so the same role could be added to one member twice.');
+        console.log("    Fix: ALTER TABLE user_roles MODIFY department VARCHAR(16) NOT NULL DEFAULT '';");
+      }
+
+      const [[{ n: existing }]] = await pool.query('SELECT COUNT(*) AS n FROM user_roles');
+      console.log(`\n📋  ${existing} additional role assignment(s) on file`);
+      console.log('    The table is meant to be empty until somebody is deliberately');
+      console.log('    given a second role. Nobody\'s access changed by running this.');
+
+      // The primary roles, for orientation — these live on users and are NOT
+      // copied in here.
+      const [dist] = await pool.query(`
+        SELECT role, department, COUNT(*) AS n
+          FROM users GROUP BY role, department ORDER BY n DESC
+      `);
+      console.log('\n📋  Primary roles (users.role — unchanged by this migration):');
+      dist.forEach(r => {
+        const label = r.department ? `${r.role}:${r.department}` : r.role;
+        console.log(`   • ${label.padEnd(22)} ${r.n}`);
+      });
+
+      // An auditor cannot be combined with anything, so flag any that exist
+      // before somebody tries.
+      const [[{ n: auditors }]] = await pool.query(
+        "SELECT COUNT(*) AS n FROM users WHERE role = 'auditor'");
+      if (auditors > 0) {
+        console.log(`\n⚠   ${auditors} account(s) hold the Auditor role. A second role`);
+        console.log('    cannot be added to them — the independence is the point of');
+        console.log('    the role. See canCombine() in config/permissions.js.');
+      }
+
+      console.log(`\n    Roles that may be assigned:  ${ROLE_LIST.join(', ')}`);
+      console.log(`    Departments (role 'admin'):  ${DEPARTMENT_LIST.join(', ')}`);
     }
 
-    // ── 1. Widen role so the remap cannot be coerced ─────────
-    console.log('\n── 1. Widen role column');
-
-    await run('role → VARCHAR(32)', `
-      ALTER TABLE users MODIFY COLUMN role VARCHAR(32) NOT NULL DEFAULT 'member'
-    `);
-
-    // ── 2. Remap retired role names ──────────────────────────
-    console.log('\n── 2. Remap role values');
-
-    await run("pastor → super_admin", `
-      UPDATE users SET role = 'super_admin' WHERE role = 'pastor'
-    `);
-
-    // Defensive: a NULL or empty role would fail the NOT NULL narrowing.
-    await run("blank/NULL role → member", `
-      UPDATE users SET role = 'member'
-       WHERE role IS NULL OR role = ''
-    `);
-
-    // ── 3. Department column for admin scoping ───────────────
-    console.log('\n── 3. Department column');
-
-    await run('department column', `
-      ALTER TABLE users
-        ADD COLUMN department ENUM(${DEPT_ENUM}) NULL
-    `);
-
-    await run('index on (role, department)', `
-      ALTER TABLE users ADD INDEX idx_users_role_dept (role, department)
-    `);
-
-    // ── 4. ahadi_number — referenced by 002's verify, never created ───
-    console.log('\n── 4. ahadi_number column');
-
-    await run('ahadi_number column', `
-      ALTER TABLE users ADD COLUMN ahadi_number VARCHAR(32) NULL
-    `);
-
-    await run('unique index on ahadi_number', `
-      ALTER TABLE users ADD UNIQUE INDEX idx_users_ahadi (ahadi_number)
-    `);
-
-    // ── 5. Narrow role to the final ENUM ─────────────────────
-    console.log('\n── 5. Narrow role to final ENUM');
-
-    await run('role → ENUM(11 values)', `
-      ALTER TABLE users
-        MODIFY COLUMN role ENUM(${ROLE_ENUM}) NOT NULL DEFAULT 'member'
-    `);
-
-    // ── Verify ───────────────────────────────────────────────
-    console.log('\n── Verifying...');
-
-    const [cols] = await pool.query(`
-      SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
-      FROM information_schema.COLUMNS
-      WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME = 'users'
-        AND COLUMN_NAME IN ('role', 'department', 'ahadi_number', 'group_id')
-      ORDER BY FIELD(COLUMN_NAME, 'role', 'department', 'ahadi_number', 'group_id')
-    `);
-
-    console.log(`\n📋  Role columns:`);
-    cols.forEach(c =>
-      console.log(`   • ${c.COLUMN_NAME.padEnd(14)} ${c.COLUMN_TYPE}`)
-    );
-
-    const [after] = await pool.query(`
-      SELECT role, department, COUNT(*) AS n
-      FROM users GROUP BY role, department ORDER BY n DESC
-    `);
-    console.log(`\n📋  Role distribution after migration:`);
-    after.forEach(r => {
-      const label = r.department ? `${r.role}:${r.department}` : r.role;
-      console.log(`   • ${label.padEnd(22)} ${r.n}`);
-    });
-
-    // Rows the narrowing would have blanked, if any slipped through.
-    const [[blankRole]] = await pool.query(`
-      SELECT COUNT(*) AS n FROM users WHERE role = '' OR role IS NULL
-    `);
-    if (blankRole.n > 0) {
-      console.log(`\n⚠️   ${blankRole.n} row(s) have a blank role — these need`);
-      console.log(`     re-assigning before anyone can sign in.`);
-    }
-
-    // An admin without a department is denied everything by design.
-    const [[orphanAdmin]] = await pool.query(`
-      SELECT COUNT(*) AS n FROM users
-       WHERE role = 'admin' AND (department IS NULL OR department = '')
-    `);
-    if (orphanAdmin.n > 0) {
-      console.log(`\n⚠️   ${orphanAdmin.n} admin(s) have no department set.`);
-      console.log(`     They are denied all access until one is assigned —`);
-      console.log(`     permissionKey() fails closed on purpose.`);
-    }
-
-    // Super Admin must exist, or nobody can assign the other roles.
-    const [[supers]] = await pool.query(`
-      SELECT COUNT(*) AS n FROM users WHERE role = 'super_admin' AND is_active = 1
-    `);
-    console.log(`\n📋  Active Super Admins: ${supers.n}`);
-    if (supers.n === 0) {
-      console.log(`\n⚠️   No active super_admin. Nobody can assign roles.`);
-      console.log(`     Promote the Mchungaji manually:`);
-      console.log(`       UPDATE users SET role='super_admin' WHERE email='...';`);
-    }
-
-    console.log(`\n✅  Migration 003 complete.`);
-    console.log(`\n   Next, by hand — the migration cannot guess who is who:`);
-    console.log(`     • Katibu          → role='super_admin'`);
-    console.log(`     • Katibu Msaidizi → role='admin', department='katibu'`);
-    console.log(`     • Milki cttee     → role='admin', department='milki'`);
-    console.log(`     • Tehama cttee    → role='admin', department='tehama'`);
-    console.log(`     • Fedha cttee     → role='admin', department='fedha'`);
-    console.log(`     • Treasurer       → role='mweka_hazina'`);
-    console.log(`     • Accountant      → role='mhasibu'`);
-    console.log(`     • Auditor         → role='auditor'`);
-    console.log(`     • Evangelist etc. → role='muinjilisti' | 'mtheolojia' | 'parish_worker'`);
-    console.log(`\n   Then: add 'department' to the JWT payload in the login`);
-    console.log(`   handler and to req.user in authenticate(), or every admin`);
-    console.log(`   is denied everything. See middleware/permissions.js.\n`);
-
+    console.log('\n✅  Migration 14 complete.\n');
+    console.log('    Next: deploy config/permissions.js, services/userRoles.js,');
+    console.log('    middleware/auth.js and the controllers, then sign out and in');
+    console.log('    again — a token minted before this carries no extra roles.\n');
+    process.exit(0);
   } catch (err) {
     console.error('\n❌  Migration failed:', err.message);
     process.exit(1);
-  } finally {
-    await pool.end();
-    process.exit(0);
   }
 }
 

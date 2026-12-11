@@ -275,6 +275,16 @@ export default function PledgesPage() {
     canDecideClearance,
   }), [grant, scope, canView, canManage, canDelete, canDecideClearance]);
 
+  /**
+   * Year filter (BSS-KKKT-2026-023).
+   *
+   * Opens on the CURRENT year. Held in state and computed once rather than
+   * read on every render, so a page left open across New Year does not change
+   * the filter under whoever is reading it.
+   */
+  const [thisYear] = useState(() => new Date().getFullYear());
+  const [year, setYear] = useState(null);   // null = not resolved yet
+
   // Opens on the first tab this caller may see. null means no access.
   const [activeTab, setActiveTab] = useState(null);
 
@@ -287,11 +297,6 @@ export default function PledgesPage() {
   const [selectedCampaign, setSelectedCampaign] = useState(null);
   const [selectedMember,   setSelectedMember]   = useState(null);
   const [selectedPledge,   setSelectedPledge]   = useState(null);
-
-  // Aggregate summary across all campaigns (for header stats)
-  const [summary, setSummary] = useState({
-    totalPledged: 0, totalPaid: 0, members: 0, campaigns: 0,
-  });
 
   const addToast = useCallback((message, type = 'success') => {
     const id = Date.now();
@@ -337,16 +342,10 @@ export default function PledgesPage() {
       const types = tRes.data.data || [];
       setCampaigns(c);
       setPledgeTypes(types);
-
-      const totPledged = c.reduce((a, x) => a + Number(x.total_pledged    || 0), 0);
-      const totPaid    = c.reduce((a, x) => a + Number(x.total_paid       || 0), 0);
-      const members    = c.reduce((a, x) => a + Number(x.subscriber_count || 0), 0);
-      setSummary({
-        totalPledged: totPledged,
-        totalPaid:    totPaid,
-        members,
-        campaigns:    c.filter(x => x.is_active).length,
-      });
+      // The summary is DERIVED from the visible campaigns now, not stored
+      // here — see the useMemo below. Keeping it in state meant changing the
+      // year could not update the figures without another round trip, and it
+      // was one more setState inside the effect that used to loop.
     } catch (err) {
       addToast(err.message || tRef.current('pg_err_load'), 'danger');
     } finally {
@@ -363,6 +362,51 @@ export default function PledgesPage() {
     if (authLoading) return;
     loadAll();
   }, [authLoading, loadAll]);
+
+  /** Every year the caller can actually see a campaign for, newest first. */
+  const years = useMemo(() => {
+    const set = new Set(
+      campaigns.map(c => Number(c.pledge_year)).filter(Number.isFinite)
+    );
+    return [...set].sort((a, b) => b - a);
+  }, [campaigns]);
+
+  /**
+   * Settle the filter once the campaigns arrive.
+   *
+   * The current year wins when it has campaigns. When it does not — the
+   * parish has opened 2027 but nothing for this year, say — it falls back to
+   * the newest year that does, because opening on a correct but empty screen
+   * reads as "the pledges are gone" rather than "wrong year selected". The
+   * chosen year is always printed next to the selector, so the fallback is
+   * never silent.
+   *
+   * Guarded on `year !== null`, so this runs once and never fights the user.
+   */
+  useEffect(() => {
+    if (year !== null) return;
+    if (years.length === 0) return;
+    setYear(years.includes(thisYear) ? thisYear : years[0]);
+  }, [years, year, thisYear]);
+
+  const visibleCampaigns = useMemo(() => {
+    if (year === null || year === 'all') return campaigns;
+    return campaigns.filter(c => Number(c.pledge_year) === year);
+  }, [campaigns, year]);
+
+  /**
+   * Header figures, for the selected year only.
+   *
+   * ⚠ total_pledged comes from getCampaigns and is currently overstated —
+   * see the note at the foot of this file. The year filter does not cause
+   * that and does not fix it; it only narrows which campaigns are summed.
+   */
+  const summary = useMemo(() => ({
+    totalPledged: visibleCampaigns.reduce((a, x) => a + Number(x.total_pledged    || 0), 0),
+    totalPaid:    visibleCampaigns.reduce((a, x) => a + Number(x.total_paid       || 0), 0),
+    members:      visibleCampaigns.reduce((a, x) => a + Number(x.subscriber_count || 0), 0),
+    campaigns:    visibleCampaigns.filter(x => x.is_active).length,
+  }), [visibleCampaigns]);
 
   const visibleTabs = allowedTabIds.map(id => ({
     id,
@@ -410,6 +454,46 @@ export default function PledgesPage() {
       <div className="page-header">
 
         <h1 className="page-header-title">{t('pg_title')}</h1>
+
+        {/* ── Year filter ───────────────────────────────────────────────
+            Sits in the header rather than on a tab because it governs every
+            tab: the campaign list, the member pledges behind it, and the
+            figures above. Ref: BSS-KKKT-2026-023. */}
+        {!showSkeleton && years.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginTop: '1rem' }}>
+            <label
+              htmlFor="pledge-year"
+              style={{
+                fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.08em',
+                textTransform: 'uppercase', color: 'rgba(255,255,255,.45)',
+              }}
+            >
+              {t('pg_year')}
+            </label>
+            <select
+              id="pledge-year"
+              value={year === null ? 'all' : String(year)}
+              onChange={e => setYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+              style={{
+                background: 'rgba(255,255,255,0.08)',
+                border: '1px solid rgba(255,255,255,0.18)',
+                borderRadius: 8, padding: '0.3rem 0.6rem',
+                color: '#FBBF24', fontSize: '0.875rem', fontWeight: 700,
+                fontFamily: 'inherit', cursor: 'pointer',
+              }}
+            >
+              {years.map(y => (
+                <option key={y} value={String(y)} style={{ color: '#111827' }}>{y}</option>
+              ))}
+              <option value="all" style={{ color: '#111827' }}>{t('pg_all_years')}</option>
+            </select>
+            {/* Say how much of the register is in view, so a year with no
+                campaigns cannot be mistaken for an empty register. */}
+            <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,.45)' }}>
+              {visibleCampaigns.length}/{campaigns.length}
+            </span>
+          </div>
+        )}
 
         {/* Stat strip — right inside the dark header */}
         {!showSkeleton && showChurchWideStats && (
@@ -464,7 +548,7 @@ export default function PledgesPage() {
           <>
             {activeTab === 'campaigns' && canSee('campaigns') && (
               <CampaignsTab
-                campaigns={campaigns}
+                campaigns={visibleCampaigns}
                 pledgeTypes={pledgeTypes}
                 perms={perms}
                 onRefresh={loadAll}
@@ -479,7 +563,7 @@ export default function PledgesPage() {
 
             {activeTab === 'pledges' && canSee('pledges') && (
               <PledgesTab
-                campaigns={campaigns}
+                campaigns={visibleCampaigns}
                 pledgeTypes={pledgeTypes}
                 perms={perms}
                 initialCampaign={selectedCampaign}
@@ -507,7 +591,7 @@ export default function PledgesPage() {
 
             {activeTab === 'report' && canSee('report') && (
               <ReportTab
-                campaigns={campaigns}
+                campaigns={visibleCampaigns}
                 pledgeTypes={pledgeTypes}
                 perms={perms}
                 addToast={addToast}
@@ -527,6 +611,45 @@ export default function PledgesPage() {
 }
 
 /**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ⚠ total_pledged IS OVERSTATED, AND NOT BY THIS FILE (BSS-KKKT-2026-024)
+ *
+ * pledgeController.getCampaigns builds its figures like this:
+ *
+ *     FROM pledge_campaigns pc
+ *     LEFT JOIN member_pledges   mp ON mp.campaign_id = pc.id
+ *     LEFT JOIN pledge_payments  pp ON pp.pledge_id   = mp.id
+ *     GROUP BY pc.id, …
+ *       COUNT(DISTINCT mp.id)              AS subscriber_count
+ *       COALESCE(SUM(mp.annual_amount), 0) AS total_pledged
+ *       COALESCE(SUM(pp.amount), 0)        AS total_paid
+ *
+ * The second join multiplies every pledge row by its number of payments, so
+ * SUM(mp.annual_amount) counts each pledge once PER PAYMENT. A pledge of
+ * 100,000 that has been paid in three instalments is summed as 300,000.
+ * subscriber_count escapes it because of the DISTINCT; total_paid is right
+ * because there genuinely is one row per payment. total_pledged is not.
+ *
+ * So the header's "Pledged" is too high, and the collection rate derived from
+ * it is too low — the more faithfully a member pays, the worse the parish
+ * appears to be doing. The same figures feed the Campaigns tab.
+ *
+ * The year filter neither causes this nor fixes it; it only narrows which
+ * campaigns are summed. The repair is to aggregate payments in a subquery so
+ * the pledge rows are not duplicated:
+ *
+ *     LEFT JOIN (SELECT pledge_id, SUM(amount) AS paid
+ *                  FROM pledge_payments
+ *                 WHERE status = 'confirmed'
+ *                 GROUP BY pledge_id) pay ON pay.pledge_id = mp.id
+ *     … SUM(mp.annual_amount) AS total_pledged,
+ *       COALESCE(SUM(pay.paid), 0) AS total_paid
+ *
+ * Note that also confines total_paid to CONFIRMED payments, which it is not
+ * today — an unconfirmed or rejected payment currently counts as collected.
+ * Both are left alone deliberately: they change figures the committee may
+ * already have quoted, so they want to be a decision rather than a surprise.
+ *
  * ─────────────────────────────────────────────────────────────────────────────
  * THE ROOT CAUSE IS IN lib/i18n.js (BSS-KKKT-2026-021)
  *

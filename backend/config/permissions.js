@@ -500,20 +500,111 @@ const MATRIX = {
 };
 
 // ── Resolution ──────────────────────────────────────────────────────────────
+//
+// ⚠ A USER MAY HOLD MORE THAN ONE ROLE (BSS-KKKT-2026-027)
+// ───────────────────────────────────────────────────────
+// At KKKT DMP Yombo one person is often two things: the Mweka Hazina is also
+// a Mzee wa Kanisa, the Katibu Msaidizi also runs a jumuiya. So a caller
+// resolves to a SET of permission keys, and every answer below is the union
+// across them.
+//
+// Where the roles live:
+//
+//   users.role + users.department   the PRIMARY role. Still single, still
+//                                   what the UI shows, still in every token.
+//   user_roles                      additional (role, department) pairs,
+//                                   added by migration 14.
+//
+// The primary is ALWAYS part of the set, read straight off the token and
+// never from the join table. A missing user_roles row can therefore lose
+// somebody an extra role; it can never lose them the one they already had.
+//
+// Union rules, and why each is what it is:
+//
+//   module level   the HIGHEST any held grant allows, after that grant's own
+//                  read-only cap has been applied to it.
+//   member access  the highest, same way.
+//   member scope   the widest (own < group < all).
+//   member fields  the widest — EXCEPT 'own'. See the warning on
+//                  pickFields(); this one is a leak if you get it wrong.
+//   read-only      only when EVERY held grant is read-only. The Auditor is
+//                  the only such grant, and canCombine() below refuses to
+//                  pair it with anything, so in practice an auditor holds
+//                  exactly one role and behaves exactly as before.
+//
+// For a single-role caller every function here returns precisely what it
+// returned before multi-role existed. smoke/multirole.js proves that against
+// the pre-change file, key by key and module by module, rather than asserting
+// it in a comment.
+
+/** One permission key from a (role, department) pair, or null if it is not one. */
+function keyFor(role, department) {
+  if (!role) return null;
+  if (role !== ROLES.ADMIN) return MATRIX[role] ? role : null;
+  // An admin with no department resolves to null and is denied everything —
+  // the safe direction for a half-configured account.
+  if (!department) return null;
+  const key = `admin:${department}`;
+  return MATRIX[key] ? key : null;
+}
 
 /**
- * Permission key for a user. `admin` resolves to `admin:<department>`;
- * an admin with no department resolves to null and is denied everything,
- * which is the safe direction for a half-configured account.
+ * The PRIMARY permission key — users.role + users.department.
+ *
+ * Kept for display, logging and anything that means "what is this person,
+ * principally". For an access decision use permissionKeys() or can(): this
+ * one does not see a secondary role, and a check written on it would miss a
+ * super_admin who holds it as their second role.
  */
 function permissionKey(user) {
-  if (!user || !user.role) return null;
-  if (user.role !== ROLES.ADMIN) {
-    return MATRIX[user.role] ? user.role : null;
+  return keyFor(user && user.role, user && user.department);
+}
+
+/**
+ * EVERY permission key this user holds, primary first, de-duplicated.
+ *
+ * `user.roles` is the extra set carried on the token as
+ * [{ role, department }, ...]. A bare string is accepted too, so a caller
+ * that stored ['elder'] still resolves.
+ */
+function permissionKeys(user) {
+  if (!user) return [];
+  const keys = [];
+  const seen = new Set();
+
+  const add = (role, department) => {
+    const k = keyFor(role, department);
+    if (k && !seen.has(k)) { seen.add(k); keys.push(k); }
+  };
+
+  // Primary first, and unconditionally.
+  add(user.role, user.department);
+
+  const extra = Array.isArray(user.roles) ? user.roles : [];
+  for (const entry of extra) {
+    if (!entry) continue;
+    if (typeof entry === 'string') add(entry, null);
+    else add(entry.role, entry.department ?? entry.dept ?? null);
   }
-  if (!user.department) return null;
-  const key = `admin:${user.department}`;
-  return MATRIX[key] ? key : null;
+  return keys;
+}
+
+/** True when this user holds `key` as any of their roles, primary or not. */
+function hasKey(user, key) {
+  return permissionKeys(user).includes(key);
+}
+
+/**
+ * ALL ACCESS, however it is held.
+ *
+ * A handful of rules are keyed on being the Mchungaji rather than on holding
+ * a module, because what they guard is the power to grant power: editing
+ * somebody's role, deleting an account. Those call sites used to read
+ * `req.user.role === ROLES.SUPER_ADMIN`, which sees only the primary role and
+ * would refuse a Katibu who holds super_admin as a second role.
+ */
+function isSuperAdmin(user) {
+  return hasKey(user, ROLES.SUPER_ADMIN);
 }
 
 function grantFor(user) {
@@ -521,14 +612,33 @@ function grantFor(user) {
   return key ? MATRIX[key] : null;
 }
 
-/** Access level a user holds on a module. Unknown role or module → 'none'. */
-function levelFor(user, module) {
-  const grant = grantFor(user);
-  if (!grant) return 'none';
+/** Every grant this user holds. */
+function grantsFor(user) {
+  return permissionKeys(user).map(k => MATRIX[k]).filter(Boolean);
+}
+
+/**
+ * What ONE grant allows on a module, after its own read-only cap.
+ *
+ * The cap is applied per grant, not to the union, so an Auditor's read-only
+ * can never hold down a level that a different role granted. (It cannot
+ * arise today — canCombine refuses the pairing — but the arithmetic has to
+ * be right before the policy is relaxed, not after.)
+ */
+function grantLevel(grant, module) {
   const level = grant.modules[module] || 'none';
-  // Read-only roles can never exceed read, whatever the matrix says.
   if (grant.readOnly && RANK[level] > RANK.read) return 'read';
   return level;
+}
+
+/** Access level a user holds on a module — the best of all their roles. */
+function levelFor(user, module) {
+  let best = 'none';
+  for (const grant of grantsFor(user)) {
+    const level = grantLevel(grant, module);
+    if (RANK[level] > RANK[best]) best = level;
+  }
+  return best;
 }
 
 /**
@@ -538,13 +648,76 @@ function levelFor(user, module) {
 function can(user, module, action = 'read') {
   const needed = ACTION_LEVEL[action];
   if (!needed) throw new Error(`Unknown action: ${action}`);
-  const grant = grantFor(user);
-  if (!grant) return false;
-  if (grant.readOnly && RANK[needed] > RANK.read) return false;
+  const grants = grantsFor(user);
+  if (!grants.length) return false;
+  // A read-only ACCOUNT — every role read-only — can never write.
+  if (isReadOnly(user) && RANK[needed] > RANK.read) return false;
   return RANK[levelFor(user, module)] >= RANK[needed];
 }
 
+// Field tiers and row scopes, weakest first, so a union can compare them.
+const FIELD_RANK = { basic: 0, leader: 1, full: 2, own: 2 };
+const SCOPE_RANK = { own: 0, group: 1, all: 2 };
+
+/**
+ * ⚠ THE FIELD TIER UNION IS NOT A PLAIN MAXIMUM.
+ *
+ * FIELD_TIERS.own IS FIELD_TIERS.full — every column — and it is safe only
+ * because the roles that carry it also carry scope 'own', so it is one row:
+ * your own. getUser(), getProfile() and updateUser() reach it through an
+ * explicit override that forces role MEMBER for the self case.
+ *
+ * Take a plain maximum and a member who is ALSO a Mzee wa Kanisa resolves to
+ * fields 'own' (rank 2, beating 'leader') and scope 'group' (beating 'own') —
+ * so the elder would read the FULL column set, marriage detail, spouse phone
+ * and all, for every member of his jumuiya. The parish spec gives him the
+ * leader tier precisely so he does not.
+ *
+ * So 'own' never wins a union. It is the answer only when it is the ONLY
+ * answer, which is the plain-member case it was written for.
+ */
+function pickFields(tiers) {
+  const real = tiers.filter(t => t !== 'own');
+  const pool = real.length ? real : tiers;
+  return pool.reduce(
+    (best, t) => (FIELD_RANK[t] > FIELD_RANK[best] ? t : best),
+    pool[0]
+  );
+}
+
 /** Member-record access: { access, fields, scope } plus derived booleans. */
+function memberView(user) {
+  const grants = grantsFor(user);
+  if (!grants.length) return { ...noMembers, canRead: false, canWrite: false, canDelete: false };
+
+  let access = 'none';
+  const tiers  = [];
+  let scope = 'own';
+
+  for (const grant of grants) {
+    let a = grant.members.access;
+    if (grant.readOnly && RANK[a] > RANK.read) a = 'read';
+    if (RANK[a] > RANK[access]) access = a;
+
+    // A grant that cannot READ members contributes neither columns nor rows.
+    // The Auditor is members('none', 'basic', 'own'); a future grant with no
+    // access but a wide tier would otherwise widen everyone it is paired with.
+    if (RANK[a] >= RANK.read) {
+      tiers.push(grant.members.fields);
+      if (SCOPE_RANK[grant.members.scope] > SCOPE_RANK[scope]) scope = grant.members.scope;
+    }
+  }
+
+  const fields = tiers.length ? pickFields(tiers) : 'basic';
+
+  return {
+    access, fields, scope,
+    canRead:   RANK[access] >= RANK.read,
+    canWrite:  RANK[access] >= RANK.write,
+    canDelete: RANK[access] >= RANK.full,
+  };
+}
+
 /**
  * Row scope for a MODULE, which is not always the caller's member scope.
  *
@@ -562,32 +735,24 @@ function can(user, module, action = 'read') {
  *       modules: { [MODULES.VIKAO]: 'write' },
  *     }
  *
- * Without an entry the module follows members.scope, which is what you want
- * almost always. Use this only where the parish genuinely works that way.
+ * Across several roles it is the widest scope among the grants that actually
+ * HOLD the module. A role that does not hold it has no opinion about whose
+ * rows you may see through it — counting its member scope would widen the
+ * module on the strength of a grant that cannot open it at all.
  */
 function moduleScope(user, module) {
-  const grant = grantFor(user);
-  if (!grant) return 'own';
+  const grants = grantsFor(user);
+  if (!grants.length) return 'own';
 
-  const override = grant.scopes && grant.scopes[module];
-  if (override) return override;
+  let best = null;
+  for (const grant of grants) {
+    if (grantLevel(grant, module) === 'none') continue;
+    const scope = (grant.scopes && grant.scopes[module]) || grant.members.scope;
+    if (best === null || SCOPE_RANK[scope] > SCOPE_RANK[best]) best = scope;
+  }
 
-  return memberView(user).scope;
-}
-
-function memberView(user) {
-  const grant = grantFor(user);
-  if (!grant) return { ...noMembers, canRead: false, canWrite: false, canDelete: false };
-
-  const view = { ...grant.members };
-  if (grant.readOnly && RANK[view.access] > RANK.read) view.access = 'read';
-
-  return {
-    ...view,
-    canRead:   RANK[view.access] >= RANK.read,
-    canWrite:  RANK[view.access] >= RANK.write,
-    canDelete: RANK[view.access] >= RANK.full,
-  };
+  // No held grant: fall back to the member scope, as before.
+  return best === null ? memberView(user).scope : best;
 }
 
 /**
@@ -606,10 +771,42 @@ function memberColumns(user) {
   return cols.join(', ');
 }
 
-/** True when this user may only ever read. */
+/** True when EVERY role this user holds is read-only. */
 function isReadOnly(user) {
-  const grant = grantFor(user);
-  return Boolean(grant && grant.readOnly);
+  const grants = grantsFor(user);
+  if (!grants.length) return false;
+  return grants.every(g => Boolean(g.readOnly));
+}
+
+/**
+ * Which role combinations the parish allows.
+ *
+ * ⚠ The Auditor may not be combined with anything (BSS-KKKT-2026-027).
+ * Its independence is the point of the role: an auditor who also holds a
+ * writing grant is no longer auditing at arm's length, and the union would
+ * hand them that grant in full. Rather than resolve it one way or the other
+ * and leave the parish to discover which, the combination is refused where
+ * it would be created.
+ *
+ * To allow it, delete this function's auditor branch — the union arithmetic
+ * above already handles it correctly and caps the auditor's OWN grants at
+ * read while letting the other role write.
+ *
+ * @returns {{ ok: true } | { ok: false, reason: string }}
+ */
+function canCombine(keys) {
+  const list = [...new Set(keys)].filter(Boolean);
+  if (list.length <= 1) return { ok: true };
+
+  if (list.includes(ROLES.AUDITOR)) {
+    return {
+      ok: false,
+      reason: 'The Auditor role cannot be combined with another role. ' +
+              'An auditor reviews the work of others and must not also be ' +
+              'able to change it. Assign a different role instead.',
+    };
+  }
+  return { ok: true };
 }
 
 /**
@@ -627,18 +824,20 @@ function isReadOnly(user) {
  * server re-checks every request regardless of what the client believes.
  */
 function serializeGrant(user) {
-  const grant = grantFor(user);
+  const grants = grantsFor(user);
 
-  if (!grant) {
+  if (!grants.length) {
     return {
-      key: null, label: null, readOnly: true,
+      key: null, keys: [], labels: [], label: null, readOnly: true,
       members: { access: 'none', fields: 'basic', scope: 'own',
                  canRead: false, canWrite: false, canDelete: false },
       modules: {},
       scopes: {},
+      isSuperAdmin: false,
     };
   }
 
+  const keys = permissionKeys(user);
   const view = memberView(user);
 
   // Every module the caller holds at better than 'none', with its level.
@@ -649,10 +848,25 @@ function serializeGrant(user) {
     if (level !== 'none') modules[m] = level;
   }
 
+  // Only the modules whose row scope differs from members.scope, resolved
+  // across every held role rather than copied off one grant.
+  const scopes = {};
+  for (const m of MODULE_LIST) {
+    if (!modules[m]) continue;
+    const scope = moduleScope(user, m);
+    if (scope !== view.scope) scopes[m] = scope;
+  }
+
   return {
-    key:      permissionKey(user),
-    label:    grant.label,
-    readOnly: Boolean(grant.readOnly),
+    // The PRIMARY key and label, for the identity strip.
+    key:    permissionKey(user),
+    label:  (MATRIX[keys[0]] || {}).label || null,
+    // Every key held, so the client can show "Mweka Hazina · Mzee wa Kanisa"
+    // rather than silently presenting one of two true answers.
+    keys,
+    labels: keys.map(k => (MATRIX[k] || {}).label).filter(Boolean),
+    readOnly: isReadOnly(user),
+    isSuperAdmin: isSuperAdmin(user),
     members: {
       access:    view.access,
       fields:    view.fields,
@@ -662,8 +876,7 @@ function serializeGrant(user) {
       canDelete: view.canDelete,
     },
     modules,
-    // Only the modules whose row scope differs from members.scope.
-    scopes: grant.scopes ? { ...grant.scopes } : {},
+    scopes,
   };
 }
 
@@ -692,7 +905,8 @@ module.exports = {
   MODULES, MODULE_LIST,
   LEVELS, FIELD_TIERS, MATRIX,
   LEGACY_ROLES, resolveLegacyRole,
-  permissionKey, levelFor, can,
+  permissionKey, permissionKeys, keyFor, hasKey, isSuperAdmin, canCombine,
+  levelFor, can,
   memberView, memberColumns, moduleScope, isReadOnly,
   serializeGrant,
   allKeys, describe,

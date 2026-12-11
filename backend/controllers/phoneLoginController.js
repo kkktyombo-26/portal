@@ -66,6 +66,10 @@ const jwt    = require('jsonwebtoken');
 const crypto = require('crypto');
 const db     = require('../config/db');
 const { sendSMS } = require('../services/smsService');
+// BSS-KKKT-2026-027 — the same additional roles authController loads. This
+// file mints its own token, so it has to load them too or a member who signs
+// in by phone silently loses every role but their primary.
+const { listExtraRoles } = require('../services/userRoles');
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const OTP_LENGTH            = 6;
@@ -135,6 +139,13 @@ function generateToken(user) {
       role:       user.role,
       name:       user.full_name,
       department: user.department ?? null,
+      // BSS-KKKT-2026-027. Additional roles, [{ role, department }, ...].
+      // Must match authController.generateToken exactly: a member who signs
+      // in by phone would otherwise get a token carrying only their primary
+      // role, and silently lose every other one until they signed in again
+      // by password. The header of this file already warns that these two
+      // minters have to be patched together.
+      roles:      Array.isArray(user.roles) ? user.roles : [],
       groupId:    user.group_id,
     },
     process.env.JWT_SECRET,
@@ -544,6 +555,7 @@ exports.verifyPhoneOTP = async (req, res, next) => {
       [user.id]
     );
 
+    user.roles = await listExtraRoles(user.id);
     const token = generateToken(user);
 
     console.log(`[PhoneOTP] ✅ Login success — userId=${user.id} phone=${normalisePhone(user.phone)}`);
