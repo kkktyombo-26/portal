@@ -196,17 +196,56 @@ const ClockIcon = ({ size = 16 }) => (
 );
 
 // ── Custom hooks ──────────────────────────────────────────────────────────────
+/**
+ * Fade a section in when it scrolls into view.
+ *
+ * ⚠ IT USED TO HIDE THREE SECTIONS COMPLETELY (BSS-KKKT-2026-059).
+ *
+ * The old version took a plain ref and observed `ref.current` inside a mount
+ * effect with [] deps. That works only for an element that exists on the FIRST
+ * render — and since BSS-KKKT-2026-055 the schedule, the gallery and the
+ * leadership section are each gated on their block having rows:
+ *
+ *     {schedule.length > 0 && <section>…</section>}
+ *
+ * `db` is {} until /api/site-content answers, so on the first render those
+ * three are not in the tree at all. ref.current was null, observe() was never
+ * called, and when the data arrived they mounted at opacity 0 and stayed there
+ * forever. The hero, the YouTube block and the footer were fine for one reason
+ * only: they are the sections that are not behind a condition.
+ *
+ * A CALLBACK ref fixes it properly — React calls it whenever the node
+ * attaches, including a mount that happens three hundred milliseconds later.
+ *
+ * ⚠ AND IT FAILS VISIBLE, NOT HIDDEN. The timer below shows the content
+ *   regardless if the observer has not fired. A reveal is decoration; the
+ *   content is not, and "invisible" is the one failure mode this hook must
+ *   never have again.
+ */
 function useReveal(threshold = 0.12) {
-  const ref = useRef(null);
   const [vis, setVis] = useState(false);
-  useEffect(() => {
+  const obRef = useRef(null);
+
+  const ref = useCallback((node) => {
+    if (obRef.current) { obRef.current.disconnect(); obRef.current = null; }
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') { setVis(true); return; }
     const ob = new IntersectionObserver(
       ([e]) => { if (e.isIntersecting) { setVis(true); ob.disconnect(); } },
       { threshold }
     );
-    if (ref.current) ob.observe(ref.current);
-    return () => ob.disconnect();
-  }, []);
+    ob.observe(node);
+    obRef.current = ob;
+  }, [threshold]);
+
+  useEffect(() => {
+    if (vis) return undefined;
+    const t = setTimeout(() => setVis(true), 1500);
+    return () => clearTimeout(t);
+  }, [vis]);
+
+  useEffect(() => () => { if (obRef.current) obRef.current.disconnect(); }, []);
+
   return [ref, vis];
 }
 
@@ -316,19 +355,114 @@ function timeAgo(dateStr) {
   return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// IMAGE-LED, EDGE-TO-EDGE (BSS-KKKT-2026-058)
+//
+// The previous pass was editorial and light: a framed photo beside a headline,
+// a centred 1180px column, a lot of air. It read as empty, because a page whose
+// content is mostly type needs a great deal of type to fill it, and a parish
+// landing page does not have that — it has PHOTOGRAPHS.
+//
+// So the photographs lead now, and nothing is boxed:
+//
+//   • the hero is full-bleed. The slide's `bg` fills the viewport at full
+//     strength with a navy scrim rising from the bottom, and the words sit on
+//     it. Not a 38% wash behind text, and not a framed picture beside it.
+//   • the gallery is a MOSAIC, not a carousel. Every photo the parish has
+//     uploaded is on screen at once, the first one twice the size. A carousel
+//     shows one image and implies the rest; a mosaic shows the parish.
+//   • leadership is full-bleed portrait tiles with the name over the image,
+//     instead of alternating rows separated by whitespace.
+//   • the schedule is a dense dated list — a bordered day/time block, then the
+//     service — rather than ruled rows with air between them.
+//   • sections run to the viewport edge. Text gets inner padding; images get
+//     none.
+//
+// ⚠ DARK, AND DELIBERATELY. The palette is unchanged — navy and gold, the same
+//   CSS variables — but the base is navy-dark again rather than the light
+//   surface. A photograph on a light page is a rectangle sitting on paper; on
+//   a dark one it is the page. That is the whole reason the light pass felt
+//   thin, and it is why the one light band left is the pastoral section, to
+//   stop the dark becoming monotonous.
+//
+// ⚠ STILL NOT ONE NEW FIELD. Same seven blocks from config/siteBlocks.js. The
+//   editor, the seed, the controller and the schema are untouched.
+//
+// ⚠ THE SECTION IDS ARE LOAD-BEARING. #home, #carousel, #pastor, #schedule,
+//   #youtube and #location are what lib/siteBlocks.js anchors point at, what
+//   the content editor's Live tab scrolls to, and what the nav links use.
+//   smoke/blocks.js checks every anchor is a real id here.
+//
+// ⚠ EMPTY BLOCKS STILL HIDE THEIR SECTION (BSS-KKKT-2026-055).
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** A gold rule — the one motif the page is built around. */
+function Rule({ w = 48, h = 3, color = 'var(--gold)', style }) {
+  return <div style={{ width: w, height: h, background: color, borderRadius: 2, flexShrink: 0, ...style }} />;
+}
+
+/** 01 ─── EYEBROW */
+function Eyebrow({ n, children, light = true, style }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, ...style }}>
+      {n && (
+        <span className="font-mono" style={{ fontSize: 11, fontWeight: 700, color: 'var(--gold)', letterSpacing: '0.08em' }}>
+          {n}
+        </span>
+      )}
+      <div style={{ width: 24, height: 1, background: light ? 'rgba(255,255,255,0.3)' : 'var(--border-strong)' }} />
+      <span style={{
+        fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', textTransform: 'uppercase',
+        color: light ? 'rgba(255,255,255,0.55)' : 'var(--text-tertiary)',
+      }}>{children}</span>
+    </div>
+  );
+}
+
+function Display({ children, light = true, size, style }) {
+  return (
+    <h2 className="font-display" style={{
+      fontSize: size || 'clamp(1.9rem,4vw,3rem)', fontWeight: 800, lineHeight: 1.04,
+      letterSpacing: '-0.03em', color: light ? '#fff' : 'var(--navy)', ...style,
+    }}>
+      {children}
+    </h2>
+  );
+}
+
+/**
+ * Inner padding for text. There is no centred max-width column any more — the
+ * page runs to the edge and the words are inset from it.
+ */
+const PAD = (isMob) => ({
+  paddingLeft:  isMob ? 22 : 'clamp(28px, 5vw, 72px)',
+  paddingRight: isMob ? 22 : 'clamp(28px, 5vw, 72px)',
+});
+
+// ⚠ LONGHAND, AND SPREAD AT EVERY CALL SITE (BSS-KKKT-2026-059).
+//
+// It returned the shorthand string '0 22px', and the hero set it as `padding`
+// in the same object as paddingTop and paddingBottom. React warns about
+// exactly that, because the result then depends on key order:
+//
+//     Warning: Updating a style property during rerender (padding) when a
+//     conflicting property is set (paddingTop)
+//
+// Returning the two sides separately means there is no shorthand left to
+// clash with, at any call site, ever.
+
 // ── Mobile Drawer ─────────────────────────────────────────────────────────────
 function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
   const navLinks = [
+    { href: '#schedule', label: t.nav_schedule },
     { href: '#carousel', label: t.nav_services },
     { href: '#pastor',   label: t.pastor_title },
-    { href: '#schedule', label: t.nav_schedule },
     { href: '#youtube',  label: 'YouTube' },
     { href: '#location', label: t.nav_location },
   ];
 
   return (
     <>
-      {/* Overlay */}
       <div
         onClick={onClose}
         className="fixed inset-0 z-40"
@@ -340,101 +474,68 @@ function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
           transition: 'opacity var(--dur-slow) var(--ease-default)',
         }}
       />
-      {/* Drawer panel */}
       <div
         className="drawer drawer-left"
         style={{
-          maxWidth: 300,
+          maxWidth: 320,
           background: 'var(--navy-dark)',
           borderRight: '1px solid rgba(255,255,255,.08)',
           transform: open ? 'translateX(0)' : 'translateX(-100%)',
           transition: 'transform var(--dur-slow) var(--ease-default)',
           animation: 'none',
-          display: 'flex',
-          flexDirection: 'column',
-          overflowY: 'auto',
+          display: 'flex', flexDirection: 'column', overflowY: 'auto',
         }}
       >
-        {/* Header */}
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '18px 20px', borderBottom: '1px solid var(--border-nav)',
+          padding: '20px 22px', borderBottom: '1px solid var(--border-nav)',
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 32, height: 32, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)' }}>
-              <LutherRose size={32}/>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+            <div style={{ width: 34, height: 34, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)' }}>
+              <LutherRose size={34}/>
             </div>
             <div>
-              <p className="topbar-brand" style={{ fontSize: 12 }}>KKKT DMP</p>
-              <span style={{ display: 'block', fontSize: 9, color: 'var(--gold)', fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase' }}>Yombo</span>
+              <p className="font-display" style={{ fontSize: 13, fontWeight: 800, color: '#fff', letterSpacing: '-0.02em' }}>KKKT DMP</p>
+              <span className="font-mono" style={{ display: 'block', fontSize: 9, color: 'var(--gold)', fontWeight: 700, letterSpacing: '0.16em', textTransform: 'uppercase' }}>Yombo</span>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="btn btn-ghost-inverse btn-icon btn-sm"
-            style={{ borderRadius: 8, fontSize: 18 }}
-          >×</button>
+          <button onClick={onClose} className="btn btn-ghost-inverse btn-icon btn-sm" style={{ borderRadius: 8, fontSize: 18 }} aria-label="Close menu">×</button>
         </div>
 
-        {/* Nav links */}
-        <nav style={{ padding: '12px 8px', flex: 1 }}>
-          {navLinks.map(({ href, label }) => (
+        <nav style={{ padding: '16px 10px', flex: 1 }}>
+          {navLinks.map(({ href, label }, i) => (
             <a
               key={href} href={href} onClick={onClose}
-              className="nav-item"
-              style={{ borderRadius: 10, margin: '2px 0', color: 'var(--text-nav)' }}
+              style={{
+                display: 'flex', alignItems: 'baseline', gap: 14,
+                padding: '13px 14px', textDecoration: 'none',
+                borderBottom: '1px solid rgba(255,255,255,0.06)',
+              }}
             >
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--gold)', flexShrink: 0, display: 'block' }}/>
-              {label}
+              <span className="font-mono" style={{ fontSize: 10, color: 'var(--gold)', fontWeight: 700 }}>
+                {String(i + 1).padStart(2, '0')}
+              </span>
+              <span className="font-display" style={{ fontSize: 17, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em' }}>
+                {label}
+              </span>
             </a>
           ))}
-
-          {/* Social links */}
-          <div style={{ padding: '10px 16px', marginTop: 8 }}>
-            <p className="nav-section-label">Social Media</p>
-            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-              {[
-                { href: 'https://www.youtube.com/@KKKTDMPYOMBO', icon: <YTIcon size={15}/>, label: 'YouTube', color: '#FF0000' },
-                { href: 'https://www.instagram.com/kkktyombo/', icon: <IGIcon size={15}/>, label: 'Instagram', color: '#E1306C' },
-              ].map(({ href, icon, label, color }) => (
-                <a
-                  key={label} href={href} target="_blank" rel="noopener noreferrer"
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '7px 12px', borderRadius: 8,
-                    background: `${color}18`, border: `1px solid ${color}33`,
-                    color: '#fff', fontSize: 11, fontWeight: 700, textDecoration: 'none',
-                  }}
-                >
-                  <span style={{ color }}>{icon}</span>{label}
-                </a>
-              ))}
-            </div>
-          </div>
         </nav>
 
-        {/* Footer: lang toggle + CTA */}
-        <div style={{ padding: '16px 16px 32px', borderTop: '1px solid var(--border-nav)' }}>
-          {/* Language toggle — pill variant */}
+        <div style={{ padding: '16px 18px 34px', borderTop: '1px solid var(--border-nav)' }}>
           <div className="tabs-pill" style={{ marginBottom: 12 }}>
             {['en', 'sw'].map(l => (
               <button
                 key={l}
                 onClick={() => switchLang(l)}
                 className={`tab-pill${lang === l ? ' active' : ''}`}
-                style={{ flex: 1, textAlign: 'center', textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: 12 }}
+                style={{ flex: 1, textAlign: 'center', letterSpacing: '0.06em', fontSize: 12 }}
               >
                 {l === 'en' ? 'English' : 'Kiswahili'}
               </button>
             ))}
           </div>
-
-          <Link
-            href={authed ? '/dashboard' : '/auth/login'}
-            onClick={onClose}
-            className="btn btn-primary btn-lg"
-            style={{ width: '100%', borderRadius: 10 }}
-          >
+          <Link href={authed ? '/dashboard' : '/auth/login'} onClick={onClose} className="btn btn-primary btn-lg" style={{ width: '100%', borderRadius: 99 }}>
             {authed ? t.go_portal : t.login}
           </Link>
         </div>
@@ -443,7 +544,14 @@ function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
   );
 }
 
-// ── Hero Carousel ─────────────────────────────────────────────────────────────
+// ── Hero ──────────────────────────────────────────────────────────────────────
+/**
+ * Full-bleed photograph, words anchored to the bottom over a scrim.
+ *
+ * ⚠ `bg` IS THE PAGE HERE, not a texture behind it. It is shown at full
+ *   strength; readability comes from the gradient below it, which is opaque
+ *   where the words are and clear where the photograph should be seen.
+ */
 function HeroCarousel({ lang, isMob, dbSlides }) {
   const countdown = useEasterCountdown();
   const slides = buildHeroSlides(lang, countdown, dbSlides);
@@ -451,14 +559,6 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
   const [drag,    setDrag]    = useState(null);
   const [animKey, setAnimKey] = useState(0);
   const autoRef = useRef(null);
-  const [heroY, setHeroY] = useState(0);
-
-  useEffect(() => {
-    if (isMob) return;
-    const fn = () => setHeroY(window.scrollY * 0.28);
-    window.addEventListener('scroll', fn, { passive: true });
-    return () => window.removeEventListener('scroll', fn);
-  }, [isMob]);
 
   const resetAuto = useCallback(() => {
     if (autoRef.current) clearInterval(autoRef.current);
@@ -474,6 +574,7 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
   useEffect(() => { resetAuto(); return () => { if (autoRef.current) clearInterval(autoRef.current); }; }, [resetAuto]);
 
   const goTo = (i) => {
+    if (slides.length === 0) return;
     setActive(((i % slides.length) + slides.length) % slides.length);
     setAnimKey(k => k + 1);
     resetAuto();
@@ -488,31 +589,14 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
   };
 
   /**
-   * ⚠ NOTHING TO SHOW (BSS-KKKT-2026-055).
-   *
-   * With the hardcoded slides gone, an empty hero_slides block means an empty
-   * carousel — and `slides[active].titleLines.map` would take the whole page
-   * down with it.
-   *
-   * It draws a bare band rather than nothing at all, because .topbar sits over
-   * the hero: with no band the nav lands on top of the gallery. No invented
-   * words — the band is structure, and the emptiness is the signal that the
-   * block needs filling.
-   *
-   * Every hook above this line runs first, which is why the return is here and
-   * not beside buildHeroSlides.
+   * ⚠ NOTHING TO SHOW (BSS-KKKT-2026-055). An empty hero_slides block means an
+   *   empty carousel, and `slides[active].titleLines.map` would take the page
+   *   down with it. A bare band, because .topbar sits over the hero. No
+   *   invented words.
    */
   if (slides.length === 0) {
     return (
-      <section
-        id="home"
-        className="hero bg-grid-inv"
-        style={{
-          minHeight: '46svh',
-          background: 'var(--navy-dark)',
-          position: 'relative',
-        }}
-      >
+      <section id="home" style={{ minHeight: '46svh', background: 'var(--navy-dark)', position: 'relative' }}>
         <div style={{
           position: 'absolute', left: 0, top: 0, bottom: 0, width: 4,
           background: 'linear-gradient(to bottom, var(--gold), var(--gold-dark))',
@@ -526,126 +610,117 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
   return (
     <section
       id="home"
-      className="hero bg-grid-inv"
       style={{
-        minHeight: '100svh',
-        padding: isMob ? '100px 24px 120px' : '0 56px',
-        alignItems: 'center',
+        position: 'relative', minHeight: isMob ? '92svh' : '100svh',
+        background: 'var(--navy-dark)', overflow: 'hidden',
+        display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
         cursor: 'grab',
       }}
       onMouseDown={onDown} onMouseUp={onUp}
       onTouchStart={onDown} onTouchEnd={onUp}
     >
-
-      <div style={{
-  position: 'absolute', inset: 0,
-  background: 'var(--navy-dark)',
-  pointerEvents: 'none',
-}}/>
-
-{/* Dark base — prevents white flash between slides */}
-      {/* Background images */}
+      {/* The photographs, full strength, crossfading */}
       {slides.map((sl, i) => (
         <div
           key={sl.id}
           style={{
             position: 'absolute', inset: 0,
-            backgroundImage: `url('${sl.bg}')`,
+            backgroundImage: sl.bg ? `url('${sl.bg}')` : undefined,
             backgroundSize: 'cover', backgroundPosition: 'center',
-            transform: isMob ? 'none' : `translateY(${heroY}px)`,
-            opacity: i === active ? 0.38 : 0,
-            transition: 'opacity 1s ease',
+            opacity: i === active ? 1 : 0,
+            transition: 'opacity 1.1s ease',
+            transform: i === active ? 'scale(1.03)' : 'scale(1)',
             pointerEvents: 'none',
           }}
         />
       ))}
 
-
+      {/* Scrim: opaque where the words are, clear across the picture */}
       <div style={{
-  position: 'absolute', inset: 0,
-  background: 'linear-gradient(to right, rgba(6,13,26,0.82) 0%, rgba(6,13,26,0.55) 55%, rgba(6,13,26,0.25) 100%)',
-  pointerEvents: 'none',
-}}/>
+        position: 'absolute', inset: 0, pointerEvents: 'none',
+        background: 'linear-gradient(to top, rgba(6,13,26,0.94) 0%, rgba(6,13,26,0.78) 26%, rgba(6,13,26,0.28) 58%, rgba(6,13,26,0.45) 100%)',
+      }}/>
 
-      {/* Gold left accent */}
       <div style={{
         position: 'absolute', left: 0, top: 0, bottom: 0, width: 4,
         background: 'linear-gradient(to bottom, var(--gold), var(--gold-dark))',
       }}/>
 
-      {/* Content */}
+      {/* Words, bottom-anchored */}
       <div
         key={animKey}
-        className="hero-content"
-        style={{ animation: 'slide-up 0.6s ease both', paddingTop: isMob ? 0 : 128, paddingBottom: isMob ? 0 : 100 }}
+        style={{
+          position: 'relative', zIndex: 2, ...PAD(isMob),
+          paddingBottom: isMob ? 42 : 68, paddingTop: 120,
+          animation: 'slide-up 0.7s ease both',
+        }}
       >
-        {/* Eyebrow */}
-        <div className="hero-tag">
-          <div style={{ width: 20, height: 20, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)' }}>
-            <LutherRose size={20}/>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+          <div style={{ width: 22, height: 22, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)', flexShrink: 0 }}>
+            <LutherRose size={22}/>
           </div>
-          {s.tag}
+          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--gold)' }}>
+            {s.tag}
+          </span>
         </div>
 
-        {/* Title */}
-        <h1 className="hero-title" style={{ fontSize: isMob ? 'clamp(3rem,14vw,4.5rem)' : 'clamp(4rem,8vw,7rem)', maxWidth: 'none' }}>
+        <h1 className="font-display" style={{
+          fontSize: isMob ? 'clamp(2.7rem,13vw,3.8rem)' : 'clamp(3.6rem,7.5vw,6.6rem)',
+          fontWeight: 800, lineHeight: 0.95, letterSpacing: '-0.04em',
+          color: '#fff', marginBottom: 20, maxWidth: '15ch',
+          textShadow: '0 2px 24px rgba(0,0,0,0.35)',
+        }}>
           {s.titleLines.map((line, i) => <span key={i} style={{ display: 'block' }}>{line}</span>)}
         </h1>
 
-        {/* Subtitle */}
-        <p className="hero-body" style={{ fontSize: isMob ? 14 : undefined }}>{s.sub}</p>
+        <p style={{
+          fontSize: isMob ? 14.5 : 17, lineHeight: 1.75, color: 'rgba(255,255,255,0.78)',
+          maxWidth: '44ch', marginBottom: 26,
+        }}>{s.sub}</p>
 
-        {/* Countdown (MAVUNO / Easter slide) */}
+        {/* Countdown */}
         {s.isEaster && s.countdown && (
-          <div style={{ display: 'flex', gap: isMob ? 8 : 14, margin: '24px 0', flexWrap: 'wrap' }}>
+          <div style={{
+            display: 'flex', marginBottom: 26, maxWidth: 400,
+            borderTop: '1px solid rgba(255,255,255,0.2)',
+            borderBottom: '1px solid rgba(255,255,255,0.2)',
+          }}>
             {[
-              { v: s.countdown.days,    l: lang === 'sw' ? 'Siku'  : 'Days'  },
-              { v: s.countdown.hours,   l: lang === 'sw' ? 'Saa'   : 'Hours' },
-              { v: s.countdown.minutes, l: lang === 'sw' ? 'Dak'   : 'Mins'  },
-              { v: s.countdown.seconds, l: lang === 'sw' ? 'Sek'   : 'Secs'  },
-            ].map(({ v, l }) => (
-              <div
-                key={l}
-                style={{
-                  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(8px)',
-                  border: '1px solid var(--border-nav)', borderRadius: 10,
-                  padding: isMob ? '8px 12px' : '10px 18px',
-                  textAlign: 'center', minWidth: isMob ? 54 : 72,
-                }}
-              >
-                <p className="font-mono" style={{ fontSize: isMob ? '1.4rem' : '2rem', fontWeight: 800, color: 'var(--gold)', lineHeight: 1 }}>
+              { v: s.countdown.days,    l: lang === 'sw' ? 'Siku' : 'Days'  },
+              { v: s.countdown.hours,   l: lang === 'sw' ? 'Saa'  : 'Hours' },
+              { v: s.countdown.minutes, l: lang === 'sw' ? 'Dak'  : 'Mins'  },
+              { v: s.countdown.seconds, l: lang === 'sw' ? 'Sek'  : 'Secs'  },
+            ].map(({ v, l }, i) => (
+              <div key={l} style={{
+                flex: 1, padding: '11px 0', textAlign: 'center',
+                borderLeft: i === 0 ? 'none' : '1px solid rgba(255,255,255,0.14)',
+              }}>
+                <p className="font-mono" style={{ fontSize: isMob ? '1.25rem' : '1.6rem', fontWeight: 800, color: 'var(--gold)', lineHeight: 1 }}>
                   {String(v).padStart(2, '0')}
                 </p>
-                <p style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.45)', marginTop: 3 }}>{l}</p>
+                <p className="font-mono" style={{ fontSize: 8.5, fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.5)', marginTop: 5 }}>{l}</p>
               </div>
             ))}
           </div>
         )}
 
-        {/* Social pills (YouTube slide) */}
         {s.isDigital && (
-          <div style={{ display: 'flex', gap: 8, marginBottom: 24, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
             {[
-              { icon: <YTIcon size={14}/>, label: '@KKKTDMPYOMBO', color: '#FF0000' },
-              { icon: <IGIcon size={14}/>, label: '@kkktyombo',     color: '#E1306C' },
+              { icon: <YTIcon size={13}/>, label: '@KKKTDMPYOMBO', color: '#FF0000' },
+              { icon: <IGIcon size={13}/>, label: '@kkktyombo',     color: '#E1306C' },
             ].map(({ icon, label, color }) => (
-              <div
-                key={label}
-                className="badge"
-                style={{
-                  background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(6px)',
-                  border: `1px solid ${color}44`, borderRadius: 99,
-                  padding: '6px 14px', color: '#fff', fontSize: 11, fontWeight: 700,
-                }}
-              >
+              <span key={label} className="font-mono" style={{
+                display: 'inline-flex', alignItems: 'center', gap: 7,
+                fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)',
+              }}>
                 <span style={{ color }}>{icon}</span>{label}
-              </div>
+              </span>
             ))}
           </div>
         )}
 
-        {/* CTAs */}
-        <div className="hero-actions" style={{ flexDirection: isMob ? 'column' : 'row' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMob ? 16 : 22, flexWrap: 'wrap' }}>
           {s.cta && (s.cta.external
             ? <a href={s.cta.href} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-lg" style={{ borderRadius: 99, gap: 8 }}>
                 {s.cta.label}<ArrowRight size={13}/>
@@ -665,38 +740,21 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
         </div>
       </div>
 
-      {/* Slide dots */}
-      <div style={{
-        position: 'absolute', bottom: 28,
-        left: isMob ? '50%' : 56,
-        transform: isMob ? 'translateX(-50%)' : 'none',
-        display: 'flex', gap: 6, zIndex: 5,
-      }}>
-        {slides.map((_, i) => (
-          <button
-            key={i} onClick={() => goTo(i)}
-            style={{
-              width: i === active ? 24 : 6, height: 6, borderRadius: 99,
-              padding: 0, border: 'none', cursor: 'pointer',
-              background: i === active ? 'var(--gold)' : 'rgba(255,255,255,0.3)',
-              transition: 'all var(--dur-slow) var(--ease-default)',
-            }}
-          />
-        ))}
-      </div>
-
-      {/* Prev / Next arrows (desktop) */}
-      {!isMob && (
-        <div style={{ position: 'absolute', bottom: 24, right: 40, display: 'flex', gap: 8, zIndex: 5 }}>
-          {['prev', 'next'].map(dir => (
+      {/* Slide bars, flush to the bottom edge */}
+      {slides.length > 1 && (
+        <div style={{ position: 'relative', zIndex: 2, display: 'flex', gap: 2, width: '100%' }}>
+          {slides.map((_, i) => (
             <button
-              key={dir}
-              onClick={() => goTo(active + (dir === 'next' ? 1 : -1))}
-              className="btn btn-ghost-inverse btn-icon"
-              style={{ borderRadius: '50%', fontSize: 18, fontWeight: 700 }}
-            >
-              {dir === 'prev' ? '‹' : '›'}
-            </button>
+              key={i}
+              onClick={() => goTo(i)}
+              aria-label={`Slide ${i + 1}`}
+              aria-current={i === active}
+              style={{
+                flex: 1, height: 3, padding: 0, border: 'none', cursor: 'pointer',
+                background: i === active ? 'var(--gold)' : 'rgba(255,255,255,0.22)',
+                transition: 'background var(--dur-slow) var(--ease-default)',
+              }}
+            />
           ))}
         </div>
       )}
@@ -704,159 +762,178 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
   );
 }
 
-// ── Gallery Carousel ──────────────────────────────────────────────────────────
-function GalleryCarousel({ lang, slides }) {
-  // ⚠ The caption reads slides[active] with no guard, so an empty list threw.
-  //   The section is not drawn at all when the block is empty (see the page
-  //   body), and this is the second line of defence.
-  const [active, setActive] = useState(0);
-  const [drag,   setDrag]   = useState(null);
-  const autoRef = useRef(null);
-  const isMob   = useIsMobile();
-
-  const resetAuto = useCallback(() => {
-    if (autoRef.current) clearInterval(autoRef.current);
-    if (slides.length < 2) return;
-    autoRef.current = setInterval(() => setActive(a => (a + 1) % slides.length), 5000);
-  }, [slides.length]);
-
-  useEffect(() => { resetAuto(); return () => { if (autoRef.current) clearInterval(autoRef.current); }; }, [resetAuto]);
-
-  const goTo = (i) => {
-    setActive(((i % slides.length) + slides.length) % slides.length);
-    resetAuto();
-  };
-
-  const onDown = (e) => setDrag(e.clientX ?? e.touches?.[0]?.clientX ?? null);
-  const onUp   = (e) => {
-    if (drag === null) return;
-    const x = e.clientX ?? e.changedTouches?.[0]?.clientX ?? 0;
-    if (Math.abs(x - drag) > 40) goTo(active + (x < drag ? 1 : -1));
-    setDrag(null);
-  };
-
+// ── Gallery mosaic ────────────────────────────────────────────────────────────
+/**
+ * Every photograph at once, edge to edge, the first one twice the size.
+ *
+ * ⚠ This replaced a carousel. A carousel shows one photograph and asks the
+ *   visitor to believe in the others; with six uploaded, five of them were
+ *   never seen. The parish's own pictures are the strongest thing this page
+ *   has, so they are all on screen.
+ */
+function GalleryMosaic({ lang, slides, isMob }) {
   if (slides.length === 0) return null;
-  const shown = slides[Math.min(active, slides.length - 1)];
+  const cols = isMob ? 2 : 4;
 
   return (
-    <div
-      style={{
-        position: 'relative', borderRadius: isMob ? 14 : 20, overflow: 'hidden',
-        boxShadow: '0 16px 48px rgba(15,31,61,0.2)',
-        userSelect: 'none', touchAction: 'pan-y',
-      }}
-      onMouseDown={onDown} onMouseUp={onUp}
-      onTouchStart={onDown} onTouchEnd={onUp}
-    >
-      <div style={{ position: 'relative', aspectRatio: isMob ? '4/3' : '16/7', minHeight: isMob ? 220 : 300, cursor: 'grab' }}>
-        {slides.map((s, i) => (
-          <div key={i} style={{ position: 'absolute', inset: 0, opacity: i === active ? 1 : 0, transition: 'opacity 0.7s ease' }}>
-            <img src={s.url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>
-            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, var(--navy-dark) 0%, rgba(15,35,71,0.2) 60%, transparent 100%)' }}/>
-          </div>
-        ))}
-
-        {/* Caption */}
-        <div style={{
-          position: 'absolute', bottom: isMob ? 40 : 52,
-          left: isMob ? 16 : 28, right: isMob ? 16 : 80, zIndex: 2,
-        }}>
-          <p style={{ color: 'var(--gold)', fontSize: 9, fontWeight: 800, letterSpacing: '0.14em', textTransform: 'uppercase', marginBottom: 4 }}>
-            {active + 1} / {slides.length}
-          </p>
-          <p className="font-display" style={{ color: '#fff', fontSize: isMob ? '1rem' : 'clamp(1.1rem,3vw,1.5rem)', fontWeight: 800, lineHeight: 1.25, textShadow: '0 2px 8px rgba(0,0,0,0.4)' }}>
-            {lang === 'sw' ? shown.captionSw : shown.captionEn}
-          </p>
-        </div>
-
-        {/* Desktop arrows */}
-        {!isMob && ['prev', 'next'].map(dir => (
-          <button
-            key={dir}
-            onClick={() => goTo(active + (dir === 'next' ? 1 : -1))}
-            className="btn btn-ghost-inverse btn-icon"
+    <div style={{
+      display: 'grid',
+      gridTemplateColumns: `repeat(${cols}, 1fr)`,
+      gridAutoRows: isMob ? '46vw' : '19vw',
+      gap: 3,
+    }}>
+      {slides.map((s, i) => {
+        const big = i === 0;
+        const caption = lang === 'sw' ? s.captionSw : s.captionEn;
+        return (
+          <div
+            key={i}
             style={{
-              position: 'absolute', top: '50%',
-              [dir === 'prev' ? 'left' : 'right']: 14,
-              transform: 'translateY(-50%)', zIndex: 3,
-              borderRadius: '50%', fontSize: 18, fontWeight: 700,
+              position: 'relative', overflow: 'hidden',
+              gridColumn: big ? 'span 2' : 'span 1',
+              gridRow: big ? 'span 2' : 'span 1',
+              background: 'var(--navy)',
             }}
           >
-            {dir === 'prev' ? '‹' : '›'}
-          </button>
-        ))}
-
-        {/* Dots */}
-        <div style={{ position: 'absolute', bottom: 14, left: isMob ? 16 : 28, display: 'flex', gap: 5, zIndex: 3 }}>
-          {slides.map((_, i) => (
-            <button
-              key={i} onClick={() => goTo(i)}
+            <img
+              src={s.url}
+              alt=""
               style={{
-                width: i === active ? 16 : 5, height: 5, borderRadius: 99,
-                padding: 0, border: 'none',
-                background: i === active ? 'var(--gold)' : 'rgba(255,255,255,0.35)',
-                cursor: 'pointer', transition: 'all var(--dur-slow) var(--ease-default)',
+                width: '100%', height: '100%', objectFit: 'cover', display: 'block',
+                transition: 'transform 0.9s ease',
               }}
+              onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
             />
-          ))}
-        </div>
+            <div style={{
+              position: 'absolute', inset: 0, pointerEvents: 'none',
+              background: 'linear-gradient(to top, rgba(6,13,26,0.86) 0%, rgba(6,13,26,0.18) 48%, transparent 72%)',
+            }}/>
+            {caption && (
+              <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: big ? '18px 20px' : '12px 14px', pointerEvents: 'none' }}>
+                <span className="font-mono" style={{
+                  display: 'block', fontSize: 9, fontWeight: 700, letterSpacing: '0.14em',
+                  textTransform: 'uppercase', color: 'var(--gold)', marginBottom: 5,
+                }}>
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <p className="font-display" style={{
+                  fontSize: big ? (isMob ? '1.05rem' : '1.5rem') : (isMob ? '0.8rem' : '1rem'),
+                  fontWeight: 700, color: '#fff', lineHeight: 1.25, letterSpacing: '-0.015em',
+                }}>
+                  {caption}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Leadership tile ───────────────────────────────────────────────────────────
+/** A portrait with the name written on it. */
+function StaffTile({ member, lang, isMob, wide }) {
+  const name = member.name ?? (lang === 'sw' ? member.nameSw : member.nameEn);
+  const role = lang === 'sw' ? (member.roleSw ?? '') : (member.roleEn ?? '');
+  const badge = lang === 'sw' ? (member.badgeSw ?? '') : (member.badgeEn ?? '');
+  const alt = lang === 'sw' ? (member.altSw ?? member.roleSw ?? '') : (member.altEn ?? member.roleEn ?? '');
+
+  return (
+    <div style={{
+      position: 'relative', overflow: 'hidden',
+      aspectRatio: isMob ? '3/4' : (wide ? '4/5' : '3/4'),
+      background: 'linear-gradient(160deg, var(--navy) 0%, var(--navy-dark) 100%)',
+      gridColumn: wide && !isMob ? 'span 2' : 'span 1',
+    }}>
+      <img
+        src={member.photo}
+        alt={alt}
+        style={{
+          width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top',
+          display: 'block', transition: 'transform 0.9s ease',
+        }}
+        onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.04)'; }}
+        onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
+        onError={e => {
+          e.currentTarget.style.display = 'none';
+          const sib = e.currentTarget.nextElementSibling;
+          if (sib) sib.style.display = 'flex';
+        }}
+      />
+      <div style={{ display: 'none', position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
+        <svg width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="24" r="14" fill="rgba(196,154,42,0.25)"/><ellipse cx="32" cy="58" rx="22" ry="14" fill="rgba(196,154,42,0.12)"/></svg>
+      </div>
+
+      <div style={{
+        position: 'absolute', inset: 0, pointerEvents: 'none',
+        background: 'linear-gradient(to top, rgba(6,13,26,0.92) 0%, rgba(6,13,26,0.3) 45%, transparent 68%)',
+      }}/>
+
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: isMob ? '18px 16px' : '24px 22px' }}>
+        {badge && (
+          <span className="font-mono" style={{
+            display: 'inline-block', fontSize: 9, fontWeight: 700, letterSpacing: '0.16em',
+            textTransform: 'uppercase', color: 'var(--navy-dark)', background: 'var(--gold)',
+            padding: '3px 8px', borderRadius: 2, marginBottom: 10,
+          }}>{badge}</span>
+        )}
+        <h3 className="font-display" style={{
+          fontSize: wide && !isMob ? 'clamp(1.5rem,2.2vw,2rem)' : (isMob ? '1.15rem' : '1.35rem'),
+          fontWeight: 800, color: '#fff', lineHeight: 1.1, letterSpacing: '-0.025em', marginBottom: 6,
+        }}>{name}</h3>
+        <p className="font-mono" style={{
+          fontSize: 10, fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase',
+          color: 'rgba(255,255,255,0.6)',
+        }}>{role}</p>
+        {member.bio && wide && !isMob && (
+          <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.72)', lineHeight: 1.7, marginTop: 12, maxWidth: '42ch' }}>
+            {member.bio}
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
 // ── Video Card ────────────────────────────────────────────────────────────────
-function VideoCard({ video, isMob }) {
+function VideoCard({ video }) {
   return (
-    <a
-      href={video.url} target="_blank" rel="noopener noreferrer"
-      className="card"
-      style={{ display: 'block', textDecoration: 'none', color: 'inherit', transition: 'transform var(--dur-base), box-shadow var(--dur-base)' }}
-      onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-3px)'; e.currentTarget.style.boxShadow = '0 8px 28px rgba(15,31,61,0.12)'; }}
-      onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = ''; }}
-    >
-      <div style={{ position: 'relative', aspectRatio: '16/9', background: 'var(--navy-dark)', overflow: 'hidden', borderRadius: '6px 6px 0 0' }}>
+    <a href={video.url} target="_blank" rel="noopener noreferrer" style={{ display: 'block', textDecoration: 'none', color: 'inherit' }}>
+      <div style={{ position: 'relative', aspectRatio: '16/9', background: 'var(--navy)', overflow: 'hidden', marginBottom: 12 }}>
         {video.thumbnail
           ? <img src={video.thumbnail} alt={video.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>
-          : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.3)' }}><YTIcon size={36}/></div>
+          : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.3)' }}><YTIcon size={34}/></div>
         }
-        {/* Play overlay */}
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0)', transition: 'background var(--dur-fast)' }}
-          onMouseEnter={e => e.currentTarget.style.background = 'rgba(0,0,0,0.25)'}
-          onMouseLeave={e => e.currentTarget.style.background = 'rgba(0,0,0,0)'}
+        <div style={{
+          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: 'rgba(6,13,26,0.15)', transition: 'background var(--dur-base)',
+        }}
+          onMouseEnter={e => { e.currentTarget.style.background = 'rgba(6,13,26,0.42)'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'rgba(6,13,26,0.15)'; }}
         >
           <div style={{
-            width: 44, height: 44, borderRadius: '50%',
-            background: 'rgba(255,255,255,0.9)',
+            width: 44, height: 44, borderRadius: '50%', background: 'var(--gold)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 12px rgba(0,0,0,0.3)',
           }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="var(--navy)"><path d="M8 5v14l11-7z"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--navy-dark)"><path d="M8 5v14l11-7z"/></svg>
           </div>
         </div>
         {video.duration && (
-          <span className="font-mono badge" style={{
-            position: 'absolute', bottom: 8, right: 8,
-            background: 'rgba(0,0,0,0.8)', color: '#fff',
-            fontSize: 10, borderRadius: 4, padding: '2px 6px', border: 'none',
-          }}>
-            {parseDuration(video.duration)}
-          </span>
+          <span className="font-mono" style={{
+            position: 'absolute', bottom: 7, right: 7, background: 'rgba(6,13,26,0.9)',
+            color: '#fff', fontSize: 10, padding: '3px 6px', fontWeight: 600,
+          }}>{parseDuration(video.duration)}</span>
         )}
       </div>
-
-      <div className="card-body" style={{ padding: '12px 14px 14px' }}>
-        <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.4, marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', maxWidth: 'none' }}>
-          {video.title}
-        </p>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          {video.viewCount != null && (
-            <span className="badge badge-neutral" style={{ border: 'none' }}>{fmt(video.viewCount)} views</span>
-          )}
-          {video.publishedAt && (
-            <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>{timeAgo(video.publishedAt)}</span>
-          )}
-        </div>
+      <p className="font-display" style={{
+        fontSize: 14.5, fontWeight: 700, color: '#fff', lineHeight: 1.4, letterSpacing: '-0.01em', marginBottom: 6,
+        display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+      }}>{video.title}</p>
+      <div className="font-mono" style={{ display: 'flex', gap: 12, fontSize: 10, color: 'rgba(255,255,255,0.45)', fontWeight: 600, letterSpacing: '0.06em' }}>
+        {video.viewCount != null && <span>{fmt(video.viewCount)} views</span>}
+        {video.publishedAt && <span>{timeAgo(video.publishedAt)}</span>}
       </div>
     </a>
   );
@@ -864,39 +941,10 @@ function VideoCard({ video, isMob }) {
 
 function VideoSkeleton() {
   return (
-    <div className="card" style={{ overflow: 'hidden' }}>
-      <div className="skeleton" style={{ aspectRatio: '16/9' }}/>
-      <div style={{ padding: '12px 14px 14px' }}>
-        <div className="skeleton" style={{ height: 13, borderRadius: 6, marginBottom: 6 }}/>
-        <div className="skeleton" style={{ height: 11, borderRadius: 6, width: '60%' }}/>
-      </div>
-    </div>
-  );
-}
-
-// ── Section header helper ─────────────────────────────────────────────────────
-function SectionHeader({ eyebrow, title, body, center = false }) {
-  return (
-    <div style={{ marginBottom: 40, textAlign: center ? 'center' : 'left' }}>
-      {eyebrow && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: center ? 'center' : 'flex-start', marginBottom: 12 }}>
-          <div style={{ height: 1, width: 28, background: 'var(--gold)' }}/>
-          <svg width="12" height="12" viewBox="0 0 28 28" fill="none">
-            <rect x="11.5" y="2" width="5" height="24" rx="2.5" fill="var(--gold)"/>
-            <rect x="2" y="10.5" width="24" height="5" rx="2.5" fill="var(--gold)"/>
-          </svg>
-          <div style={{ height: 1, width: 28, background: 'var(--gold)' }}/>
-        </div>
-      )}
-      {!eyebrow && !center && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <div className="gold-bar-v" style={{ height: 18 }}/>
-        </div>
-      )}
-      <h2 className="page-header-title" style={{ background: 'none', color: 'inherit', fontSize: 'clamp(1.8rem,4vw,2.8rem)', padding: 0, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
-        {title}
-      </h2>
-      {body && <p style={{ fontSize: 15, color: 'var(--text-secondary)', lineHeight: 1.7, maxWidth: center ? '48ch' : '40ch', margin: center ? '10px auto 0' : '10px 0 0' }}>{body}</p>}
+    <div>
+      <div className="skeleton" style={{ aspectRatio: '16/9', marginBottom: 12 }}/>
+      <div className="skeleton" style={{ height: 13, marginBottom: 7 }}/>
+      <div className="skeleton" style={{ height: 9, width: '45%' }}/>
     </div>
   );
 }
@@ -964,24 +1012,45 @@ export default function LandingPage() {
 
   const switchLang = (l) => { setLang(l); localStorage.setItem('church_lang', l); };
 
-  // Reveal hooks
+  const [schRef,  schVis]  = useReveal();
   const [carRef,  carVis]  = useReveal();
   const [pastRef, pastVis] = useReveal();
-  const [schRef,  schVis]  = useReveal();
   const [ytRef,   ytVis]   = useReveal();
   const [mapRef,  mapVis]  = useReveal();
   const [porRef,  porVis]  = useReveal();
 
-  const sectionPad = isMob ? '60px 0' : '88px 0';
-  const pagePad    = isMob ? '0 20px' : '0 28px';
+  /**
+   * Section numbers, counted over the sections actually drawn.
+   *
+   * ⚠ Not hardcoded. A parish with no gallery would otherwise read 01 Ratiba,
+   *   03 Viongozi — a gap a visitor can only read as something missing.
+   */
+  const drawn = [
+    schedule.length      > 0 && 'schedule',
+    gallerySlides.length > 0 && 'carousel',
+    (staffCards.length > 0 || pastorHours.length > 0) && 'pastor',
+    'youtube',
+    'location',
+  ].filter(Boolean);
+  const num = (key) => String(drawn.indexOf(key) + 1).padStart(2, '0');
+
+  const band = isMob ? '56px 0' : 'clamp(64px, 6.5vw, 96px) 0';
+  const reveal = (vis) => ({
+    opacity: vis ? 1 : 0,
+    transform: vis ? 'none' : 'translateY(20px)',
+    transition: 'opacity 0.7s ease, transform 0.7s ease',
+  });
+
+  /** Three letters of the day, for the schedule's date block. */
+  const dayShort = (key) => String(t.days?.[key] ?? '').slice(0, 3).toUpperCase();
 
   return (
-    <div style={{ fontFamily: "'Inter', system-ui, sans-serif", background: 'var(--surface-page)', color: 'var(--text-primary)', minHeight: '100vh', overflowX: 'hidden' }}>
+    <div style={{ fontFamily: "'Inter', system-ui, sans-serif", background: 'var(--navy-dark)', color: '#fff', minHeight: '100vh', overflowX: 'hidden' }}>
       <style>{`
         *  { box-sizing: border-box; margin: 0; padding: 0; }
         section { scroll-margin-top: 64px; }
         ::-webkit-scrollbar { width: 5px; }
-        ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+        ::-webkit-scrollbar-thumb { background: var(--gold-dark); border-radius: 99px; }
         @media (prefers-reduced-motion: reduce) {
           *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
         }
@@ -989,461 +1058,360 @@ export default function LandingPage() {
 
       <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} lang={lang} switchLang={switchLang} authed={authed} t={t}/>
 
-      {/* ══ NAV BAR ══════════════════════════════════════════════════════════ */}
+      {/* ══ NAV ══════════════════════════════════════════════════════════════ */}
       <nav
         className="topbar"
         style={{
-          background: navSolid ? 'rgba(15,31,61,0.97)' : 'transparent',
-          borderBottom: navSolid ? '1px solid var(--border-nav)' : 'none',
+          background: navSolid ? 'rgba(6,13,26,0.94)' : 'transparent',
+          borderBottom: navSolid ? '1px solid rgba(255,255,255,0.1)' : '1px solid transparent',
           backdropFilter: navSolid ? 'blur(14px)' : 'none',
           boxShadow: 'none',
-          transition: 'background var(--dur-slow), border var(--dur-slow)',
-          padding: `0 ${isMob ? '16px' : '32px'}`,
+          transition: 'background var(--dur-slow), border-color var(--dur-slow)',
+          padding: isMob ? '0 18px' : '0 clamp(28px, 5vw, 72px)',
           gap: 16,
         }}
       >
-        {/* Brand */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
-          <div style={{ width: 34, height: 34, borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--gold)', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 0 }}>
+          <div style={{ width: 34, height: 34, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)', flexShrink: 0 }}>
             <LutherRose size={34}/>
           </div>
-          <div className="topbar-brand" style={{ color: navSolid ? '#fff' : '#fff' }}>
-            KKKT DMP
-            <span>Yombo</span>
+          <div style={{ minWidth: 0 }}>
+            <p className="font-display" style={{ fontSize: 14, fontWeight: 800, color: '#fff', letterSpacing: '-0.02em', lineHeight: 1.1 }}>KKKT DMP</p>
+            <span className="font-mono" style={{ display: 'block', fontSize: 9, fontWeight: 700, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--gold)' }}>Yombo</span>
           </div>
         </div>
 
-        {/* Desktop nav links */}
         {!isMob && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 26 }}>
             {[
+              ['#schedule', t.nav_schedule],
               ['#carousel', t.nav_services],
               ['#pastor',   t.pastor_title.split(' ').slice(-2).join(' ')],
-              ['#schedule', t.nav_schedule],
               ['#youtube',  'YouTube'],
               ['#location', t.nav_location],
             ].map(([href, label]) => (
               <a
                 key={href} href={href}
-                className="nav-item"
-                style={{ color: 'var(--text-nav)', padding: '0 2px', borderRadius: 0, background: 'transparent', width: 'auto', fontSize: 12, fontWeight: 600 }}
-                onMouseEnter={e => e.currentTarget.style.color = 'var(--gold)'}
-                onMouseLeave={e => e.currentTarget.style.color = 'var(--text-nav)'}
+                style={{
+                  fontSize: 12.5, fontWeight: 600, color: 'rgba(255,255,255,0.7)',
+                  textDecoration: 'none', paddingBottom: 3, borderBottom: '2px solid transparent',
+                  transition: 'color var(--dur-fast), border-color var(--dur-fast)',
+                }}
+                onMouseEnter={e => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.borderBottomColor = 'var(--gold)'; }}
+                onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.7)'; e.currentTarget.style.borderBottomColor = 'transparent'; }}
               >{label}</a>
             ))}
           </div>
         )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {/* Social icons (desktop) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           {!isMob && (
-            <div style={{ display: 'flex', gap: 4 }}>
+            <div style={{ display: 'flex', gap: 2 }}>
               {[
                 { href: 'https://www.youtube.com/@KKKTDMPYOMBO', icon: <YTIcon size={14}/>, color: '#FF0000' },
                 { href: 'https://www.instagram.com/kkktyombo/',  icon: <IGIcon size={14}/>, color: '#E1306C' },
               ].map(({ href, icon, color }) => (
                 <a
                   key={href} href={href} target="_blank" rel="noopener noreferrer"
-                  className="btn btn-ghost-inverse btn-icon btn-sm"
-                  style={{ borderRadius: 8, color }}
-                >
-                  {icon}
-                </a>
+                  style={{
+                    width: 32, height: 32, borderRadius: '50%', color: 'rgba(255,255,255,0.6)',
+                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                    transition: 'color var(--dur-fast)',
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.color = color; }}
+                  onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.6)'; }}
+                >{icon}</a>
               ))}
             </div>
           )}
 
-          {/* Language toggle */}
-          <div className="tabs-pill" style={{ background: 'rgba(255,255,255,0.1)', border: 'none', padding: 2 }}>
-            {['en', 'sw'].map(l => (
-              <button
-                key={l}
-                onClick={() => switchLang(l)}
-                className={`tab-pill${lang === l ? ' active' : ''}`}
-                style={{
-                  padding: isMob ? '3px 8px' : '3px 11px',
-                  fontSize: isMob ? 10 : 11,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  background: lang === l ? 'var(--gold)' : 'transparent',
-                  color: lang === l ? 'var(--navy-dark)' : 'rgba(255,255,255,0.6)',
-                }}
-              >{l}</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {['en', 'sw'].map((l, i) => (
+              <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {i === 1 && <span style={{ width: 1, height: 11, background: 'rgba(255,255,255,0.25)' }} />}
+                <button
+                  onClick={() => switchLang(l)}
+                  className="font-mono"
+                  style={{
+                    background: 'none', border: 'none', cursor: 'pointer',
+                    fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase',
+                    color: lang === l ? '#fff' : 'rgba(255,255,255,0.45)',
+                    borderBottom: lang === l ? '2px solid var(--gold)' : '2px solid transparent',
+                    // All four sides, never the shorthand beside one of them.
+                    paddingTop: 0, paddingLeft: 0, paddingRight: 0, paddingBottom: 2,
+                  }}
+                >{l}</button>
+              </span>
             ))}
           </div>
 
-          {/* Auth CTA (desktop) */}
           {!isMob && (
-            <Link href={authed ? '/dashboard' : '/auth/login'} className="btn btn-primary" style={{ borderRadius: 99, fontWeight: 700 }}>
+            <Link href={authed ? '/dashboard' : '/auth/login'} className="btn btn-primary btn-sm" style={{ borderRadius: 99, fontWeight: 700, marginLeft: 6 }}>
               {authed ? t.go_portal : t.login}
             </Link>
           )}
 
-          {/* Hamburger (mobile) */}
           {isMob && (
             <button
               onClick={() => setDrawerOpen(true)}
-              className="btn btn-ghost-inverse btn-icon btn-sm"
-              style={{ borderRadius: 9, flexDirection: 'column', gap: 4, height: 36, width: 36 }}
+              aria-label="Menu"
+              style={{
+                width: 38, height: 38, borderRadius: 9, border: '1px solid rgba(255,255,255,0.22)',
+                background: 'transparent', cursor: 'pointer',
+                display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4,
+              }}
             >
-              {[0,1,2].map(i => <span key={i} style={{ width: 16, height: 1.5, borderRadius: 99, background: '#fff', display: 'block' }}/>)}
+              {[0,1,2].map(i => <span key={i} style={{ width: 15, height: 1.5, borderRadius: 99, background: '#fff', display: 'block' }}/>)}
             </button>
           )}
         </div>
       </nav>
 
-      {/* ══ HERO ════════════════════════════════════════════════════════════ */}
+      {/* ══ HERO ═════════════════════════════════════════════════════════════ */}
       <HeroCarousel lang={lang} isMob={isMob} dbSlides={dbHeroSlides}/>
 
-      {/* ══ GALLERY ══════════════════════════════════════════════════════════ */}
-      {/* ⚠ Not drawn when the block is empty (BSS-KKKT-2026-055): a heading
-          over an empty frame reads as a broken page, where an absent section
-          reads as one the parish has not filled in yet. */}
-      {gallerySlides.length > 0 && (
-      <section id="carousel" style={{ background: 'var(--surface-page)', padding: sectionPad }}>
-        <div
-          ref={carRef}
-          style={{
-            maxWidth: 1100, margin: '0 auto', padding: pagePad,
-            opacity: carVis ? 1 : 0, transform: carVis ? 'none' : 'translateY(28px)',
-            transition: 'opacity 0.7s, transform 0.7s',
-          }}
-        >
-          <SectionHeader
-            title={t.carousel_title}
-            body={t.carousel_sub}
-          />
-          <GalleryCarousel lang={lang} slides={gallerySlides}/>
+      {/* ══ SCHEDULE — a dense dated list, like a what's-on panel ═══════════ */}
+      {schedule.length > 0 && (
+      <section id="schedule" style={{ background: 'var(--navy)', padding: band }}>
+        <div ref={schRef} style={{ ...PAD(isMob), ...reveal(schVis) }}>
+          <div style={{
+            display: 'grid', gridTemplateColumns: isMob ? '1fr' : '0.75fr 1.25fr',
+            gap: isMob ? 28 : 56, alignItems: 'start',
+          }}>
+            <div>
+              <Eyebrow n={num('schedule')}>{t.nav_schedule}</Eyebrow>
+              <Display>{t.schedule_title}</Display>
+              <Rule style={{ margin: '16px 0 18px' }} />
+              <p style={{ fontSize: isMob ? 14 : 15.5, color: 'rgba(255,255,255,0.6)', lineHeight: 1.8, maxWidth: '38ch' }}>
+                {t.schedule_sub}
+              </p>
+              <p className="font-mono" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.38)', fontStyle: 'italic', lineHeight: 1.7, marginTop: 16 }}>
+                * {t.schedule_note}
+              </p>
+            </div>
+
+            <div>
+              {schedule.map((s, i) => (
+                <div
+                  key={i}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: isMob ? 14 : 20,
+                    padding: isMob ? '12px 0' : '14px 0',
+                    borderBottom: '1px solid rgba(255,255,255,0.09)',
+                    opacity: schVis ? 1 : 0,
+                    transform: schVis ? 'none' : 'translateX(-10px)',
+                    transition: `opacity 0.45s ease ${i * 55}ms, transform 0.45s ease ${i * 55}ms`,
+                  }}
+                >
+                  {/* Date block */}
+                  <div style={{
+                    flexShrink: 0, width: isMob ? 58 : 66, textAlign: 'center',
+                    padding: isMob ? '8px 4px' : '10px 6px', borderRadius: 3,
+                    border: `1px solid ${s.highlight ? 'var(--gold)' : 'rgba(255,255,255,0.16)'}`,
+                    background: s.highlight ? 'rgba(196,154,42,0.14)' : 'transparent',
+                  }}>
+                    <p className="font-mono" style={{
+                      fontSize: 9.5, fontWeight: 700, letterSpacing: '0.1em',
+                      color: s.highlight ? 'var(--gold)' : 'rgba(255,255,255,0.5)', marginBottom: 2,
+                    }}>{dayShort(s.dayKey)}</p>
+                    <p className="font-mono" style={{
+                      fontSize: isMob ? 11 : 12, fontWeight: 800, color: '#fff', lineHeight: 1.1, whiteSpace: 'nowrap',
+                    }}>{String(s.time ?? '').split(' ')[0]}</p>
+                  </div>
+
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p className="font-display" style={{
+                      fontSize: isMob ? '1rem' : '1.2rem', fontWeight: 700, color: '#fff',
+                      letterSpacing: '-0.02em', lineHeight: 1.3,
+                    }}>
+                      {lang === 'sw' ? s.serviceSw : s.serviceEn}
+                    </p>
+                    <p className="font-mono" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', marginTop: 4, letterSpacing: '0.06em' }}>
+                      {t.days[s.dayKey]} · {s.time}
+                    </p>
+                  </div>
+
+                  {s.highlight && (
+                    <span className="font-mono" style={{
+                      flexShrink: 0, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.14em',
+                      textTransform: 'uppercase', color: 'var(--navy-dark)', background: 'var(--gold)',
+                      padding: '3px 7px', borderRadius: 2,
+                    }}>
+                      {lang === 'sw' ? 'Kuu' : 'Main'}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
       )}
 
-      {/* ══ STAFF / LEADERSHIP ═══════════════════════════════════════════════ */}
-      {/* Holds three things: the cards (staff), the bio (a translation key)
-          and the office hours (pastor_hours). Drawn while either block has
-          rows; the bio alone is not a section. */}
-      {(staffCards.length > 0 || pastorHours.length > 0) && (
-      <section id="pastor" style={{ background: 'var(--surface-card)', padding: sectionPad }}>
-        <div
-          ref={pastRef}
-          style={{
-            maxWidth: 1100, margin: '0 auto', padding: pagePad,
-            opacity: pastVis ? 1 : 0, transform: pastVis ? 'none' : 'translateY(28px)',
-            transition: 'opacity 0.7s, transform 0.7s',
-          }}
-        >
-          <SectionHeader title={t.pastor_title} body={lang === 'sw' ? 'Viongozi wetu wa kiroho walioteuliwa kutumika.' : 'Our dedicated spiritual leaders called to serve.'} center/>
-
-          {/* Staff cards grid */}
-          {staffCards.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(3,1fr)', gap: isMob ? 24 : 28, marginBottom: isMob ? 32 : 52 }}>
-            {staffCards.map((member, idx) => (
-              <div
-                key={idx}
-                className={member.featured ? 'card card-navy' : 'card'}
-                style={{
-                  overflow: 'hidden', display: 'flex', flexDirection: 'column',
-                  border: member.featured ? '1px solid var(--gold-dark)' : undefined,
-                  boxShadow: member.featured ? '0 20px 60px rgba(15,31,61,0.2)' : undefined,
-                  opacity: pastVis ? 1 : 0,
-                  transform: pastVis ? 'none' : 'translateY(20px)',
-                  transition: `opacity 0.7s ease ${idx * 120}ms, transform 0.7s ease ${idx * 120}ms`,
-                }}
-              >
-                {/* Photo */}
-                <div style={{ position: 'relative', aspectRatio: '3/4', background: 'linear-gradient(160deg, var(--navy) 0%, var(--navy-dark) 100%)', overflow: 'hidden' }}>
-                  <img
-                    src={member.photo}
-                    alt={lang === 'sw' ? (member.altSw ?? member.roleSw ?? '') : (member.altEn ?? member.roleEn ?? '')}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top', display: 'block' }}
-                    onError={e => {
-                      e.currentTarget.style.display = 'none';
-                      const sib = e.currentTarget.nextElementSibling;
-                      if (sib) sib.style.display = 'flex';
-                    }}
-                  />
-                  <div style={{ display: 'none', position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-                    <svg width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="24" r="14" fill="rgba(196,154,42,0.25)"/><ellipse cx="32" cy="58" rx="22" ry="14" fill="rgba(196,154,42,0.12)"/></svg>
-                  </div>
-                  <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 80, background: member.featured ? 'linear-gradient(to top, var(--navy-dark), transparent)' : 'linear-gradient(to top, rgba(15,31,61,0.85), transparent)' }}/>
-                </div>
-
-                {/* Card body */}
-                <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-                  <span className={`badge ${member.featured ? 'badge-gold' : 'badge-navy'}`} style={{ alignSelf: 'flex-start', marginBottom: 4 }}>
-                    {lang === 'sw' ? (member.badgeSw ?? '') : (member.badgeEn ?? '')}
-                  </span>
-                  <h3 className="card-title" style={{ color: member.featured ? '#fff' : undefined, fontSize: isMob ? '1.25rem' : '1.4rem', letterSpacing: '-0.01em' }}>
-                    {member.name ?? (lang === 'sw' ? member.nameSw : member.nameEn)}
-                  </h3>
-                  <p className="card-subtitle" style={{ color: member.featured ? 'rgba(255,255,255,0.45)' : undefined, marginBottom: 8 }}>
-                    {lang === 'sw' ? (member.roleSw ?? '') : (member.roleEn ?? '')}
-                  </p>
-                  {member.bio && (
-                    <p style={{ fontSize: 12, color: member.featured ? 'rgba(255,255,255,0.55)' : 'var(--text-secondary)', lineHeight: 1.7, maxWidth: 'none' }}>
-                      {member.bio}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ))}
+      {/* ══ GALLERY — full bleed, every photo at once ═══════════════════════ */}
+      {/* ⚠ Not drawn when the block is empty (BSS-KKKT-2026-055). */}
+      {gallerySlides.length > 0 && (
+      <section id="carousel" style={{ background: 'var(--navy-dark)', paddingTop: isMob ? 52 : 80 }}>
+        <div ref={carRef} style={reveal(carVis)}>
+          <div style={{ ...PAD(isMob), marginBottom: isMob ? 26 : 38, maxWidth: 680 }}>
+            <Eyebrow n={num('carousel')}>{t.nav_services}</Eyebrow>
+            <Display>{t.carousel_title}</Display>
+            <Rule style={{ margin: '16px 0 18px' }} />
+            <p style={{ fontSize: isMob ? 14 : 15.5, color: 'rgba(255,255,255,0.6)', lineHeight: 1.8 }}>
+              {t.carousel_sub}
+            </p>
           </div>
+          <GalleryMosaic lang={lang} slides={gallerySlides} isMob={isMob}/>
+        </div>
+      </section>
+      )}
+
+      {/* ══ LEADERSHIP ═══════════════════════════════════════════════════════ */}
+      {/* Holds the tiles (staff), the bio (a translation key) and the office
+          hours (pastor_hours). Drawn while either block has rows. */}
+      {(staffCards.length > 0 || pastorHours.length > 0) && (
+      <section id="pastor" style={{ background: 'var(--navy-dark)', paddingTop: isMob ? 56 : 88 }}>
+        <div ref={pastRef} style={reveal(pastVis)}>
+          <div style={{ ...PAD(isMob), marginBottom: isMob ? 26 : 38, maxWidth: 680 }}>
+            <Eyebrow n={num('pastor')}>{lang === 'sw' ? 'Viongozi' : 'Leadership'}</Eyebrow>
+            <Display>{t.pastor_title}</Display>
+            <Rule style={{ margin: '16px 0 18px' }} />
+            <p style={{ fontSize: isMob ? 14 : 15.5, color: 'rgba(255,255,255,0.6)', lineHeight: 1.8 }}>
+              {lang === 'sw' ? 'Viongozi wetu wa kiroho walioteuliwa kutumika.' : 'Our dedicated spiritual leaders called to serve.'}
+            </p>
+          </div>
+
+          {staffCards.length > 0 && (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: isMob ? '1fr' : `repeat(${Math.min(Math.max(staffCards.length, 2), 4)}, 1fr)`,
+              gap: 3,
+            }}>
+              {staffCards.map((member, idx) => (
+                <StaffTile
+                  key={idx}
+                  member={member}
+                  lang={lang}
+                  isMob={isMob}
+                  wide={Boolean(member.featured) && staffCards.length > 2}
+                />
+              ))}
+            </div>
           )}
 
-          {/* Bio + Office Hours */}
-          <div
-            className="card"
-            style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : '1fr 1fr', gap: isMob ? 28 : 48, alignItems: 'start', padding: isMob ? '24px 20px' : '40px 44px' }}
-          >
-            {/* Bio column */}
-            <div>
-              <p className="page-header-eyebrow" style={{ color: 'var(--gold)', background: 'none', marginBottom: 10 }}>
-                {lang === 'sw' ? 'Kuhusu Mchungaji' : 'About the Pastor'}
-              </p>
-              <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.75, marginBottom: 20, maxWidth: '36ch' }}>
-                {t.pastor_bio}
-              </p>
-              <Link href="/auth/register" className="btn btn-primary" style={{ borderRadius: 99, gap: 8 }}>
-                {t.pastor_meet}<ArrowRight size={12}/>
-              </Link>
-            </div>
+          {/* The one light band — bio and office hours */}
+          <div style={{ background: 'var(--surface-page)', color: 'var(--text-primary)', padding: band, marginTop: staffCards.length > 0 ? 0 : 0 }}>
+            <div style={{
+              ...PAD(isMob), display: 'grid',
+              gridTemplateColumns: isMob ? '1fr' : '1fr 1fr',
+              gap: isMob ? 36 : 64, alignItems: 'start',
+            }}>
+              <div>
+                <Eyebrow light={false}>{lang === 'sw' ? 'Kuhusu Mchungaji' : 'About the Pastor'}</Eyebrow>
+                <p style={{ fontSize: isMob ? 15 : 17, color: 'var(--text-primary)', lineHeight: 1.85, marginBottom: 24, maxWidth: '42ch' }}>
+                  {t.pastor_bio}
+                </p>
+                <Link href="/auth/register" className="btn btn-primary" style={{ borderRadius: 99, gap: 8 }}>
+                  {t.pastor_meet}<ArrowRight size={12}/>
+                </Link>
+              </div>
 
-            {/* Office hours card */}
-            {pastorHours.length > 0 && (
-            <div>
-              <div className="card" style={{ overflow: 'hidden', boxShadow: 'none', border: '1px solid var(--border-default)' }}>
-                <div className="card-header" style={{ background: 'var(--navy)', padding: '14px 20px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <ClockIcon size={16}/>
-                    <h4 className="card-title" style={{ color: '#fff', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                      {t.pastor_hours_title}
-                    </h4>
-                  </div>
-                </div>
-                <div style={{ padding: '8px 4px' }}>
-                  {pastorHours.map((h, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        padding: '11px 16px', borderRadius: 10, margin: '2px 4px',
-                        background: i % 2 === 0 ? 'var(--surface-page)' : 'transparent',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span className="status-dot active"/>
-                        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{t.days[h.dayKey]}</span>
+              {pastorHours.length > 0 && (
+                <div>
+                  <Eyebrow light={false}>{t.pastor_hours_title}</Eyebrow>
+                  <div style={{ borderTop: '1px solid var(--border-default)' }}>
+                    {pastorHours.map((h, i) => (
+                      <div key={i} style={{
+                        display: 'flex', alignItems: 'baseline', justifyContent: 'space-between',
+                        gap: 16, padding: '13px 0', borderBottom: '1px solid var(--border-subtle)',
+                      }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--navy)' }}>{t.days[h.dayKey]}</span>
+                        <span className="font-mono" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                          {lang === 'sw' ? h.timeSw : h.timeEn}
+                        </span>
                       </div>
-                      <span className="font-mono" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                        {lang === 'sw' ? h.timeSw : h.timeEn}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="card-footer">
-                  <p style={{ fontSize: 11, color: 'var(--text-tertiary)', fontStyle: 'italic', lineHeight: 1.5, maxWidth: 'none' }}>
+                    ))}
+                  </div>
+                  <p style={{ fontSize: 11, color: 'var(--text-tertiary)', fontStyle: 'italic', lineHeight: 1.7, marginTop: 12 }}>
                     * {t.pastor_hours_note}
                   </p>
                 </div>
-              </div>
+              )}
             </div>
-            )}
           </div>
-
-          {/* Social links */}
-          <div style={{ display: 'flex', gap: 8, marginTop: 18 }}>
-            {[
-              { href: 'https://www.youtube.com/@KKKTDMPYOMBO', icon: <YTIcon size={15}/>, label: 'YouTube', color: '#FF0000' },
-              { href: 'https://www.instagram.com/kkktyombo/',  icon: <IGIcon size={15}/>, label: 'Instagram', color: '#E1306C' },
-            ].map(({ href, icon, label, color }) => (
-              <a
-                key={label} href={href} target="_blank" rel="noopener noreferrer"
-                className="btn btn-secondary"
-                style={{ borderRadius: 10, gap: 6, fontWeight: 700 }}
-                onMouseEnter={e => { e.currentTarget.style.background = `${color}10`; e.currentTarget.style.borderColor = `${color}44`; }}
-                onMouseLeave={e => { e.currentTarget.style.background = ''; e.currentTarget.style.borderColor = ''; }}
-              >
-                <span style={{ color }}>{icon}</span>{label}
-              </a>
-            ))}
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* ══ SCHEDULE ═════════════════════════════════════════════════════════ */}
-      {schedule.length > 0 && (
-      <section id="schedule" style={{ background: 'var(--surface-page)', padding: sectionPad }}>
-        <div
-          ref={schRef}
-          style={{
-            maxWidth: 860, margin: '0 auto', padding: pagePad,
-            opacity: schVis ? 1 : 0, transform: schVis ? 'none' : 'translateY(28px)',
-            transition: 'opacity 0.7s, transform 0.7s',
-          }}
-        >
-          <SectionHeader title={t.schedule_title} body={t.schedule_sub} center/>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {schedule.map((s, i) => (
-              <div
-                key={i}
-                className={s.highlight ? 'card card-navy' : 'card'}
-                style={{
-                  display: 'flex', alignItems: 'stretch',
-                  borderLeft: `4px solid ${s.highlight ? 'var(--gold)' : 'var(--border-strong)'}`,
-                  borderRadius: 12, overflow: 'hidden', padding: 0,
-                  boxShadow: s.highlight ? '0 4px 18px rgba(15,31,61,0.15)' : undefined,
-                  opacity: schVis ? 1 : 0,
-                  transform: schVis ? 'none' : 'translateX(-16px)',
-                  transition: `opacity 0.5s ease ${i * 65}ms, transform 0.5s ease ${i * 65}ms`,
-                }}
-              >
-                {/* Time column */}
-                <div style={{
-                  flexShrink: 0, width: isMob ? 86 : 108,
-                  padding: isMob ? '14px 10px' : '18px 16px',
-                  borderRight: `1px solid ${s.highlight ? 'rgba(255,255,255,0.1)' : 'var(--border-subtle)'}`,
-                }}>
-                  <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: s.highlight ? 'var(--gold)' : 'var(--navy)', marginBottom: 2 }}>
-                    {t.days[s.dayKey]}
-                  </p>
-                  <p className="font-mono" style={{ fontSize: isMob ? 11 : 12, fontWeight: 600, color: s.highlight ? 'rgba(255,255,255,0.55)' : 'var(--text-secondary)' }}>
-                    {s.time}
-                  </p>
-                </div>
-
-                {/* Service name */}
-                <div style={{ flex: 1, padding: isMob ? '14px 12px' : '18px 20px', display: 'flex', alignItems: 'center' }}>
-                  <p style={{ fontSize: isMob ? 13 : 14, fontWeight: s.highlight ? 700 : 600, color: s.highlight ? '#fff' : 'var(--text-primary)', lineHeight: 1.35, maxWidth: 'none' }}>
-                    {lang === 'sw' ? s.serviceSw : s.serviceEn}
-                  </p>
-                </div>
-
-                {/* Badge (desktop highlight rows) */}
-                {s.highlight && !isMob && (
-                  <div style={{ padding: '0 18px', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                    <span className="badge badge-gold">{lang === 'sw' ? 'Muhimu' : 'Main'}</span>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <p style={{ textAlign: 'center', fontSize: 11, color: 'var(--text-tertiary)', marginTop: 20, fontStyle: 'italic' }}>
-            * {t.schedule_note}
-          </p>
         </div>
       </section>
       )}
 
       {/* ══ YOUTUBE ══════════════════════════════════════════════════════════ */}
-      <section id="youtube" style={{ background: 'var(--surface-card)', padding: sectionPad }}>
-        <div
-          ref={ytRef}
-          style={{
-            maxWidth: 1100, margin: '0 auto', padding: pagePad,
-            opacity: ytVis ? 1 : 0, transform: ytVis ? 'none' : 'translateY(28px)',
-            transition: 'opacity 0.7s, transform 0.7s',
-          }}
-        >
-          {/* Section header + CTA row */}
-          <div style={{ display: 'flex', alignItems: isMob ? 'flex-start' : 'center', justifyContent: 'space-between', flexDirection: isMob ? 'column' : 'row', gap: 16, marginBottom: isMob ? 24 : 40 }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                <div className="gold-bar-v" style={{ height: 18, background: '#FF0000' }}/>
-                <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--text-tertiary)' }}>
-                  {lang === 'sw' ? 'Chaneli Mpya' : 'New Channel'}
-                </span>
-              </div>
-              <h2 className="font-display" style={{ fontSize: 'clamp(1.8rem,4vw,2.8rem)', fontWeight: 700, color: 'var(--navy)', lineHeight: 1.15, letterSpacing: '-0.02em', marginBottom: 8 }}>
-                {t.youtube_title}
-              </h2>
-              <p style={{ fontSize: isMob ? 13 : 14, color: 'var(--text-secondary)', lineHeight: 1.65, maxWidth: 420 }}>{t.youtube_sub}</p>
+      <section id="youtube" style={{ background: 'var(--navy-dark)', padding: band }}>
+        <div ref={ytRef} style={{ ...PAD(isMob), ...reveal(ytVis) }}>
+          <div style={{
+            display: 'flex', alignItems: isMob ? 'flex-start' : 'flex-end', justifyContent: 'space-between',
+            flexDirection: isMob ? 'column' : 'row', gap: 22, marginBottom: isMob ? 28 : 40,
+          }}>
+            <div style={{ maxWidth: 560 }}>
+              <Eyebrow n={num('youtube')}>{lang === 'sw' ? 'Chaneli Mpya' : 'New Channel'}</Eyebrow>
+              <Display>{t.youtube_title}</Display>
+              <Rule style={{ margin: '16px 0 18px' }} />
+              <p style={{ fontSize: isMob ? 14 : 15.5, color: 'rgba(255,255,255,0.6)', lineHeight: 1.8, maxWidth: '44ch' }}>
+                {t.youtube_sub}
+              </p>
             </div>
-
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
-              <a href="https://www.youtube.com/@KKKTDMPYOMBO" target="_blank" rel="noopener noreferrer" className="btn btn-danger btn-lg" style={{ background: '#FF0000', borderColor: '#FF0000', borderRadius: 99, gap: 7, boxShadow: '0 4px 16px rgba(255,0,0,0.3)' }}>
-                <YTIcon size={16}/>{t.youtube_cta}
-              </a>
-              <a href="https://www.instagram.com/kkktyombo/" target="_blank" rel="noopener noreferrer" className="btn btn-lg" style={{ background: 'linear-gradient(135deg,#405DE6,#5851DB,#833AB4,#C13584,#E1306C,#FD1D1D)', color: '#fff', border: 'none', borderRadius: 99, gap: 7, boxShadow: '0 4px 16px rgba(225,48,108,0.3)' }}>
-                <IGIcon size={16}/>Instagram
-              </a>
-            </div>
+            <a href="https://www.youtube.com/@KKKTDMPYOMBO" target="_blank" rel="noopener noreferrer"
+               className="btn btn-lg" style={{ background: '#FF0000', borderColor: '#FF0000', color: '#fff', borderRadius: 99, gap: 8, flexShrink: 0 }}>
+              <YTIcon size={15}/>{t.youtube_cta}
+            </a>
           </div>
 
-          {/* Video grid */}
           {ytLoading ? (
-            <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(3,1fr)', gap: 16 }}>
-              {[1,2,3,4,5,6].map(i => <VideoSkeleton key={i}/>)}
+            <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(auto-fill,minmax(260px,1fr))', gap: isMob ? 24 : 26 }}>
+              {[1,2,3,4].map(i => <VideoSkeleton key={i}/>)}
             </div>
           ) : ytError || videos.length === 0 ? (
-            <div className="empty-state card" style={{ padding: isMob ? '32px 20px' : '48px 40px' }}>
-              <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(255,0,0,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
-                <YTIcon size={28}/>
-              </div>
-              <p className="empty-state-title">{t.youtube_empty}</p>
-              <div className="empty-state-actions">
-                <a href="https://www.youtube.com/@KKKTDMPYOMBO" target="_blank" rel="noopener noreferrer" className="btn btn-danger" style={{ background: '#FF0000', borderColor: '#FF0000', borderRadius: 99, gap: 6 }}>
-                  <YTIcon size={14}/>@KKKTDMPYOMBO
-                </a>
-              </div>
+            <div style={{ textAlign: 'center', padding: isMob ? '44px 20px' : '64px 40px', border: '1px dashed rgba(255,255,255,0.18)' }}>
+              <div style={{ color: '#FF0000', marginBottom: 14, display: 'flex', justifyContent: 'center' }}><YTIcon size={28}/></div>
+              <p className="font-display" style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', marginBottom: 16, letterSpacing: '-0.015em' }}>
+                {t.youtube_empty}
+              </p>
+              <a href="https://www.youtube.com/@KKKTDMPYOMBO" target="_blank" rel="noopener noreferrer"
+                 className="font-mono" style={{ fontSize: 12, fontWeight: 700, color: '#fff', textDecoration: 'none', borderBottom: '2px solid var(--gold)', paddingBottom: 2 }}>
+                @KKKTDMPYOMBO
+              </a>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(auto-fill,minmax(300px,1fr))', gap: 16 }}>
-              {videos.map((v) => <VideoCard key={v.id} video={v} isMob={isMob}/>)}
-            </div>
-          )}
-
-          {videos.length > 0 && (
-            <div style={{ textAlign: 'center', marginTop: 32 }}>
-              <a href="https://www.youtube.com/@KKKTDMPYOMBO" target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-lg" style={{ borderRadius: 99 }}>
-                {lang === 'sw' ? 'Tazama video zote →' : 'View all videos →'}
-              </a>
+            <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(auto-fill,minmax(260px,1fr))', gap: isMob ? 24 : 26 }}>
+              {videos.map((v) => <VideoCard key={v.id} video={v}/>)}
             </div>
           )}
         </div>
       </section>
 
-      {/* ══ MAP / LOCATION ════════════════════════════════════════════════════ */}
-      <section id="location" style={{ background: 'var(--navy-dark)', padding: sectionPad }}>
-        <div
-          ref={mapRef}
-          style={{
-            maxWidth: 1100, margin: '0 auto', padding: pagePad,
-            opacity: mapVis ? 1 : 0, transform: mapVis ? 'none' : 'translateY(28px)',
-            transition: 'opacity 0.7s, transform 0.7s',
-          }}
-        >
-          <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : '1fr 1fr', gap: isMob ? 28 : 48, alignItems: 'center' }}>
-            {/* Text column */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                <div className="gold-bar-v" style={{ height: 18 }}/>
-                <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--gold)' }}>{t.nav_location}</span>
-              </div>
-              <h2 className="font-display" style={{ fontSize: 'clamp(1.8rem,3.5vw,2.8rem)', fontWeight: 700, color: '#fff', lineHeight: 1.15, letterSpacing: '-0.02em', marginBottom: 14 }}>
-                {t.map_title}
-              </h2>
-              <p style={{ fontSize: isMob ? 13 : 15, color: 'rgba(255,255,255,0.6)', lineHeight: 1.7, marginBottom: 22, maxWidth: '36ch' }}>
+      {/* ══ LOCATION — map to the edge ═══════════════════════════════════════ */}
+      <section id="location" style={{ background: 'var(--navy)' }}>
+        <div ref={mapRef} style={reveal(mapVis)}>
+          <div style={{
+            display: 'grid', gridTemplateColumns: isMob ? '1fr' : '0.85fr 1.15fr',
+            alignItems: 'stretch', minHeight: isMob ? undefined : 460,
+          }}>
+            <div style={{ padding: isMob ? '52px 22px' : 'clamp(56px,6vw,88px) clamp(28px,5vw,72px)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <Eyebrow n={num('location')}>{t.nav_location}</Eyebrow>
+              <Display>{t.map_title}</Display>
+              <Rule style={{ margin: '16px 0 18px' }} />
+              <p style={{ fontSize: isMob ? 14 : 15.5, color: 'rgba(255,255,255,0.6)', lineHeight: 1.8, marginBottom: 24, maxWidth: '34ch' }}>
                 {t.map_sub}
               </p>
-
-              {/* Address banner */}
-              <div className="banner banner-navy" style={{ borderColor: 'var(--gold-dark)', borderRadius: 12 }}>
-                <MapPin size={16}/>
-                <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', lineHeight: 1.6, maxWidth: 'none' }}>
-                  {t.map_address}
-                </p>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', paddingTop: 20, borderTop: '1px solid rgba(255,255,255,0.14)' }}>
+                <span style={{ color: 'var(--gold)', flexShrink: 0, marginTop: 2 }}><MapPin size={16}/></span>
+                <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.78)', lineHeight: 1.75 }}>{t.map_address}</p>
               </div>
             </div>
 
-            {/* Map embed */}
-            <div style={{ borderRadius: 16, overflow: 'hidden', border: '2px solid var(--gold-dark)', boxShadow: '0 16px 48px rgba(0,0,0,0.4)' }}>
+            <div style={{ minHeight: isMob ? 320 : undefined }}>
               <iframe
                 src="https://www.google.com/maps/embed?pb=!1m14!1m8!1m3!1d70476.635097538!2d39.2377202!3d-6.864696!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x185c4a001f086fdb%3A0x8bf3060642c53afa!2sKanisa%20La%20Kiinjili%20La%20Kilutheri%20Ushirika%20Wa%20Yombo!5e1!3m2!1sen!2stz!4v1775278389841!5m2!1sen!2stz"
-                width="100%" height={isMob ? 280 : 380}
-                style={{ border: 0, display: 'block' }}
+                width="100%" height="100%"
+                style={{ border: 0, display: 'block', minHeight: isMob ? 320 : 460 }}
                 allowFullScreen loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
                 title="KKKT DMP Yombo"
@@ -1454,59 +1422,48 @@ export default function LandingPage() {
       </section>
 
       {/* ══ PORTAL CTA ═══════════════════════════════════════════════════════ */}
-      <section style={{ background: 'var(--surface-page)', padding: sectionPad, position: 'relative', overflow: 'hidden' }}>
-        {/* Subtle pattern */}
-        <div className="bg-grid" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: 0.5 }}/>
-
-        <div
-          ref={porRef}
-          style={{
-            maxWidth: 740, margin: '0 auto', padding: pagePad,
-            textAlign: 'center', position: 'relative', zIndex: 1,
-            opacity: porVis ? 1 : 0, transform: porVis ? 'none' : 'translateY(28px)',
-            transition: 'opacity 0.7s, transform 0.7s',
-          }}
-        >
-          {/* Luther rose badge */}
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}>
-            <div style={{ width: 64, height: 64, borderRadius: '50%', overflow: 'hidden', border: '3px solid var(--gold)', boxShadow: '0 0 0 6px rgba(196,154,42,0.12)' }}>
-              <LutherRose size={64}/>
+      <section style={{ background: 'var(--navy-dark)', padding: isMob ? '64px 0' : 'clamp(80px,8vw,120px) 0', position: 'relative', overflow: 'hidden' }}>
+        <div style={{
+          position: 'absolute', inset: 0, pointerEvents: 'none',
+          background: 'radial-gradient(60% 70% at 50% 0%, rgba(196,154,42,0.16), transparent 70%)',
+        }}/>
+        <div ref={porRef} style={{ ...PAD(isMob), textAlign: 'center', position: 'relative', zIndex: 1, ...reveal(porVis) }}>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 22 }}>
+            <div style={{ width: 54, height: 54, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)' }}>
+              <LutherRose size={54}/>
             </div>
           </div>
 
-          {/* Divider label */}
-          <div className="divider-label" style={{ justifyContent: 'center', marginBottom: 20 }}>
-            <div className="divider-gold" style={{ width: 32 }}/>
-            <svg width="12" height="12" viewBox="0 0 28 28" fill="none">
-              <rect x="11.5" y="2" width="5" height="24" rx="2.5" fill="var(--gold)"/>
-              <rect x="2" y="10.5" width="24" height="5" rx="2.5" fill="var(--gold)"/>
-            </svg>
-            <div className="divider-gold" style={{ width: 32 }}/>
-          </div>
-
-          <h2 className="font-display" style={{ fontSize: 'clamp(1.8rem,4vw,2.8rem)', fontWeight: 700, color: 'var(--navy)', lineHeight: 1.2, letterSpacing: '-0.02em', marginBottom: 14 }}>
+          <h2 className="font-display" style={{
+            fontSize: isMob ? 'clamp(1.9rem,8vw,2.4rem)' : 'clamp(2.4rem,4.4vw,3.6rem)',
+            fontWeight: 800, color: '#fff', lineHeight: 1.06, letterSpacing: '-0.03em', marginBottom: 18,
+          }}>
             {t.portal_title}
           </h2>
-          <p style={{ fontSize: isMob ? 13 : 15, color: 'var(--text-secondary)', lineHeight: 1.75, maxWidth: 500, margin: '0 auto 28px' }}>
+          <Rule w={56} style={{ margin: '0 auto 22px' }} />
+          <p style={{ fontSize: isMob ? 14.5 : 16, color: 'rgba(255,255,255,0.65)', lineHeight: 1.85, maxWidth: 520, margin: '0 auto 26px' }}>
             {t.portal_sub}
           </p>
 
-          {/* Feature badges */}
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 32 }}>
+          <p className="font-mono" style={{
+            display: 'flex', justifyContent: 'center', flexWrap: 'wrap',
+            gap: isMob ? '8px 12px' : '8px 16px', marginBottom: 32,
+            fontSize: 10.5, fontWeight: 600, letterSpacing: '0.1em',
+            textTransform: 'uppercase', color: 'rgba(255,255,255,0.5)',
+          }}>
             {t.portal_features.map((f, i) => (
-              <span key={i} className="badge badge-navy" style={{ fontSize: isMob ? 11 : 12 }}>
-                <span className="status-dot active" style={{ width: 6, height: 6 }}/>
+              <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: isMob ? 12 : 16 }}>
+                {i > 0 && <span style={{ color: 'var(--gold)' }}>·</span>}
                 {f}
               </span>
             ))}
-          </div>
+          </p>
 
-          {/* CTA buttons */}
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap', flexDirection: isMob ? 'column' : 'row', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: isMob ? 14 : 20, flexWrap: 'wrap', flexDirection: isMob ? 'column' : 'row', alignItems: 'center' }}>
             <Link href="/auth/register" className="btn btn-primary btn-xl" style={{ borderRadius: 99, gap: 8, ...(isMob ? { width: '100%' } : {}) }}>
               {t.portal_cta}<ArrowRight size={13}/>
             </Link>
-            <Link href="/auth/login" className="btn btn-secondary btn-xl" style={{ borderRadius: 99, ...(isMob ? { width: '100%' } : {}) }}>
+            <Link href="/auth/login" style={{ fontSize: 13.5, fontWeight: 700, color: '#fff', textDecoration: 'none', borderBottom: '2px solid var(--gold)', paddingBottom: 2 }}>
               {t.portal_login}
             </Link>
           </div>
@@ -1514,32 +1471,42 @@ export default function LandingPage() {
       </section>
 
       {/* ══ FOOTER ═══════════════════════════════════════════════════════════ */}
-      <footer style={{ background: 'var(--navy-dark)', borderTop: '1px solid var(--gold-dark)', padding: isMob ? '28px 20px' : '36px 32px' }}>
-        <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16, marginBottom: 20 }}>
-            {/* Brand */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{ width: 36, height: 36, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)', flexShrink: 0 }}>
-                <LutherRose size={36}/>
+      <footer style={{ background: '#040a14', padding: isMob ? '36px 22px 30px' : '48px clamp(28px,5vw,72px) 36px' }}>
+        <div>
+          <div style={{
+            display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
+            flexWrap: 'wrap', gap: 24, paddingBottom: 24, borderBottom: '1px solid rgba(255,255,255,0.09)',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
+              <div style={{ width: 40, height: 40, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)', flexShrink: 0 }}>
+                <LutherRose size={40}/>
               </div>
-              <div className="topbar-brand" style={{ color: '#fff' }}>
-                KKKT DMP YOMBO
-                <span>Kanisa La Kiinjili La Kilutheri</span>
+              <div>
+                <p className="font-display" style={{ fontSize: 15, fontWeight: 800, color: '#fff', letterSpacing: '-0.02em', lineHeight: 1.2 }}>
+                  KKKT DMP YOMBO
+                </p>
+                <span style={{ display: 'block', fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 3 }}>
+                  Kanisa La Kiinjili La Kilutheri
+                </span>
               </div>
             </div>
 
-            {/* Social */}
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {[
-                { href: 'https://www.youtube.com/@KKKTDMPYOMBO', icon: <YTIcon size={16}/>, label: 'YouTube', color: '#FF0000' },
-                { href: 'https://www.instagram.com/kkktyombo/',  icon: <IGIcon size={16}/>, label: 'Instagram', color: '#E1306C' },
+                { href: 'https://www.youtube.com/@KKKTDMPYOMBO', icon: <YTIcon size={15}/>, label: 'YouTube', color: '#FF0000' },
+                { href: 'https://www.instagram.com/kkktyombo/',  icon: <IGIcon size={15}/>, label: 'Instagram', color: '#E1306C' },
               ].map(({ href, icon, label, color }) => (
                 <a
                   key={label} href={href} target="_blank" rel="noopener noreferrer"
-                  className="btn btn-ghost-inverse"
-                  style={{ borderRadius: 99, gap: 6, fontSize: 11 }}
-                  onMouseEnter={e => { e.currentTarget.style.background = `${color}22`; e.currentTarget.style.borderColor = `${color}44`; }}
-                  onMouseLeave={e => { e.currentTarget.style.background = ''; e.currentTarget.style.borderColor = ''; }}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 7,
+                    padding: '9px 15px', borderRadius: 99, textDecoration: 'none',
+                    border: '1px solid rgba(255,255,255,0.16)', color: 'rgba(255,255,255,0.78)',
+                    fontSize: 11.5, fontWeight: 700,
+                    transition: 'border-color var(--dur-fast), background var(--dur-fast)',
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.background = `${color}22`; e.currentTarget.style.borderColor = `${color}55`; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.16)'; }}
                 >
                   <span style={{ color }}>{icon}</span>{label}
                 </a>
@@ -1547,10 +1514,8 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="divider" style={{ borderColor: 'var(--gold-dark)', marginBottom: 16 }}/>
-
-          <p style={{ fontSize: 10, color: 'rgba(255,255,255,0.28)', fontWeight: 500, textAlign: 'center', maxWidth: 'none' }}>
-            © {new Date().getFullYear()} KKKT DMP Yombo. {t.footer_rights}
+          <p className="font-mono" style={{ fontSize: 10, color: 'rgba(255,255,255,0.3)', fontWeight: 500, textAlign: 'center', letterSpacing: '0.06em', paddingTop: 22 }}>
+            © {new Date().getFullYear()} KKKT DMP YOMBO · {t.footer_rights}
           </p>
         </div>
       </footer>
