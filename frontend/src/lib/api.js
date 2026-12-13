@@ -499,7 +499,18 @@ export const projectApi = {
   // §10 — CONTRACTS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  getContracts:   (projectId)                       => api.get(`/projects/${projectId}/contracts`),
+  /**
+   * ⚠ THESE ARE NAMED list*, AS THE CONTROLLER NAMES THEM.
+   *
+   * They were getContracts / getPayments / getPhotos / getDocuments here while
+   * controllers/projectsController.js calls them listContracts, listPayments,
+   * listPhotos and listDocuments — and the project detail page, written
+   * against the controller, called list*. The result was
+   * "E.F$.listPhotos is not a function" the moment anyone opened the Photos
+   * tab. The get* spellings are kept below as aliases so nothing that already
+   * uses them breaks.
+   */
+  listContracts:  (projectId)                       => api.get(`/projects/${projectId}/contracts`),
   getContract:    (projectId, contractId)           => api.get(`/projects/${projectId}/contracts/${contractId}`),
   createContract: (projectId, data)                 => api.post(`/projects/${projectId}/contracts`, data),
   updateContract: (projectId, contractId, data)     => api.patch(`/projects/${projectId}/contracts/${contractId}`, data),
@@ -507,7 +518,7 @@ export const projectApi = {
 
   // ── Contract Variations ───────────────────────────────────────────────────
 
-  getVariations:   (projectId, contractId)                    => api.get(`/projects/${projectId}/contracts/${contractId}/variations`),
+  listVariations:  (projectId, contractId)                    => api.get(`/projects/${projectId}/contracts/${contractId}/variations`),
   createVariation: (projectId, contractId, data)              => api.post(`/projects/${projectId}/contracts/${contractId}/variations`, data),
   updateVariation: (projectId, contractId, variationId, data) => api.patch(`/projects/${projectId}/contracts/${contractId}/variations/${variationId}`, data),
 
@@ -515,7 +526,12 @@ export const projectApi = {
   // PAYMENTS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  getPayments:   (projectId, params = {}) => api.get(`/projects/${projectId}/payments${qs(params)}`),
+  /**
+   * Returns { success, payments, grand_total, meta:{ total, page, limit, pages } }.
+   * grand_total is every payment on the project, NOT the page — do not sum
+   * the rows on screen and call it the total.
+   */
+  listPayments:  (projectId, params = {}) => api.get(`/projects/${projectId}/payments${qs(params)}`),
   createPayment: (projectId, data)        => api.post(`/projects/${projectId}/payments`, data),
   updatePayment: (projectId, paymentId, data) => api.patch(`/projects/${projectId}/payments/${paymentId}`, data),
   deletePayment: (projectId, paymentId)       => api.delete(`/projects/${projectId}/payments/${paymentId}`),
@@ -524,7 +540,8 @@ export const projectApi = {
   // DOCUMENTS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  getDocuments:   (projectId, params = {}) => api.get(`/projects/${projectId}/documents${qs(params)}`),
+  /** Returns { success, documents } — no meta, so there is no pagination here. */
+  listDocuments:  (projectId, params = {}) => api.get(`/projects/${projectId}/documents${qs(params)}`),
   addDocument:    (projectId, data)        => api.post(`/projects/${projectId}/documents`, data),
   deleteDocument: (projectId, documentId) => api.delete(`/projects/${projectId}/documents/${documentId}`),
 
@@ -532,7 +549,8 @@ export const projectApi = {
   // PHOTOS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  getPhotos:   (projectId, params = {}) => api.get(`/projects/${projectId}/photos${qs(params)}`),
+  /** Returns { success, photos, meta:{ total, page, limit, pages } }. */
+  listPhotos:  (projectId, params = {}) => api.get(`/projects/${projectId}/photos${qs(params)}`),
   addPhoto:    (projectId, data)        => api.post(`/projects/${projectId}/photos`, data),
   updatePhoto: (projectId, photoId, data) => api.patch(`/projects/${projectId}/photos/${photoId}`, data),
   deletePhoto: (projectId, photoId)       => api.delete(`/projects/${projectId}/photos/${photoId}`),
@@ -541,7 +559,7 @@ export const projectApi = {
   // §9 — LAND ASSETS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  getLandAssets:  (params = {}) => api.get(`/projects/land-assets${qs(params)}`),
+  listLandAssets: (params = {}) => api.get(`/projects/land-assets${qs(params)}`),
   getLandAsset:   (id)          => api.get(`/projects/land-assets/${id}`),
   createLandAsset:(data)        => api.post('/projects/land-assets', data),
   updateLandAsset:(id, data)    => api.patch(`/projects/land-assets/${id}`, data),
@@ -550,6 +568,17 @@ export const projectApi = {
 
   addLandAssetDocument:    (id, data)      => api.post(`/projects/land-assets/${id}/documents`, data),
   deleteLandAssetDocument: (id, docId)     => api.delete(`/projects/land-assets/${id}/documents/${docId}`),
+
+  // ── Older spellings ─────────────────────────────────────────────────────
+  // Kept so anything written against the get* names keeps working. Prefer the
+  // list* names above: they match the controller, which is what a reader
+  // checks when a call does not behave.
+  getContracts:   (projectId)                 => api.get(`/projects/${projectId}/contracts`),
+  getPayments:    (projectId, params = {})    => api.get(`/projects/${projectId}/payments${qs(params)}`),
+  getDocuments:   (projectId, params = {})    => api.get(`/projects/${projectId}/documents${qs(params)}`),
+  getPhotos:      (projectId, params = {})    => api.get(`/projects/${projectId}/photos${qs(params)}`),
+  getLandAssets:  (params = {})               => api.get(`/projects/land-assets${qs(params)}`),
+  getVariations:  (projectId, contractId)     => api.get(`/projects/${projectId}/contracts/${contractId}/variations`),
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

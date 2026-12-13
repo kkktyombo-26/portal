@@ -99,7 +99,7 @@ function ProgressRing({ pct }) {
         <circle
           cx="36" cy="36" r={r}
           fill="none"
-          stroke="#F59E0B"
+          stroke="var(--gold)"
           strokeWidth="6"
           strokeDasharray={circ}
           strokeDashoffset={fill}
@@ -702,24 +702,54 @@ function DocumentsTab({ projectId, canEdit }) {
 export default function ProjectDetailPage({ params }) {
   const projectId = params.id;
   const router       = useRouter();
-  const { user }     = useAuth();
+  const { user, access, loading: authLoading } = useAuth();
   const [project, setProject]   = useState(null);
   const [loading, setLoading]   = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
   const [error, setError]       = useState('');
 
-  const canEdit = user && ['pastor', 'elder'].includes(user.role);
+  /**
+   * ⚠ WHAT WAS HERE, AND WHY NOBODY COULD EDIT ANYTHING
+   * Ref: BSS-KKKT-2026-042
+   *
+   *     const canEdit = user && ['pastor', 'elder'].includes(user.role);
+   *
+   * Both halves were wrong, in opposite directions:
+   *
+   *   • 'pastor' stopped being a role value at migration 003. The Mchungaji
+   *     and the Katibu are super_admin. That branch matched nobody.
+   *
+   *   • 'elder' is still a role and holds NO miradi grant at all — not even
+   *     read. So the one name that could match belonged to someone the API
+   *     refuses on every call, who would have seen Hariri, Mkataba Mpya and
+   *     Ongeza Picha and been 403'd by each.
+   *
+   * Between them: super_admin, admin:milki, admin:fedha and mhasibu all hold
+   * miradi:write and saw no edit controls on this page at all.
+   *
+   * Asked of the grant now — the same MATRIX projectsController consults —
+   * so the buttons and the endpoints cannot disagree. No role name here.
+   */
+  const canEdit = Boolean(access?.can?.('miradi', 'write'));
+  const canRead = Boolean(access?.can?.('miradi', 'read'));
 
+  // Waits for the grant. Firing before it lands means a guaranteed 403 for
+  // everyone, rendered as "Mradi Haupatikani" — a missing project rather than
+  // a page that asked too early.
   useEffect(() => {
+    if (authLoading) return;
+    if (!canRead) { setLoading(false); return; }
+    let cancelled = false;
     projectApi.getById(projectId)
-      .then(res => setProject(res.data.project))
-      .catch(() => setError('Hitilafu wakati wa kupakia mradi.'))
-      .finally(() => setLoading(false));
-  }, [projectId]);
+      .then(res => { if (!cancelled) setProject(res.data.project); })
+      .catch(() => { if (!cancelled) setError('Hitilafu wakati wa kupakia mradi.'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [projectId, authLoading, canRead]);
 
   // ── Loading ────────────────────────────────────────────────────────────────
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <div className="flex flex-col min-h-full">
         <div className="page-header">
@@ -732,6 +762,32 @@ export default function ProjectDetailPage({ params }) {
             {[...Array(3)].map((_, i) => <div key={i} className="skeleton h-28 rounded-xl" />)}
           </div>
           <div className="skeleton h-64 rounded-xl" />
+        </div>
+      </div>
+    );
+  }
+
+  // Said apart from "not found": a reader who holds no miradi grant has not
+  // mistyped a project id, and telling them the project does not exist sends
+  // them looking for a record that is there.
+  if (!canRead) {
+    return (
+      <div className="flex flex-col min-h-full">
+        <div className="page-header">
+          <p className="page-header-eyebrow">§13 Miradi ya Usharika</p>
+          <h1 className="page-header-title">Huna ruhusa ya ukurasa huu</h1>
+        </div>
+        <div className="page-body">
+          <div className="banner banner-warning">
+            <AlertCircle size={18} className="flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Hakuna ruhusa</p>
+              <p className="text-sm mt-0.5">Wadhifa wako haujumuishi miradi.</p>
+            </div>
+          </div>
+          <Link href="/dashboard" className="btn btn-secondary mt-4">
+            <ArrowLeft size={15} /> Rudi Dashibodi
+          </Link>
         </div>
       </div>
     );
