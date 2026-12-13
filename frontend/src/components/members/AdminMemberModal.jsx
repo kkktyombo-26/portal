@@ -7,6 +7,24 @@ import { JUMUIYA_LIST } from '../../lib/constants';
 import { useAuth } from '../../hooks/useAuth';
 import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../lib/permissions';
 
+/* ─── Visual language (BSS-KKKT-2026-064) ─────────────────────────────────────
+ * Carried across from the landing page (059), the dashboard (060), the sidebar
+ * (061), the register (062) and the shared components (063). A wizard is a
+ * WORKING SURFACE — nine steps of typing — so the fields stay light. The dark
+ * is spent on the chrome: the header band, which is what the rest of the app
+ * now does at the top of every screen.
+ *
+ * ⚠ ONE STEP PER FIELD IS WHAT "EMPTY" LOOKS LIKE. Step 3 (Work) asks for
+ *   Occupation and nothing else. Step 4 (Residence) asks for Jumuiya and
+ *   nothing else. A 600px modal with nine dots across the top, a heading, a
+ *   subheading and one text box is the same complaint that started this
+ *   series. Merging Work + Residence + Spiritual into one step would take the
+ *   wizard from nine to seven and give each screen something to hold — and
+ *   because STEP is derived from WIZARD_STEPS it is safe to do. Left alone:
+ *   how many questions to put in front of the Katibu at once is the parish's
+ *   call, not a styling decision. Flagged, not done.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
 // ── Icons ──────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 16, className = '' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -57,26 +75,72 @@ function SelectInput({ children, ...props }) {
 }
 
 // ── Step progress bar ──────────────────────────────────────────────────────
+/**
+ * The step indicator.
+ *
+ * ⚠ THESE WERE NINE BUTTONS WITH NOTHING BEHIND THEM.
+ *
+ *   Each step rendered `<button type="button" disabled={i > current}>` and no
+ *   onClick. Steps at or before the current one were therefore ENABLED,
+ *   focusable buttons that did nothing when pressed — so anyone reaching this
+ *   form by keyboard tabbed through up to nine dead controls before arriving
+ *   at the first field, and a screen reader announced each as an actionable
+ *   button. Clicking one did nothing at all.
+ *
+ *   They are not controls, so they are not buttons. The list is marked up as
+ *   a list with aria-current on the step in progress, which is what the step
+ *   indicator actually is.
+ *
+ *   If going back by clicking a completed step is wanted, that is a real
+ *   feature and wants a real onClick — `onJump` below is where it goes. It is
+ *   deliberately not wired: jumping backwards past a validation gate is a
+ *   decision about the flow, not a styling choice.
+ */
 function StepBar({ steps, current }) {
   return (
     <div className="px-6 py-4 border-b border-subtle">
-      <div className="flex items-center justify-between mb-2">
-        {steps.map((s, i) => (
-          <button key={i} type="button" disabled={i > current}
-            className={`flex flex-col items-center gap-1 flex-1 ${i > current ? 'cursor-not-allowed' : 'cursor-default'}`}>
-            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition
-              ${i < current  ? 'bg-[var(--gold)] text-[var(--navy-dark)]' : ''}
-              ${i === current ? 'bg-[var(--navy)] text-white ring-2 ring-[var(--gold)] ring-offset-2' : ''}
-              ${i > current  ? 'bg-[var(--border-subtle)] text-[var(--text-disabled)]' : ''}`}>
-              {i < current ? <Icon path={ICONS.check} size={13} /> : i + 1}
-            </div>
-            <span className={`hidden sm:block text-[10px] font-medium leading-tight text-center transition
-              ${i === current ? 'text-[var(--navy)]' : i < current ? 'text-[var(--gold-dark)]' : 'text-[var(--text-disabled)]'}`}>
-              {s.short}
-            </span>
-          </button>
-        ))}
-      </div>
+      <ol className="flex items-center justify-between mb-2" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {steps.map((s, i) => {
+          const done    = i < current;
+          const here    = i === current;
+          return (
+            <li
+              key={i}
+              aria-current={here ? 'step' : undefined}
+              className="flex flex-col items-center gap-1 flex-1"
+            >
+              <div
+                className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition"
+                style={{
+                  background: done ? 'var(--gold)'
+                            : here ? 'var(--navy)'
+                                   : 'var(--border-subtle)',
+                  color:      done ? 'var(--navy-dark)'
+                            : here ? 'var(--text-inverse)'
+                                   : 'var(--text-disabled)',
+                  // ⚠ was ring-2 ring-offset-2, whose offset is painted in the
+                  //   page background colour — a white halo on any ground that
+                  //   is not white. A gold border needs no offset.
+                  border: here ? '2px solid var(--gold)' : '2px solid transparent',
+                  flexShrink: 0,
+                }}
+              >
+                {done ? <Icon path={ICONS.check} size={13} /> : i + 1}
+              </div>
+              <span
+                className="hidden sm:block text-[10px] font-medium leading-tight text-center transition"
+                style={{
+                  color: here ? 'var(--navy)'
+                       : done ? 'var(--gold-dark)'
+                              : 'var(--text-disabled)',
+                }}
+              >
+                {s.short}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
       <div className="progress-bar mt-1">
         <div className="progress-fill" style={{ width: `${(current / (steps.length - 1)) * 100}%` }} />
       </div>
@@ -271,6 +335,35 @@ const COL_MAP = {
 
 const VALID_ROLES = new Set(Object.keys(ROLE_LABELS));
 
+/**
+ * Every spelling of a role that resolves to a matrix key.
+ *
+ * The keys themselves ('group_leader'), and both labels the parish is shown in
+ * the UI ('Group Leader', 'Kiongozi wa Jumuiya'), all folded the same way:
+ * lowercased, with runs of spaces and hyphens turned into underscores.
+ *
+ * ⚠ THE SWAHILI MATTERS HERE. This parish works in Swahili and the register is
+ *   kept in Swahili. A spreadsheet with "Mzee wa Kanisa" against a name is the
+ *   likeliest thing to arrive, and matching only the English labels and the
+ *   snake_case keys would reject the parish's own words for its own offices.
+ *
+ *   Built from ROLE_LABELS, so a role added to the matrix brings both of its
+ *   spellings with it and this list never has to be edited.
+ */
+const foldRole = (v) => String(v ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+const ROLE_LOOKUP = (() => {
+  const map = new Map();
+  for (const key of Object.keys(ROLE_LABELS)) {
+    map.set(foldRole(key), key);
+    for (const l of ['en', 'sw']) {
+      const label = ROLE_LABELS[key]?.[l];
+      if (label) map.set(foldRole(label), key);
+    }
+  }
+  return map;
+})();
+
 const roleOptions = (lang) =>
   Object.keys(ROLE_LABELS).map(r => ({
     value: r,
@@ -362,9 +455,25 @@ function parseWorkbook(arrayBuffer) {
 
     const rawHeaders = rows[headerIdx].map(h => String(h).toLowerCase().trim());
 
-    const emailColIdx = rawHeaders.indexOf('email');
-    const isHintsRow  = rows[headerIdx + 1] && emailColIdx >= 0 &&
-      String(rows[headerIdx + 1][emailColIdx]).toLowerCase().includes('optional');
+    /**
+     * Is the row under the headers the template's hints row?
+     *
+     * ⚠ This used to look at the EMAIL column alone. Delete that column from
+     *   the template — which anyone importing a register of phone numbers
+     *   would do — and emailColIdx is -1, isHintsRow is false, and the hints
+     *   row is parsed as a member: full_name "Required", ahadi number "Plain
+     *   number from the register e.g. 421".
+     *
+     *   It is caught downstream today (that ahadi fails isValidAhadi) but only
+     *   by luck, and it is reported as a bad row rather than as the template's
+     *   own instructions. Now it asks the whole row, against the phrases the
+     *   template actually writes, so no single column has to survive.
+     */
+    const HINT_MARKERS = ['required', 'optional', 'leave blank', 'yyyy-mm-dd', 'only a super admin'];
+    const nextRow = rows[headerIdx + 1] || [];
+    const hintHits = nextRow.filter(c =>
+      HINT_MARKERS.some(m => String(c).toLowerCase().includes(m))).length;
+    const isHintsRow = hintHits >= 2;
     const dataStart = headerIdx + (isHintsRow ? 2 : 1);
 
     const fieldIndex = {};
@@ -406,10 +515,41 @@ function parseWorkbook(arrayBuffer) {
         user[field] = val;
       }
 
-      if (!user.role || !VALID_ROLES.has((user.role ?? '').toLowerCase())) {
+      /**
+       * ⚠ AN UNRECOGNISED ROLE WAS SILENTLY DEMOTED TO 'member'.
+       *
+       *   The old code replaced anything VALID_ROLES did not hold with
+       *   'member' and said nothing. VALID_ROLES holds the matrix's own
+       *   snake_case keys, so a spreadsheet written the way a person writes —
+       *   "Group Leader", "Mweka Hazina", "Super Admin" — matched none of
+       *   them, became 'member', and the preview row then showed "✓ Ready".
+       *
+       *   Worse, validateRows could never report it: its check is
+       *   `u.role !== 'member'`, and by then the role WAS 'member'. So the
+       *   one guard meant to stop a non-super-admin assigning roles was
+       *   blind to exactly the rows where the role had been thrown away.
+       *
+       *   Somebody importing a year of the register with an office against
+       *   each name got a parish of plain members and a screen full of ticks.
+       *
+       *   Now: the key, the English label and the SWAHILI label all resolve —
+       *   'group_leader', 'Group Leader' and 'Kiongozi wa Jumuiya' are one
+       *   role. Anything still unknown is KEPT as typed and carried to
+       *   validateRows, which reports it by name. A role nobody recognises is
+       *   a question for the person uploading, not something to quietly decide
+       *   for them.
+       */
+      const rawRole = String(user.role ?? '').trim();
+      if (!rawRole) {
         user.role = 'member';
       } else {
-        user.role = user.role.toLowerCase();
+        const resolved = ROLE_LOOKUP.get(foldRole(rawRole));
+        if (resolved) {
+          user.role = resolved;
+        } else {
+          user.role = rawRole;      // kept verbatim, for validateRows to name
+          user._roleUnknown = true;
+        }
       }
 
       user._sheet = sheetName;
@@ -451,7 +591,12 @@ function validateRows(rows, canAssignRoles) {
       errs.push(`Marital status "${u.marital_status}" is not recognised`);
     }
 
-    if (u.role && u.role !== 'member' && !canAssignRoles) {
+    // ⚠ Reported, not silently demoted — see the note in parseWorkbook. The
+    //   row is held back so whoever uploaded can fix the spelling or clear
+    //   the column, rather than discovering a parish of plain members later.
+    if (u._roleUnknown) {
+      errs.push(`Role "${u.role}" is not one of the parish's roles`);
+    } else if (u.role && u.role !== 'member' && !canAssignRoles) {
       errs.push(`Only a Super Admin may assign the role "${u.role}"`);
     }
 
@@ -643,7 +788,30 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
   const [saving, setSaving]         = useState(false);
   const [showPw, setShowPw]         = useState(false);
   const [result, setResult]         = useState(null);
-  const [copied, setCopied]         = useState(false);
+  // 'idle' | 'copied' | 'selected' | 'failed' — a boolean could not tell the
+  // difference between "it is on your clipboard" and "it is selected, press
+  // Ctrl-C", and on this parish's http origin the second is the usual answer.
+  const [copyState, setCopyState]   = useState('idle');
+
+  /**
+   * Hold the page still while the wizard is open.
+   *
+   * ⚠ components/ui/Modal.jsx locks body scroll; this modal — which is far
+   *   taller and far longer-lived — did not. Scrolling past its end scrolled
+   *   the member register behind it, and coming back the page was somewhere
+   *   else entirely.
+   *
+   * ⚠ Escape is DELIBERATELY NOT bound, and neither is a click on the overlay.
+   *   Modal.jsx closes on both, which is right for a confirm dialog. Nine
+   *   steps of typed answers are not a confirm dialog: a stray Escape would
+   *   throw away a member's whole record with no warning and nothing to undo
+   *   it. Cancel is the way out, and it is always on screen.
+   */
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, []);
 
   // ── Group catalogue (BSS-KKKT-2026-031) ──────────────────────────────────
   // Loaded once when the modal opens. A failure here is NOT fatal: the rest
@@ -892,10 +1060,78 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     }
   };
 
-  const copyPassword = () => {
-    navigator.clipboard.writeText(result.temporaryPassword);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  /**
+   * Copy the temporary password.
+   *
+   * ⚠ navigator.clipboard DOES NOT EXIST ON THIS PARISH'S DEPLOYMENT.
+   *
+   *   The Clipboard API is gated on a SECURE CONTEXT: https, or localhost.
+   *   This app is served from a LAN address over plain http — the console
+   *   traces from the parish show 192.168.43.189:5000 — and a LAN IP is not a
+   *   secure context, so `navigator.clipboard` is undefined there.
+   *
+   *   The old one line was:
+   *       navigator.clipboard.writeText(result.temporaryPassword);
+   *   which throws "Cannot read properties of undefined (reading 'writeText')"
+   *   before setCopied ever runs. The tick never appears, nothing reaches the
+   *   clipboard, and the person is left looking at the ONE screen in the whole
+   *   app that shows a password they have to pass to a parishioner — with a
+   *   button that silently does nothing.
+   *
+   *   Three routes, in order, and the UI says which one happened:
+   *     1. the Clipboard API, when the page is actually secure;
+   *     2. execCommand('copy') over a selection — deprecated, still the only
+   *        thing that works on plain http, and present in every browser the
+   *        parish will be using;
+   *     3. neither: select the text so one Ctrl-C finishes the job, and say
+   *        so rather than showing a tick that is not true.
+   */
+  const pwRef = useRef(null);
+
+  const selectPassword = () => {
+    const node = pwRef.current;
+    if (!node) return false;
+    const sel = window.getSelection?.();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    return true;
+  };
+
+  const copyPassword = async () => {
+    const text = result?.temporaryPassword;
+    if (!text) return;
+
+    // 1. The real thing, where the browser will allow it.
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopyState('copied');
+        setTimeout(() => setCopyState('idle'), 2000);
+        return;
+      } catch {
+        // Permission refused, or an http origin that reports the API but
+        // rejects the call. Fall through rather than report success.
+      }
+    }
+
+    // 2. The selection route, which is what plain http leaves us.
+    if (selectPassword()) {
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      if (ok) {
+        window.getSelection?.()?.removeAllRanges();
+        setCopyState('copied');
+        setTimeout(() => setCopyState('idle'), 2000);
+        return;
+      }
+      // 3. Still selected, so Ctrl-C finishes it. Say that, don't claim a copy.
+      setCopyState('selected');
+      return;
+    }
+
+    setCopyState('failed');
   };
 
   // ── Bulk helpers ──────────────────────────────────────────────────────────
@@ -936,7 +1172,10 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     }
     setUploading(true);
     try {
-      const payload = validRows.map(({ _row, _errors, _sheet, ...u }) => u);
+      // ⚠ _roleUnknown joins the other underscore-prefixed markers that must
+      //   not reach the API. A row carrying it never gets this far — it is an
+      //   error row — but stripping it here keeps the rule in one place.
+      const payload = validRows.map(({ _row, _errors, _sheet, _roleUnknown, ...u }) => u);
       const res = await authApi.adminBulkCreate({ users: payload });
       setBulkResult(res.data);
       onAdded?.();
@@ -975,16 +1214,35 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                   Temporary password — share with member
                 </p>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 input font-mono text-sm truncate h-9 flex items-center px-3">
+                  {/* Selectable on purpose: route 3 below leaves the text
+                      selected so one Ctrl-C finishes the job. */}
+                  <code
+                    ref={pwRef}
+                    className="flex-1 input font-mono text-sm truncate h-9 flex items-center px-3"
+                    style={{ userSelect: 'all' }}
+                  >
                     {result.temporaryPassword}
                   </code>
                   <button onClick={copyPassword}
-                    className="btn btn-secondary btn-sm btn-icon" title="Copy">
-                    {copied
+                    className="btn btn-secondary btn-sm btn-icon"
+                    title={copyState === 'copied' ? 'Copied' : 'Copy'}>
+                    {copyState === 'copied'
                       ? <Icon path={ICONS.check} size={14} className="text-[var(--success)]" />
                       : <Icon path={ICONS.copy} size={14} />}
                   </button>
                 </div>
+                {copyState === 'selected' && (
+                  <p className="text-xs mt-2" style={{ opacity: 0.9 }}>
+                    Selected — press Ctrl-C (⌘-C) to copy. This browser only
+                    allows one-click copying over https.
+                  </p>
+                )}
+                {copyState === 'failed' && (
+                  <p className="text-xs mt-2" style={{ color: 'var(--danger)' }}>
+                    This browser would not copy it. Select the password above
+                    and copy it by hand — it is not shown again.
+                  </p>
+                )}
                 {result.email && (
                   <p className="text-xs mt-2 opacity-80">
                     A welcome email has been sent to {result.email}.
@@ -1037,13 +1295,20 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     <div className="modal-overlay">
       <div className="modal" style={{ maxWidth: '600px' }}>
 
-        {/* Header */}
-        <div className="modal-header">
-          <div>
-            <h2 className="modal-title">Add Member</h2>
-            <p className="card-subtitle mt-0.5">Members will be immediately active — no approval needed.</p>
+        {/* Header — dark, like every other band at the top of a screen. */}
+        <div
+          className="modal-header"
+          style={{ background: 'var(--navy-dark)', borderBottomColor: 'rgba(255,255,255,.08)' }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <h2 className="modal-title font-display" style={{ color: 'var(--text-inverse)' }}>
+              Add Member
+            </h2>
+            <p className="mt-0.5" style={{ fontSize: 12, color: 'rgba(255,255,255,.5)' }}>
+              Members will be immediately active — no approval needed.
+            </p>
           </div>
-          <button onClick={onClose} className="btn btn-ghost btn-icon btn-sm">
+          <button onClick={onClose} className="btn btn-ghost-inverse btn-icon btn-sm" aria-label="Close">
             <Icon path={ICONS.x} size={16} />
           </button>
         </div>
@@ -1534,7 +1799,15 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                     </div>
                   ) : (
                     <Field label="Password" error={errors.password}>
-                      <div className="input-group">
+                      {/* ⚠ was <div className="input-group">, with the button
+                          absolutely positioned inside it. That only lands
+                          correctly if .input-group is itself positioned — if
+                          globals.css ever drops position:relative from it, the
+                          eye flies to the corner of the modal. The Ahadi field
+                          on step 0 already wraps its icon in an explicit
+                          `relative`; this now matches, so neither depends on a
+                          class it does not own. */}
+                      <div className="relative">
                         <TextInput
                           type={showPw ? 'text' : 'password'}
                           value={form.password}
@@ -1543,6 +1816,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                           className="pr-10"
                         />
                         <button type="button" onClick={() => setShowPw(s => !s)}
+                          aria-label={showPw ? 'Hide password' : 'Show password'}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition">
                           <Icon path={showPw ? ICONS.eyeOff : ICONS.eye} size={15} />
                         </button>
@@ -1570,7 +1844,12 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               ) : (
                 <button onClick={handleSingleSubmit} disabled={saving} className="btn btn-primary">
                   {saving && (
-                    <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                    <span className="w-3.5 h-3.5 rounded-full animate-spin" style={{
+                      // ⚠ was border-white/40 border-t-white — a literal white
+                      //   on a button whose own colour comes from a token.
+                      border: '2px solid rgba(255,255,255,.4)',
+                      borderTopColor: 'var(--text-inverse)',
+                    }} />
                   )}
                   {saving ? 'Adding…' : 'Add member'}
                 </button>
@@ -1668,7 +1947,12 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                     className="btn btn-primary"
                   >
                     {uploading && (
-                      <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                      <span className="w-3.5 h-3.5 rounded-full animate-spin" style={{
+                      // ⚠ was border-white/40 border-t-white — a literal white
+                      //   on a button whose own colour comes from a token.
+                      border: '2px solid rgba(255,255,255,.4)',
+                      borderTopColor: 'var(--text-inverse)',
+                    }} />
                     )}
                     {uploading
                       ? 'Uploading…'

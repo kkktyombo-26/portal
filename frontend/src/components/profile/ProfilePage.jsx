@@ -142,6 +142,29 @@ const LABELS = {
   perYear:       { sw: 'kwa mwaka',       en: 'per year' },
   pledgeOnce:    { sw: 'Unaweka kiasi mara moja; baada ya hapo Fedha na Mipango peke yao wanaweza kukibadilisha.',
                    en: 'You set the amount once; after that only Fedha na Mipango can change it.' },
+
+  /* ⚠ THE TWO STATUSES THIS SCREEN COULD NOT SHOW (BSS-KKKT-2026-065).
+   *
+   *   routes/auth.js holds the real list and accepts NINE values. This screen
+   *   offered seven: Mgane (widow) and Tengana (separated) were missing.
+   *
+   *   A widow opening her own profile therefore found Hali ya Ndoa showing
+   *   "Chagua" — a <select> whose value matches no <option> falls back to the
+   *   first one — while her status sat correctly in the database. The Family
+   *   tab's banner read "Hali ya Ndoa: —" for the same reason. And this is one
+   *   of the SIX REQUIRED fields the page counts towards its own completeness
+   *   badge, so she was shown a blank for a field the page called complete.
+   *
+   *   The real hazard was the repair: seeing a blank on a required field, the
+   *   obvious thing to do is pick something — and that overwrites a true
+   *   status with a guess.
+   *
+   *   i18n has no marital_mgane or marital_tengana key, so the labels are
+   *   local, which is the pattern this file's own header sets out for exactly
+   *   this case. Move them to lib/i18n and swap in t() when convenient.
+   */
+  maritalMgane:   { sw: 'Mgane',   en: 'Widow' },
+  maritalTengana: { sw: 'Tengana', en: 'Separated' },
 };
 
 // ── Primitives on the design system ───────────────────────────────────────
@@ -218,7 +241,7 @@ function ProgressRing({ percent, size = 64 }) {
   return (
     <svg width={size} height={size} style={{ position: 'absolute', inset: 0, transform: 'rotate(-90deg)' }}>
       <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="3" />
-      <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="#FFFFFF" strokeWidth="3"
+      <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="var(--text-inverse)" strokeWidth="3"
         strokeDasharray={circ} strokeDashoffset={offset}
         strokeLinecap="round" style={{ transition: 'stroke-dashoffset 0.2s' }} />
     </svg>
@@ -236,7 +259,7 @@ function SaveBtn({ saving, saved, onClick, label, savedLabel, loadingLabel, clas
       {saving
         ? <span className="animate-spin" style={{
             width: 15, height: 15, borderRadius: '50%', flexShrink: 0,
-            border: '2px solid rgba(255,255,255,0.35)', borderTopColor: '#FFFFFF',
+            border: '2px solid rgba(255,255,255,0.35)', borderTopColor: 'var(--text-inverse)',
             display: 'inline-block',
           }} />
         : <Icon path={saved ? icons.check : icons.upload} size={15} />
@@ -272,13 +295,32 @@ export default function ProfilePage() {
     { value: 'amehamia',  label: t('status_amehamia') },
     { value: 'amefariki', label: t('status_amefariki') },
   ];
+  /**
+   * All NINE values routes/auth.js accepts, in the order the register uses:
+   * married, single, widowed, then the rest. Mgane and Tengana were missing —
+   * see the note by LABELS.maritalMgane.
+   *
+   * ⚠ THIS LIST EXISTS IN FOUR PLACES AND NO TWO AGREED. routes/auth.js has
+   *   nine; AdminAddMemberModal has nine; app/dashboard/members/page.jsx has
+   *   eight (no 'Anaishi na mtu', so a cohabiting member's status reads blank
+   *   in the register exactly as a widow's did here); this screen had seven.
+   *   The same shape as the role map that printed snake_case — one truth on
+   *   the server, copies on the client, and the copies drift.
+   *
+   *   The fix is one exported list consumed by all three, next to JUMUIYA_LIST
+   *   in lib/constants.js, mirrored from routes/auth.js. Not done here because
+   *   it touches two screens this change is not about; the register's gap is
+   *   flagged rather than fixed.
+   */
   const MARITAL_STATUS = [
     { value: 'Ameoa',          label: t('marital_ameoa') },
     { value: 'Ameolewa',       label: t('marital_ameolewa') },
     { value: 'Hajaoa',         label: t('marital_hajaoa') },
     { value: 'Hajaolewa',      label: t('marital_hajaolewa') },
     { value: 'Mjane',          label: t('marital_mjane') },
+    { value: 'Mgane',          label: L('maritalMgane') },
     { value: 'Talikiwa',       label: t('marital_talaka') },   // ENUM value; label unchanged
+    { value: 'Tengana',        label: L('maritalTengana') },
     { value: 'Anaishi na mtu', label: t('marital_cohabiting') },
   ];
   const MARRIAGE_TYPE = [
@@ -333,6 +375,9 @@ export default function ProfilePage() {
   const [commitDraft,    setCommitDraft]    = useState({});     // campaign_id → digits
   const [commitCanCommit, setCommitCanCommit] = useState(false);
   const [commitNote,     setCommitNote]     = useState(null);
+
+  // Save failures, shown in the page rather than in a native alert().
+  const [notice, setNotice] = useState(null);   // { kind: 'error', text }
 
   const [pwForm,  setPwForm]  = useState({ current_password: '', new_password: '', confirm: '' });
   const [pwError, setPwError] = useState('');
@@ -422,6 +467,7 @@ export default function ProfilePage() {
     setProfile(p => p ? { ...p, [key]: val } : p), []);
 
   const saveSection = async (sectionKey, payload) => {
+    setNotice(null);
     setSaving(sectionKey, true);
     try {
       const res = await userApi.update(authUser.id, payload);
@@ -452,7 +498,15 @@ export default function ProfilePage() {
       setTimeout(() => setSaved(sectionKey, false), 2500);
       return true;
     } catch (err) {
-      alert(err?.response?.data?.message ?? 'Save failed. Please try again.');
+      // ⚠ was alert(). A native dialog blocks the page, cannot be styled, is
+      //   dismissed by a stray Enter before it has been read, and on a phone
+      //   reads as a browser warning rather than as this app saying something.
+      //   The message now lands in the page, beside the Save button that
+      //   failed, and stays there until the next attempt.
+      setNotice({
+        kind: 'error',
+        text: err?.response?.data?.message ?? 'Save failed. Please try again.',
+      });
       return false;
     } finally {
       setSaving(sectionKey, false);
@@ -675,10 +729,22 @@ export default function ProfilePage() {
 
   // Spiritual now carries only the optional dates plus group membership;
   // the Ndio/Hapana answers belong to the prerequisite block.
+  /**
+   * Two independent writes: the sacrament dates, and group membership.
+   *
+   * ⚠ This was Promise.all inside one try/catch, so if the group sync failed
+   *   the dates had ALREADY been written — and the member was told "Save
+   *   failed. Please try again." Pressing Save again rewrote dates that were
+   *   never the problem, and the real failure was never named. One rejection
+   *   reported both halves as lost.
+   *
+   *   allSettled, and each half reports itself.
+   */
   const saveSpiritual = async () => {
+    setNotice(null);
     setSaving('spiritual', true);
     try {
-      await Promise.all([
+      const [dates, groups] = await Promise.allSettled([
         userApi.update(authUser.id, {
           baptism_date:      baptized  ? (profile.baptism_date      || null) : null,
           confirmation_date: confirmed ? (profile.confirmation_date || null) : null,
@@ -686,10 +752,19 @@ export default function ProfilePage() {
         }),
         groupApi.syncMemberGroups(authUser.id, memberGroupIds),
       ]);
-      setSaved('spiritual', true);
-      setTimeout(() => setSaved('spiritual', false), 2500);
-    } catch (err) {
-      alert(err?.response?.data?.message ?? 'Save failed. Please try again.');
+
+      const failed = [];
+      const reason = (r) =>
+        r.reason?.response?.data?.message ?? r.reason?.message ?? 'failed';
+      if (dates.status  === 'rejected') failed.push(`${t('profile_sacraments')}: ${reason(dates)}`);
+      if (groups.status === 'rejected') failed.push(`${t('profile_ministries')}: ${reason(groups)}`);
+
+      if (failed.length) {
+        setNotice({ kind: 'error', text: failed.join(' · ') });
+      } else {
+        setSaved('spiritual', true);
+        setTimeout(() => setSaved('spiritual', false), 2500);
+      }
     } finally {
       setSaving('spiritual', false);
     }
@@ -713,7 +788,7 @@ export default function ProfilePage() {
       await dependantApi.remove(authUser.id, depId);
       setDependants(d => d.filter(x => x.id !== depId));
     } catch (err) {
-      alert(err?.message ?? 'Could not remove dependant.');
+      setDepError(err?.response?.data?.message ?? err?.message ?? 'Could not remove dependant.');
     }
   };
 
@@ -787,31 +862,29 @@ export default function ProfilePage() {
   return (
     <div style={{ minHeight: '100vh', background: 'var(--surface-page)' }}>
 
-      {/* Header */}
-      <div style={{
-        background: 'var(--surface-card)',
-        borderBottom: '1px solid var(--border-subtle)',
-        padding: '1.25rem 1.5rem',
-      }}>
-        <div style={{ maxWidth: 768, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <TinyCross />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <h4 style={{ fontSize: '1.125rem' }}>{t('profile_my_profile')}</h4>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: 2 }}>{profile.email}</p>
-          </div>
-        </div>
-      </div>
+      {/* ── Identity band ───────────────────────────────────────────────
+          ⚠ This was TWO bands: a white header strip holding a small cross,
+            the words "My profile" and an email, and then a separate card
+            below it with the photograph in it. The first held nothing the
+            second did not say better, and the member's own photograph — the
+            one image on their own page — was a 64px circle inside a framed
+            card inside a column.
 
+            One dark band now, like the top of every other screen, with the
+            photograph in it at a size you can recognise a face at. The
+            upload affordance, the progress ring, the done badge and the
+            status dot are all unchanged; only the ground they sit on is. */}
       <div style={{
-        maxWidth: 768, margin: '0 auto',
-        padding: '1.5rem 1rem 6rem',
-        display: 'flex', flexDirection: 'column', gap: '1rem',
+        background: 'var(--navy-dark)',
+        borderBottom: '1px solid var(--border-default)',
+        padding: '1.5rem',
       }}>
-
-        {/* ── Avatar card ──────────────────────────────────────────────── */}
-        <div className="card prose-full" style={{ padding: '1.25rem 1.5rem', display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
+        <div style={{
+          maxWidth: 768, margin: '0 auto',
+          display: 'flex', alignItems: 'center', gap: '1.25rem',
+        }}>
           <div className="profile-avatar-wrap" style={{ position: 'relative', flexShrink: 0 }}>
-            <div className="avatar" style={{ width: 64, height: 64, fontSize: '1.5rem', fontWeight: 700 }}>
+            <div className="avatar" style={{ width: 72, height: 72, fontSize: '1.625rem', fontWeight: 700 }}>
               {avatarSrc
                 ? <img src={avatarSrc} alt={profile.full_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 : (profile.full_name?.trim() || '?')[0].toUpperCase()
@@ -824,12 +897,12 @@ export default function ProfilePage() {
                 style={{
                   position: 'absolute', inset: 0, borderRadius: '50%',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  background: 'rgba(36,19,48,0.45)', cursor: 'pointer',
+                  background: 'rgba(36,19,48,0.55)', cursor: 'pointer',
                   opacity: 0, transition: 'opacity 150ms var(--ease-out)',
-                  color: '#FFFFFF',
+                  color: 'var(--text-inverse)',
                 }}
               >
-                <Icon path={icons.camera} size={18} />
+                <Icon path={icons.camera} size={20} />
                 <input ref={photoInputRef} type="file"
                   accept="image/jpeg,image/png,image/webp"
                   style={{ display: 'none' }} onChange={handlePhotoChange} />
@@ -837,31 +910,42 @@ export default function ProfilePage() {
             ) : (
               <div style={{
                 position: 'absolute', inset: 0, borderRadius: '50%',
-                background: 'rgba(36,19,48,0.55)',
+                background: 'rgba(36,19,48,0.7)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
-                <ProgressRing percent={photoProgress} size={64} />
-                <span style={{ position: 'absolute', color: '#FFFFFF', fontSize: 10, fontWeight: 700 }}>
+                <ProgressRing percent={photoProgress} size={72} />
+                <span style={{ position: 'absolute', color: 'var(--text-inverse)', fontSize: 11, fontWeight: 700 }}>
                   {photoStage === 'saving' ? '…' : `${photoProgress}%`}
                 </span>
               </div>
             )}
             {photoStage === 'done' && (
               <span style={{
-                position: 'absolute', bottom: -2, right: -2, width: 20, height: 20, borderRadius: '50%',
-                background: 'var(--success)', border: '2px solid var(--surface-card)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF',
+                position: 'absolute', bottom: -2, right: -2, width: 22, height: 22, borderRadius: '50%',
+                background: 'var(--success)', border: '2px solid var(--navy-dark)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-inverse)',
               }}>
-                <Icon path={icons.check} size={10} />
+                <Icon path={icons.check} size={11} />
               </span>
             )}
             {(photoStage === 'idle' || photoStage === 'done') && (
               <span className={`status-dot ${profile.member_status === 'hai' ? 'active' : 'inactive'}`}
-                style={{ position: 'absolute', bottom: 0, right: 0, width: 14, height: 14, border: '2px solid var(--surface-card)' }} />
+                style={{ position: 'absolute', bottom: 1, right: 1, width: 15, height: 15, border: '2px solid var(--navy-dark)' }} />
             )}
           </div>
+
           <div style={{ flex: 1, minWidth: 0 }}>
-            <p style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+              <TinyCross />
+              <span className="stat-label" style={{ color: 'rgba(255,255,255,.42)' }}>
+                {t('profile_my_profile')}
+              </span>
+            </div>
+            <p className="font-display" style={{
+              fontSize: 'clamp(19px, 2.2vw, 24px)', fontWeight: 700, letterSpacing: '-0.02em',
+              lineHeight: 1.15, color: 'var(--text-inverse)',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}>
               {profile.full_name}
             </p>
             {/* ⚠ NOT {profile.role} (BSS-KKKT-2026-027).
@@ -875,22 +959,52 @@ export default function ProfilePage() {
                 allRoleLabels() takes the primary plus the extras from
                 /api/auth/me and returns them properly labelled in the current
                 language: "Mweka Hazina · Mzee wa Kanisa". */}
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+            <p style={{ fontSize: '0.75rem', color: 'var(--gold)', marginTop: 3 }}>
               {roleLine || t('member')}
               {' · '}
               {MEMBER_STATUS.find(s => s.value === profile.member_status)?.label ?? t('member')}
             </p>
-            {photoError && <p className="form-error">{photoError}</p>}
+            {profile.email && (
+              <p style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,.4)', marginTop: 2 }}>
+                {profile.email}
+              </p>
+            )}
+            {photoError && <p className="form-error" style={{ marginTop: 4 }}>{photoError}</p>}
             {!avatarSrc && photoStage === 'idle' && (
-              <button onClick={() => photoInputRef.current?.click()} className="btn btn-ghost btn-sm" style={{ marginTop: 4, padding: '0 0.5rem' }}>
+              <button onClick={() => photoInputRef.current?.click()}
+                className="btn btn-ghost-inverse btn-sm"
+                style={{ marginTop: 5, paddingLeft: '0.5rem', paddingRight: '0.5rem' }}>
                 {t('profile_add_photo')}
               </button>
             )}
           </div>
-          <span className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--text-disabled)', flexShrink: 0 }}>
+
+          <span className="font-mono" style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,.3)', flexShrink: 0, alignSelf: 'flex-start' }}>
             #{String(profile.id).padStart(4, '0')}
           </span>
         </div>
+      </div>
+
+      {/* ⚠ The form column keeps its 768px measure ON PURPOSE. Everything
+          else in this series went edge to edge, but a form is read line by
+          line: a label and its input stretched across 1400px put the two so
+          far apart that the eye loses which belongs to which, and a date box
+          a metre wide is absurd. Edge to edge is for bands of content; a
+          measure is for things you fill in. The band above is full width, the
+          fields below are not, and that is the right way round. */}
+      <div style={{
+        maxWidth: 768, margin: '0 auto',
+        padding: '1.5rem 1rem 6rem',
+        display: 'flex', flexDirection: 'column', gap: '1rem',
+      }}>
+
+        {/* Save failures land here, in the page, not in a native alert(). */}
+        {notice && (
+          <div className={`banner ${notice.kind === 'error' ? 'banner-danger' : 'banner-gold'}`}
+            style={{ alignItems: 'center' }}>
+            <span>{notice.text}</span>
+          </div>
+        )}
 
         {/* ══ TAARIFA MUHIMU — prerequisite ═══════════════════════════════ */}
         <section className="card prose-full">
@@ -1479,8 +1593,13 @@ export default function ProfilePage() {
                     {dependants.map((dep, i) => (
                       <div key={dep.id}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.875rem 0' }}>
+                          {/* ⚠ was dep.full_name[0].toUpperCase() — ''[0] is
+                              undefined, so one dependant stored with a blank
+                              name takes the whole tab down with a TypeError.
+                              The add form trims, but a row already in the
+                              database does not have to. */}
                           <div className="avatar avatar-sm" aria-hidden>
-                            {dep.full_name[0].toUpperCase()}
+                            {(dep.full_name?.trim() || '?')[0].toUpperCase()}
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <p style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

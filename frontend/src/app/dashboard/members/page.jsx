@@ -138,8 +138,89 @@ function statusLabel(status) {
   return found ? found.label : (status || 'Hai');
 }
 
+/* ─── Visual language (BSS-KKKT-2026-062) ─────────────────────────────────────
+ * Carried across from the landing page, the dashboard (060) and the sidebar
+ * (061). The register is a WORKING SURFACE — people read names and figures off
+ * it — so it stays light. The dark is spent on the chrome, which here means the
+ * page header and the stat band directly under it, continuing the dark the
+ * header already is. Same division as the dashboard: dark chrome, light table.
+ *
+ *   1. PHOTOGRAPHS RUN AT FULL STRENGTH, AND SURVIVE FAILING. A member's photo
+ *      was a 36px circle that VANISHED when the URL broke — see MemberAvatar.
+ *   2. BANDS GO EDGE TO EDGE. The whole register sat in a 960px column inside
+ *      a 32px gutter, so a parish of several hundred read down a narrow strip
+ *      with the rest of the screen empty.
+ *   3. ONE GROUND PER BAND. The stat cards were four separate framed tiles
+ *      with gaps; they are one band now.
+ *   4. NOTHING IS HIDDEN BY WRITING TO .style. Three onError handlers set
+ *      display:none on an <img>. Failure state belongs in React state.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+// ─── Member avatar ────────────────────────────────────────────────────────────
+/**
+ * A member's photograph, with their initials behind it.
+ *
+ * ⚠ WHAT THIS REPLACES, in three places:
+ *
+ *     onError={(e) => { e.currentTarget.style.display = 'none'; }}
+ *
+ *   A photo URL that 404s left NOTHING — not initials, not a placeholder, a
+ *   hole where the avatar was and a row that reflowed around it. The initials
+ *   branch sitting beside each of those images only ran when profile_photo_url
+ *   was ABSENT, never when it was present and broken, which is the commoner
+ *   case: a member who uploaded a photo that has since been moved or deleted.
+ *
+ *   It is also a DOM write from an event handler, which is the same fault the
+ *   sidebar's hover handlers had — it leaves an inline style no stylesheet can
+ *   take back, and on a re-render React does not know to undo it.
+ */
+function MemberAvatar({ src, name, size = 44, onClick, title, style }) {
+  const [failed, setFailed] = useState(false);
+
+  // A row re-used for a different member must not inherit the previous one's
+  // failure — the list re-renders in place when a filter changes.
+  useEffect(() => { setFailed(false); }, [src]);
+
+  const initials = (name || '?')
+    .split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';
+
+  const common = {
+    width: size, height: size, borderRadius: '50%', flexShrink: 0,
+    cursor: onClick ? 'zoom-in' : undefined,
+    ...style,
+  };
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        title={title}
+        onClick={onClick}
+        onError={() => setFailed(true)}
+        style={{ ...common, objectFit: 'cover', display: 'block' }}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="avatar avatar-gold"
+      aria-label={name}
+      style={{
+        ...common,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontSize: Math.round(size * 0.34), fontWeight: 700,
+      }}
+    >
+      {initials}
+    </div>
+  );
+}
+
 // ─── Photo Lightbox ───────────────────────────────────────────────────────────
-function PhotoLightbox({ member, onClose }) {
+function PhotoLightbox({ member, onClose, lang }) {
+  const [broken, setBroken] = useState(false);
   useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', h);
@@ -151,17 +232,34 @@ function PhotoLightbox({ member, onClose }) {
       <button onClick={onClose} className="btn btn-ghost-inverse btn-icon" style={{ position: 'absolute', top: 20, right: 24 }}>
         ✕
       </button>
-      <img
-        src={member.profile_photo_url}
-        alt={member.full_name}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          maxWidth: 'min(520px, 90vw)', maxHeight: '72vh',
-          borderRadius: 16, objectFit: 'contain',
-          border: '2px solid rgba(255,255,255,0.12)',
-        }}
-        onError={(e) => { e.currentTarget.style.display = 'none'; }}
-      />
+      {/* ⚠ onError used to set display:none, leaving the lightbox empty apart
+          from the name — a modal that opens onto nothing reads as a broken
+          app, not as a missing photo. It now says what happened. */}
+      {broken ? (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="empty-state"
+          style={{ background: 'rgba(255,255,255,0.06)', borderRadius: 16, padding: '48px 40px' }}
+        >
+          <p className="empty-state-body" style={{ color: 'rgba(255,255,255,0.65)' }}>
+            {lang === 'sw'
+              ? 'Picha hii haipatikani tena.'
+              : 'This photo is no longer available.'}
+          </p>
+        </div>
+      ) : (
+        <img
+          src={member.profile_photo_url}
+          alt={member.full_name}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            maxWidth: 'min(520px, 90vw)', maxHeight: '72vh',
+            borderRadius: 16, objectFit: 'contain',
+            border: '2px solid rgba(255,255,255,0.12)',
+          }}
+          onError={() => setBroken(true)}
+        />
+      )}
       <div className="text-center" style={{ marginTop: 18 }}>
         <p className="text-sm font-semibold text-white" style={{ margin: 0 }}>{member.full_name}</p>
         <p className="text-xs" style={{ margin: '4px 0 0', color: 'rgba(255,255,255,0.5)' }}>{member.email}</p>
@@ -344,7 +442,11 @@ function DependantsTab({ memberId }) {
         <div
           style={{
             marginTop: 8, padding: 16,
-            background: 'color-mix(in srgb, var(--navy) 6%, white)',
+            // ⚠ was mixed against the literal `white`. In a system with a
+            //   --surface-card token that is a second source of truth for the
+            //   page's own ground, and it would stay white if the surface ever
+            //   stopped being white.
+            background: 'color-mix(in srgb, var(--navy) 6%, var(--surface-card))',
             borderRadius: 10,
             border: '1.5px solid color-mix(in srgb, var(--navy) 15%, transparent)',
           }}
@@ -522,18 +624,16 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
           borderBottom: '1px solid var(--border-subtle)', flexShrink: 0,
         }}>
           <div className="flex items-center gap-3">
-            {form.profile_photo_url ? (
-              <img
-                src={form.profile_photo_url}
-                alt={form.full_name}
-                style={{ width: 46, height: 46, borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(255,255,255,0.25)' }}
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-              />
-            ) : (
-              <div className="avatar avatar-md" style={{ width: 46, height: 46, fontSize: 18, background: 'rgba(255,255,255,0.12)', border: '2px solid rgba(255,255,255,0.2)', color: '#fff' }}>
-                {form.full_name?.[0]?.toUpperCase()}
-              </div>
-            )}
+            {/* ⚠ was an img with onError → display:none beside an initials
+                branch that only ran when the URL was ABSENT. A present-but-
+                broken URL therefore showed neither. The fallback's colour was
+                also '#fff', a hex literal. Both handled by MemberAvatar. */}
+            <MemberAvatar
+              src={form.profile_photo_url}
+              name={form.full_name}
+              size={46}
+              style={{ border: '2px solid rgba(255,255,255,0.25)' }}
+            />
             <div>
               <p className="text-sm font-bold text-white" style={{ margin: 0 }}>{form.full_name}</p>
               <div className="flex items-center gap-2" style={{ marginTop: 3 }}>
@@ -716,73 +816,71 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
           )}
 
           {/* ── PROFESSIONAL ── */}
-     {/* ── PROFESSIONAL ── */}
-{tab === 'professional' && (
-  <div>
-    <SectionDivider title="Employment" />
-    <Grid2>
-      <TierField name="occupation" label="Occupation" shows={shows} editable={editable} value={form.occupation}>
-        <FieldInput label="Occupation" value={form.occupation} onChange={set('occupation')} placeholder="e.g. Teacher, Nurse" />
-      </TierField>
-      <TierField name="workplace" label="Workplace" shows={shows} editable={editable} value={form.workplace}>
-        <FieldInput label="Workplace" value={form.workplace} onChange={set('workplace')} placeholder="Employer / Company" />
-      </TierField>
-    </Grid2>
+          {tab === 'professional' && (
+            <div>
+              <SectionDivider title="Employment" />
+              <Grid2>
+                <TierField name="occupation" label="Occupation" shows={shows} editable={editable} value={form.occupation}>
+                  <FieldInput label="Occupation" value={form.occupation} onChange={set('occupation')} placeholder="e.g. Teacher, Nurse" />
+                </TierField>
+                <TierField name="workplace" label="Workplace" shows={shows} editable={editable} value={form.workplace}>
+                  <FieldInput label="Workplace" value={form.workplace} onChange={set('workplace')} placeholder="Employer / Company" />
+                </TierField>
+              </Grid2>
 
-    {/* education and profession are full-tier only — an elder sees the job
-        but not the schooling. The divider goes with them. */}
-    {(shows('education') || shows('profession')) && (
-      <>
-        <SectionDivider title="Education & Skills" />
-        <Grid2>
-          <TierField name="education" label="Education Level" shows={shows} editable={editable} value={form.education}>
-            <FieldInput label="Education Level" value={form.education} onChange={set('education')} placeholder="e.g. Bachelor's, Form 4" />
-          </TierField>
-          <TierField name="profession" label="Profession / Skill" shows={shows} editable={editable} value={form.profession}>
-            <FieldInput label="Profession / Skill" value={form.profession} onChange={set('profession')} placeholder="e.g. Engineer, Accountant" />
-          </TierField>
-        </Grid2>
-      </>
-    )}
+              {/* education and profession are full-tier only — an elder sees the job
+                  but not the schooling. The divider goes with them. */}
+              {(shows('education') || shows('profession')) && (
+                <>
+                  <SectionDivider title="Education & Skills" />
+                  <Grid2>
+                    <TierField name="education" label="Education Level" shows={shows} editable={editable} value={form.education}>
+                      <FieldInput label="Education Level" value={form.education} onChange={set('education')} placeholder="e.g. Bachelor's, Form 4" />
+                    </TierField>
+                    <TierField name="profession" label="Profession / Skill" shows={shows} editable={editable} value={form.profession}>
+                      <FieldInput label="Profession / Skill" value={form.profession} onChange={set('profession')} placeholder="e.g. Engineer, Accountant" />
+                    </TierField>
+                  </Grid2>
+                </>
+              )}
 
-    {shows('willing_to_volunteer') && (
-      <>
-        <SectionDivider title="Church Volunteering" />
-        {editable('willing_to_volunteer')
-          ? <FieldCheckbox label="Willing to volunteer in church ministry" checked={form.willing_to_volunteer} onChange={setCheck('willing_to_volunteer')} />
-          : <InfoRow label="Willing to volunteer" value={form.willing_to_volunteer ? 'Ndio' : 'Hapana'} />}
-      </>
-    )}
+              {shows('willing_to_volunteer') && (
+                <>
+                  <SectionDivider title="Church Volunteering" />
+                  {editable('willing_to_volunteer')
+                    ? <FieldCheckbox label="Willing to volunteer in church ministry" checked={form.willing_to_volunteer} onChange={setCheck('willing_to_volunteer')} />
+                    : <InfoRow label="Willing to volunteer" value={form.willing_to_volunteer ? 'Ndio' : 'Hapana'} />}
+                </>
+              )}
 
-    {shows('cv_url') && (
-    <>
-    <SectionDivider title="Curriculum Vitae (CV)" />
-    <div className="card card-body" style={{ padding: '12px 14px' }}>
-      {form.cv_url ? (
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span style={{ fontSize: 14, color: 'var(--success)' }}>📄</span>
-            <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>CV imepakiwa</span>
-          </div>
-          <a
-            href={`/dashboard/profile/cv?url=${encodeURIComponent(form.cv_url)}`}
-            className="btn btn-ghost btn-sm"
-            style={{ color: 'var(--gold)' }}
-          >
-            Soma CV →
-          </a>
-        </div>
-      ) : (
-        <p className="text-sm" style={{ color: 'var(--text-tertiary)', margin: 0 }}>
-          Hakuna CV iliyopakiwa.
-        </p>
-      )}
-    </div>
-    </>
-    )}
-  </div>
-)}
-
+              {shows('cv_url') && (
+              <>
+              <SectionDivider title="Curriculum Vitae (CV)" />
+              <div className="card card-body" style={{ padding: '12px 14px' }}>
+                {form.cv_url ? (
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span style={{ fontSize: 14, color: 'var(--success)' }}>📄</span>
+                      <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>CV imepakiwa</span>
+                    </div>
+                    <a
+                      href={`/dashboard/profile/cv?url=${encodeURIComponent(form.cv_url)}`}
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--gold)' }}
+                    >
+                      Soma CV →
+                    </a>
+                  </div>
+                ) : (
+                  <p className="text-sm" style={{ color: 'var(--text-tertiary)', margin: 0 }}>
+                    Hakuna CV iliyopakiwa.
+                  </p>
+                )}
+              </div>
+              </>
+              )}
+            </div>
+          )}
 
           {/* ── RESIDENCE ── */}
           {tab === 'residence' && (
@@ -1169,11 +1267,11 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selecta
   return (
     <>
       {lightbox && m.profile_photo_url && (
-        <PhotoLightbox member={m} onClose={() => setLightbox(false)} />
+        <PhotoLightbox member={m} lang={lang} onClose={() => setLightbox(false)} />
       )}
       <div
-        className="flex items-center justify-between"
-        style={{ padding: '12px 0', gap: 12, borderBottom: '1px solid var(--border-subtle)' }}
+        className="flex items-center justify-between member-row members-pad"
+        style={{ paddingTop: 11, paddingBottom: 11, gap: 12, borderBottom: '1px solid var(--border-subtle)' }}
       >
         {/* Left: tick + avatar + info */}
         <div className="flex items-center gap-3" style={{ minWidth: 0 }}>
@@ -1190,20 +1288,16 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selecta
               style={{ flexShrink: 0 }}
             />
           )}
-          {m.profile_photo_url ? (
-            <img
-              src={m.profile_photo_url}
-              alt={m.full_name}
-              onClick={() => setLightbox(true)}
-              className="avatar avatar-sm"
-              style={{ cursor: 'zoom-in', width: 36, height: 36 }}
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-            />
-          ) : (
-            <div className="avatar avatar-sm" style={{ width: 36, height: 36 }}>
-              {m.full_name?.[0]?.toUpperCase()}
-            </div>
-          )}
+          {/* 44px, not 36. The register's one photograph was small enough to
+              be decoration; at this size it is how you recognise somebody —
+              rule 1. Clicking still opens the lightbox. */}
+          <MemberAvatar
+            src={m.profile_photo_url}
+            name={m.full_name}
+            size={44}
+            onClick={m.profile_photo_url ? () => setLightbox(true) : undefined}
+            title={m.profile_photo_url ? m.full_name : undefined}
+          />
 
           <div style={{ minWidth: 0 }}>
             <p
@@ -1454,8 +1548,6 @@ export default function MembersPage() {
     const matchMinistry   = !ministryFilter   ||
       (m.ministries || []).some(mn => String(mn.ministry_id) === String(ministryFilter));
 
-
-      
     return matchSearch && matchStatus && matchJumuiya && matchGender && matchOccupation && matchMinistry;
   });
 
@@ -1464,6 +1556,17 @@ export default function MembersPage() {
   // the server puts on POST /api/users/sms, so a tick box can never lead to
   // a button the endpoint refuses.
   const canSend = access.can('usajili', 'write');
+
+  /**
+   * ⚠ Is lib/api.js new enough to have the helpers this page calls?
+   *
+   * A page deployed ahead of lib/api.js throws
+   * "userApi.previewMemberSms is not a function" from webpack, which names a
+   * minified module and tells whoever is looking at it nothing. This turns
+   * that into a sentence naming the file to replace.
+   */
+  const apiReady = typeof userApi.previewMemberSms === 'function'
+                && typeof userApi.sendMemberSms    === 'function';
 
   const toggleOne = (id, on) => setSelected(prev => {
     const next = new Set(prev);
@@ -1521,25 +1624,61 @@ export default function MembersPage() {
         subtitle={`${members.length} ${lang === 'sw' ? 'washarika wote' : 'total members'}`}
       />
 
-      <div style={{ padding: '24px 32px', maxWidth: 960 }}>
+      {/* ── Stat band ───────────────────────────────────────────────────────
+          One dark band, edge to edge, continuing the header above it — the
+          same figure treatment as the dashboard's KPI strip, so a count means
+          the same thing and looks the same on both screens.
 
-        {/* ── Stat Cards ── */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, marginBottom: 28 }}>
-          {[
-            { label: 'Total Members', value: members.length, show: true },
-            { label: 'Active',        value: activeCount,    show: hasStatusField },
-            { label: 'Transferred',   value: transferCount,  show: hasStatusField },
-            { label: 'Volunteers',    value: volunteerCount, show: hasVolunteer },
-          ].filter(c => c.show).map((s) => (
-            <div key={s.label} className="stat-card">
-              <p className="stat-label">{s.label}</p>
-              <p className="stat-value">{s.value}</p>
-            </div>
-          ))}
-        </div>
+          ⚠ These were four framed .stat-card tiles in an auto-fit grid with
+            12px gaps, floating inside a 960px column. Four frames, four gaps
+            and a gutter to show four numbers.
+
+          ⚠ The cards still drop when their field is absent at this caller's
+            tier — a Katibu never receives willing_to_volunteer, and a
+            Volunteers cell reading 0 would be read as "nobody volunteers"
+            rather than "not yours to count". That logic is unchanged. */}
+      {(() => {
+        const cells = [
+          { label: 'Total Members', value: members.length, show: true, primary: true },
+          { label: 'Active',        value: activeCount,    show: hasStatusField },
+          { label: 'Transferred',   value: transferCount,  show: hasStatusField },
+          { label: 'Volunteers',    value: volunteerCount, show: hasVolunteer },
+        ].filter(c => c.show);
+        return (
+          <div className="members-stats" style={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(${cells.length}, 1fr)`,
+            background: 'var(--navy-dark)',
+            borderBottom: '1px solid var(--border-default)',
+          }}>
+            {cells.map((c, i) => (
+              <div key={c.label} style={{
+                padding: '1.375rem 1.5rem',
+                borderRight: i < cells.length - 1 ? '1px solid rgba(255,255,255,.08)' : 'none',
+                minWidth: 0,
+              }}>
+                <div className="stat-label" style={{ color: 'rgba(255,255,255,.42)' }}>{c.label}</div>
+                <div className="font-display" style={{
+                  fontSize: c.primary ? 34 : 28, fontWeight: 700, letterSpacing: '-0.02em',
+                  lineHeight: 1, marginTop: 9, fontVariantNumeric: 'tabular-nums',
+                  color: c.primary ? 'var(--gold)' : 'var(--text-inverse)',
+                }}>
+                  {c.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
+      {/* ⚠ was padding '24px 32px' with maxWidth 960 — a parish of several
+          hundred read down a narrow strip with the rest of the screen empty.
+          Bands reach both edges now; only the controls keep side padding, and
+          the list rows carry their own. */}
+      <div>
 
         {/* ── Search + Add ── */}
-        <div className="flex gap-3 items-center" style={{ marginBottom: 12 }}>
+        <div className="flex gap-3 items-center members-pad" style={{ paddingTop: 20, paddingBottom: 12 }}>
           <div className="search-bar" style={{ flex: 1 }}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0, color: 'var(--text-disabled)' }}>
               <circle cx="6.5" cy="6.5" r="5.5" stroke="currentColor" strokeWidth="1.5"/>
@@ -1577,7 +1716,7 @@ export default function MembersPage() {
         </div>
 
         {/* ── Prominent Filter Bar ── */}
-        <div className="card filter-bar">
+        <div className="filter-bar members-pad">
           {/* Header row: label + clear-all */}
           <div className="flex items-center justify-between filter-bar__header">
             <span className="filter-bar__title">Filter members</span>
@@ -1649,7 +1788,7 @@ export default function MembersPage() {
         </div>
 
         {/* ── Status pills ── */}
-        <div className="flex gap-2 items-center" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
+        <div className="flex gap-2 items-center members-pad" style={{ paddingTop: 12, paddingBottom: 12, flexWrap: 'wrap', borderBottom: '1px solid var(--border-default)' }}>
           {STATUS_PILLS.map((f) => (
             <button
               key={f.id}
@@ -1669,11 +1808,12 @@ export default function MembersPage() {
             for everyone who is not sending. */}
         {canSend && selected.size > 0 && (
           <div
-            className="card"
+            className="members-pad"
             style={{
               display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-              padding: '10px 14px', marginBottom: 12,
-              borderColor: 'var(--navy)',
+              paddingTop: 12, paddingBottom: 12,
+              borderBottom: '1px solid var(--border-default)',
+              borderLeft: '2px solid var(--navy)',
               background: 'color-mix(in srgb, var(--navy) 5%, transparent)',
             }}
           >
@@ -1694,6 +1834,11 @@ export default function MembersPage() {
                   : `One send reaches at most ${userApi.SMS_MAX_RECIPIENTS}.`}
               </span>
             )}
+            {!apiReady && (
+              <span className="text-xs" style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                lib/api.js is out of date — replace it to send messages.
+              </span>
+            )}
             <div className="flex gap-2" style={{ marginLeft: 'auto' }}>
               <button onClick={() => setSelected(new Set())} className="btn btn-ghost btn-sm">
                 {lang === 'sw' ? 'Ondoa chaguo' : 'Clear'}
@@ -1701,7 +1846,7 @@ export default function MembersPage() {
               <button
                 onClick={() => setShowSend(true)}
                 className="btn btn-primary btn-sm"
-                disabled={selected.size > userApi.SMS_MAX_RECIPIENTS}
+                disabled={!apiReady || selected.size > (userApi.SMS_MAX_RECIPIENTS ?? 300)}
               >
                 {lang === 'sw' ? 'Tuma ujumbe' : 'Send message'}
               </button>
@@ -1710,7 +1855,7 @@ export default function MembersPage() {
         )}
 
         {/* ── Member List ── */}
-        <div className="card" style={{ overflow: 'hidden' }}>
+        <div>
           {loading ? (
             <div className="empty-state">
               <div className="skeleton" style={{ width: 160, height: 16, borderRadius: 8 }} />
@@ -1725,11 +1870,11 @@ export default function MembersPage() {
               </p>
             </div>
           ) : (
-            <div style={{ padding: '0 16px' }}>
+            <div>
               {canSend && (
                 <label
-                  className="flex items-center gap-3"
-                  style={{ padding: '10px 0', borderBottom: '1px solid var(--border-subtle)', cursor: 'pointer' }}
+                  className="flex items-center gap-3 members-pad"
+                  style={{ paddingTop: 11, paddingBottom: 11, borderBottom: '1px solid var(--border-subtle)', cursor: 'pointer' }}
                 >
                   <input
                     type="checkbox"
@@ -1766,7 +1911,7 @@ export default function MembersPage() {
 
         {/* Count */}
         {!loading && displayed.length > 0 && (
-          <p className="text-xs text-right" style={{ margin: '10px 0 0', color: 'var(--text-disabled)' }}>
+          <p className="text-xs text-right members-pad" style={{ margin: '12px 0 24px', color: 'var(--text-disabled)' }}>
             Showing {displayed.length} of {members.length} members
           </p>
         )}
@@ -1829,10 +1974,29 @@ export default function MembersPage() {
       <style>{`
         @keyframes spin { to { transform: rotate(360deg); } }
 
+        /* ── Edge to edge ───────────────────────────────────────
+           One gutter value, declared once, so every band lines up on the same
+           vertical. Was a 32px page padding plus per-element padding inside a
+           960px column, which is why nothing quite agreed with anything. */
+        .members-pad { padding-left: 2.5rem; padding-right: 2.5rem; }
+        @media (max-width: 720px) {
+          .members-pad    { padding-left: 1.125rem; padding-right: 1.125rem; }
+          .members-stats  { grid-template-columns: repeat(2, 1fr) !important; }
+        }
+        @media (max-width: 420px) {
+          .members-stats  { grid-template-columns: 1fr !important; }
+        }
+
+        /* A register is read by running down it, so a row has to answer to the
+           cursor. .member-row is the only hover on this page. */
+        .member-row { transition: background 120ms ease; }
+        .member-row:hover { background: var(--surface-page); }
+
         /* ── Filter bar container ───────────────────────────── */
         .filter-bar {
-          padding: 14px 16px;
-          margin-bottom: 14px;
+          padding-top: 14px;
+          padding-bottom: 14px;
+          border-bottom: 1px solid var(--border-default);
         }
         .filter-bar__header {
           margin-bottom: 10px;
