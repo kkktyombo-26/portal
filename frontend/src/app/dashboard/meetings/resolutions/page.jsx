@@ -27,18 +27,51 @@ import { useAuth } from '../../../../hooks/useAuth';
 import { meetingApi, groupApi } from '../../../../lib/api';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
-const IconCheckSquare  = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M7 10l2.5 2.5L14 7" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconAlertCircle  = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M10 6v4M10 14h.01" strokeLinecap="round"/></svg>;
-const IconClock        = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M10 6v4l2.5 2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconUsers        = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="7" cy="6" r="3"/><path d="M1 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/><circle cx="14" cy="6" r="3"/><path d="M19 17c0-3.314-2.686-6-6-6" strokeLinecap="round"/></svg>;
-const IconSearch       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="8.5" cy="8.5" r="5.5"/><path d="M14.5 14.5l3 3" strokeLinecap="round"/></svg>;
-const IconX            = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.75}><path d="M5 5l10 10M15 5L5 15" strokeLinecap="round"/></svg>;
-const IconChevronRight = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M7.5 4.5l5 5.5-5 5.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconChurch       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 2v4M8 4h4" strokeLinecap="round"/><path d="M4 18V9l6-4 6 4v9"/><rect x="8" y="13" width="4" height="5"/></svg>;
-const IconFilter       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M3 5h14M6 10h8M9 15h2" strokeLinecap="round"/></svg>;
-const IconLayout       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><rect x="2" y="2" width="7" height="7" rx="1"/><rect x="11" y="2" width="7" height="7" rx="1"/><rect x="2" y="11" width="16" height="7" rx="1"/></svg>;
-const IconList         = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M4 6h12M4 10h12M4 14h12" strokeLinecap="round"/></svg>;
-const IconRefresh      = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M4 4v5h5" strokeLinecap="round" strokeLinejoin="round"/><path d="M4.07 9A7 7 0 1 0 5.5 5.3" strokeLinecap="round"/></svg>;
+/**
+ * ⚠ THE SIZE GOES ON THE <svg>, NOT IN A CLASS NAME.
+ * Ref: BSS-KKKT-2026-044
+ *
+ * Every icon here used to be written:
+ *
+ *     const IconUsers = ({ className = '' }) =>
+ *       <svg className={className} viewBox="0 0 20 20" …>
+ *
+ * and used as <IconUsers className="w-3.5 h-3.5" />. An <svg> with a viewBox
+ * and no width or height has NO intrinsic size — it fills whatever box it is
+ * in. The Tailwind sizing utilities were not reaching this page, so instead
+ * of 14 pixels each icon grew to several hundred, and the group header pushed
+ * the entire table off the screen behind a giant navy figure.
+ *
+ * Two further things were wrong with that signature:
+ *
+ *   • It destructured `className` ALONE, so every style={{ color: … }} the
+ *     page passed was silently thrown away — which is why the oversized icon
+ *     was also the wrong colour.
+ *
+ *   • It made each icon's size a thing some other file had to get right.
+ *
+ * So: a `size` prop with a real default, written straight onto the element,
+ * and `style` passed through. The rest of this codebase has always done it
+ * this way (see components/pledges/PledgesTab.jsx) — this file was the one
+ * that did not.
+ */
+const svgProps = (size, style) => ({
+  width: size, height: size, viewBox: '0 0 20 20',
+  fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+  style: { flexShrink: 0, display: 'block', ...style },
+  'aria-hidden': true,
+});
+
+const IconCheckSquare  = ({ size = 16, style }) => <svg {...svgProps(size, style)}><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M7 10l2.5 2.5L14 7" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconAlertCircle  = ({ size = 16, style }) => <svg {...svgProps(size, style)}><circle cx="10" cy="10" r="8"/><path d="M10 6v4M10 14h.01" strokeLinecap="round"/></svg>;
+const IconUsers        = ({ size = 16, style }) => <svg {...svgProps(size, style)}><circle cx="7" cy="6" r="3"/><path d="M1 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/><circle cx="14" cy="6" r="3"/><path d="M19 17c0-3.314-2.686-6-6-6" strokeLinecap="round"/></svg>;
+const IconSearch       = ({ size = 16, style }) => <svg {...svgProps(size, style)}><circle cx="8.5" cy="8.5" r="5.5"/><path d="M14.5 14.5l3 3" strokeLinecap="round"/></svg>;
+const IconX            = ({ size = 16, style }) => <svg {...svgProps(size, style)} strokeWidth={1.75}><path d="M5 5l10 10M15 5L5 15" strokeLinecap="round"/></svg>;
+const IconChevronRight = ({ size = 16, style }) => <svg {...svgProps(size, style)}><path d="M7.5 4.5l5 5.5-5 5.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconChurch       = ({ size = 16, style }) => <svg {...svgProps(size, style)}><path d="M10 2v4M8 4h4" strokeLinecap="round"/><path d="M4 18V9l6-4 6 4v9"/><rect x="8" y="13" width="4" height="5"/></svg>;
+const IconList         = ({ size = 16, style }) => <svg {...svgProps(size, style)}><path d="M4 6h12M4 10h12M4 14h12" strokeLinecap="round"/></svg>;
+const IconLayout       = ({ size = 16, style }) => <svg {...svgProps(size, style)}><rect x="2" y="2" width="7" height="7" rx="1"/><rect x="11" y="2" width="7" height="7" rx="1"/><rect x="2" y="11" width="16" height="7" rx="1"/></svg>;
+const IconRefresh      = ({ size = 16, style }) => <svg {...svgProps(size, style)}><path d="M4 4v5h5" strokeLinecap="round" strokeLinejoin="round"/><path d="M4.07 9A7 7 0 1 0 5.5 5.3" strokeLinecap="round"/></svg>;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function formatDate(d) {
@@ -79,6 +112,24 @@ const STATUS_CONFIG = {
 };
 
 const STATUS_OPTIONS = ['pending', 'in_progress', 'completed', 'cancelled', 'deferred'];
+
+/** uamuzi is one decision; maamuzi is more than one. The page said "3 uamuzi". */
+const maamuzi = (n) => `${n} ${n === 1 ? 'uamuzi' : 'maamuzi'}`;
+
+/**
+ * The deadline, said the way a person would say it.
+ *
+ * It used to read "7 siku iliyopita", which is neither the right word order
+ * nor the right agreement, and "Siku 30" on its own did not say whether that
+ * was time left or time gone.
+ */
+function deadlineText(urgency, diff) {
+  if (diff === null) return null;
+  if (urgency === 'overdue')  return `Imechelewa siku ${Math.abs(diff)}`;
+  if (urgency === 'due_soon') return diff === 0 ? 'Leo ndiyo mwisho' : `Zimebaki siku ${diff}`;
+  if (urgency === 'on_track') return `Zimebaki siku ${diff}`;
+  return null;
+}
 
 // ── Inline status picker ──────────────────────────────────────────────────────
 function StatusPicker({ resolutionId, meetingId, currentStatus, onUpdate }) {
@@ -153,6 +204,22 @@ function ResolutionRow({ r, canEdit, onUpdate, onNavigate, showGroup }) {
   const urgency = urgencyFromDeadline(r.deadline, r.implementation_status);
   const uCfg    = URGENCY_CONFIG[urgency] || URGENCY_CONFIG.no_deadline;
   const diff    = daysUntil(r.deadline);
+  const when    = deadlineText(urgency, diff);
+
+  /**
+   * One colour, carried by the rail and the date.
+   *
+   * ⚠ Each row used to print an urgency badge AND a coloured date AND a
+   *   status badge — three chips competing on every line, which is what made
+   *   a list of four resolutions hard to read. Urgency is now a 3px rail down
+   *   the left of the row and the colour of the date. The only badge left is
+   *   the status, which is a BUTTON: it should be the thing that looks
+   *   clickable, and before this it looked like the other two.
+   */
+  const accent = urgency === 'overdue'  ? 'var(--danger)'
+               : urgency === 'due_soon' ? 'var(--warning, #d97706)'
+               : urgency === 'on_track' ? 'var(--success)'
+               : 'var(--border-default)';
 
   return (
     <tr
@@ -160,40 +227,46 @@ function ResolutionRow({ r, canEdit, onUpdate, onNavigate, showGroup }) {
       onClick={() => onNavigate(r.meeting_id)}
       className="hover-row"
     >
-      {/* # */}
-      <td className="py-3 px-4" style={{ width: 44 }}>
-        <div style={{
-          width: 26, height: 26, borderRadius: '50%',
-          background: 'var(--surface-sunken)',
-          border: '1px solid var(--border-default)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)',
-          flexShrink: 0,
-        }}>
-          {r.resolution_number}
+      {/* Rail + number. The rail is what makes an overdue row findable
+          while scrolling, without reading anything. */}
+      <td style={{ padding: 0, width: 46 }}>
+        <div style={{ display: 'flex', alignItems: 'stretch', minHeight: 58 }}>
+          <div style={{ width: 3, background: accent, flexShrink: 0 }} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1 }}>
+            <span style={{
+              width: 24, height: 24, borderRadius: '50%',
+              background: 'var(--surface-sunken)',
+              border: '1px solid var(--border-default)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)',
+            }}>
+              {r.resolution_number}
+            </span>
+          </div>
         </div>
       </td>
 
-      {/* Description + meeting info */}
-      <td className="py-3 px-4" style={{ maxWidth: 360 }}>
-        <p
-          className="text-sm font-medium text-navy-900"
-          style={{
-            display: '-webkit-box', WebkitLineClamp: 2,
-            WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.45,
-          }}
-        >
+      {/* The decision itself — the reason anyone opens this page, so it gets
+          the room. Three lines rather than two: these are whole sentences. */}
+      <td style={{ padding: '0.75rem 1rem', maxWidth: 460 }}>
+        <p style={{
+          fontSize: '0.875rem', fontWeight: 500, color: 'var(--text-primary)',
+          lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 3,
+          WebkitBoxOrient: 'vertical', overflow: 'hidden',
+        }}>
           {r.description}
         </p>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.25rem', alignItems: 'center' }}>
-          <span className="text-xs text-navy-500">{r.meeting_title}</span>
+        <div style={{
+          display: 'flex', gap: '0.375rem', flexWrap: 'wrap',
+          marginTop: '0.3rem', alignItems: 'center',
+          fontSize: '0.75rem', color: 'var(--text-tertiary)',
+        }}>
+          <span>{r.meeting_title}</span>
           {showGroup && (
             <>
-              <span className="text-navy-300">·</span>
-              <span className="text-xs text-navy-400" style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                {r.group_id ? r.group_name : (
-                  <><IconChurch className="w-2.5 h-2.5" style={{ flexShrink: 0 }}/> Kanisa Lote</>
-                )}
+              <span>·</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {r.group_id ? r.group_name : (<><IconChurch size={11} /> Kanisa Lote</>)}
               </span>
             </>
           )}
@@ -201,49 +274,46 @@ function ResolutionRow({ r, canEdit, onUpdate, onNavigate, showGroup }) {
       </td>
 
       {/* Responsible */}
-      <td className="py-3 px-4 hidden md:table-cell" style={{ width: 160 }}>
+      <td className="hidden md:table-cell" style={{ padding: '0.75rem 1rem', width: 150 }}>
         {r.responsible_name ? (
-          <span className="text-sm text-navy-700">{r.responsible_name}</span>
+          <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>{r.responsible_name}</span>
         ) : r.responsible_note ? (
-          <span className="text-xs text-navy-400 italic">{r.responsible_note}</span>
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', fontStyle: 'italic' }}>{r.responsible_note}</span>
         ) : (
-          <span className="text-navy-300">—</span>
+          /* Said in words. A bare em dash left the reader wondering whether
+             nobody was named or the column had failed to load. */
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Hajateuliwa</span>
         )}
       </td>
 
-      {/* Deadline + urgency */}
-      <td className="py-3 px-4 hidden sm:table-cell" style={{ width: 150 }}>
+      {/* Deadline — the date in the urgency colour, and underneath it what
+          that means in days. No badge. */}
+      <td className="hidden sm:table-cell" style={{ padding: '0.75rem 1rem', width: 160 }}>
         {r.deadline ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span
-              className="text-xs font-medium"
-              style={{
-                color: urgency === 'overdue' ? 'var(--danger)'
-                     : urgency === 'due_soon' ? 'var(--warning, #d97706)'
-                     : 'var(--text-secondary)',
-              }}
-            >
+          <>
+            <div style={{
+              fontSize: '0.8125rem', fontWeight: 600,
+              color: urgency === 'overdue' || urgency === 'due_soon' ? accent : 'var(--text-secondary)',
+            }}>
               {formatDate(r.deadline)}
-            </span>
-            {diff !== null && (
-              <span className={`badge ${uCfg.cls}`} style={{ width: 'fit-content' }}>
-                {urgency === 'overdue'
-                  ? `${Math.abs(diff)} siku iliyopita`
-                  : urgency === 'due_soon'
-                  ? `Siku ${diff} zimebaki`
-                  : urgency === 'on_track'
-                  ? `Siku ${diff}`
-                  : '—'}
-              </span>
+            </div>
+            {when && (
+              <div style={{
+                fontSize: '0.6875rem', marginTop: 2,
+                color: urgency === 'overdue' ? 'var(--danger)' : 'var(--text-tertiary)',
+                fontWeight: urgency === 'overdue' ? 600 : 400,
+              }}>
+                {when}
+              </div>
             )}
-          </div>
+          </>
         ) : (
-          <span className="text-xs text-navy-400">Bila tarehe</span>
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Bila tarehe</span>
         )}
       </td>
 
-      {/* Status */}
-      <td className="py-3 px-4" style={{ width: 150 }} onClick={e => e.stopPropagation()}>
+      {/* Status — the one interactive control on the row. */}
+      <td style={{ padding: '0.75rem 1rem', width: 150 }} onClick={e => e.stopPropagation()}>
         {canEdit ? (
           <StatusPicker
             resolutionId={r.id}
@@ -258,9 +328,8 @@ function ResolutionRow({ r, canEdit, onUpdate, onNavigate, showGroup }) {
         )}
       </td>
 
-      {/* Arrow */}
-      <td className="py-3 px-4" style={{ width: 36 }}>
-        <IconChevronRight className="w-4 h-4" style={{ color: 'var(--text-tertiary)' }}/>
+      <td style={{ padding: '0.75rem 0.75rem', width: 32 }}>
+        <IconChevronRight size={15} style={{ color: 'var(--text-tertiary)' }} />
       </td>
     </tr>
   );
@@ -269,17 +338,34 @@ function ResolutionRow({ r, canEdit, onUpdate, onNavigate, showGroup }) {
 // ── Group section header ──────────────────────────────────────────────────────
 function GroupHeader({ label, count, openCount, isChurch }) {
   return (
-    <tr style={{ background: 'var(--surface-sunken)' }}>
-      <td colSpan={6} style={{ padding: '0.5rem 1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+    <tr>
+      <td colSpan={6} style={{ padding: 0 }}>
+        {/* A band with a gold rule, so a section reads as a heading rather
+            than as one more row of the table it sits in. */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: '0.5rem',
+          padding: '0.5rem 1rem 0.5rem 0.75rem',
+          background: 'var(--surface-sunken)',
+          borderTop: '1px solid var(--border-default)',
+          borderBottom: '1px solid var(--border-default)',
+          borderLeft: '3px solid var(--gold)',
+        }}>
           {isChurch
-            ? <IconChurch className="w-3.5 h-3.5" style={{ color: 'var(--text-tertiary)' }}/>
-            : <IconUsers className="w-3.5 h-3.5" style={{ color: 'var(--text-tertiary)' }}/>
-          }
-          <span className="text-xs font-semibold text-navy-700">{label}</span>
-          <span className="badge badge-neutral" style={{ fontSize: '0.6875rem' }}>{count} uamuzi</span>
+            ? <IconChurch size={14} style={{ color: 'var(--text-tertiary)' }} />
+            : <IconUsers  size={14} style={{ color: 'var(--text-tertiary)' }} />}
+          <span style={{
+            fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.04em',
+            textTransform: 'uppercase', color: 'var(--text-secondary)',
+          }}>
+            {label}
+          </span>
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+            {maamuzi(count)}
+          </span>
           {openCount > 0 && (
-            <span className="badge badge-warning" style={{ fontSize: '0.6875rem' }}>{openCount} wazi</span>
+            <span className="badge badge-warning" style={{ marginLeft: 'auto' }}>
+              {openCount} wazi
+            </span>
           )}
         </div>
       </td>
@@ -459,7 +545,7 @@ export default function ResolutionsPage() {
               onClick={fetchData}
               disabled={loading}
             >
-              <IconRefresh className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>
+              <IconRefresh size={14} style={loading ? { animation: 'spin 1s linear infinite' } : undefined} />
               Onyesha upya
             </button>
           </div>
@@ -471,77 +557,82 @@ export default function ResolutionsPage() {
         {/* ── Error ─────────────────────────────────────────────────────── */}
         {error && (
           <div className="banner banner-danger" style={{ marginBottom: '1.25rem' }}>
-            <IconAlertCircle className="w-4 h-4 flex-shrink-0"/>
+            <IconAlertCircle size={16} />
             <span className="text-sm">{error}</span>
           </div>
         )}
 
-        {/* ── Stat strip ─────────────────────────────────────────────────── */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(140px,1fr))', gap: '0.875rem', marginBottom: '1.5rem' }}>
-          {[
-            {
-              label: 'Maamuzi Wazi',
-              value: loading ? '…' : filteredSummary.total,
-              sub:   summary?.total !== filteredSummary.total && !loading
-                     ? `${summary?.total ?? 0} zote` : null,
-              accent: false,
-            },
-            {
-              label:  'Imepita Tarehe',
-              value:  loading ? '…' : filteredSummary.overdue,
-              sub:    null,
-              accent: filteredSummary.overdue > 0,
-              color:  'var(--danger)',
-              active: urgFilter === 'overdue',
-              filter: 'overdue',
-            },
-            {
-              label:  'Inakaribia (wiki)',
-              value:  loading ? '…' : filteredSummary.due_soon,
-              sub:    null,
-              accent: false,
-              color:  'var(--warning, #d97706)',
-              active: urgFilter === 'due_soon',
-              filter: 'due_soon',
-            },
-            {
-              label:  'Iko Sawa',
-              value:  loading ? '…' : filteredSummary.on_track,
-              sub:    null,
-              accent: false,
-              active: urgFilter === 'on_track',
-              filter: 'on_track',
-            },
-            {
-              label:  'Bila Tarehe',
-              value:  loading ? '…' : filteredSummary.no_deadline,
-              sub:    null,
-              accent: false,
-              active: urgFilter === 'no_deadline',
-              filter: 'no_deadline',
-            },
-          ].map(s => (
-            <button
-              key={s.label}
-              className="stat-card"
-              style={{
-                textAlign: 'left', cursor: s.filter ? 'pointer' : 'default',
-                outline: 'none', border: 'none',
-                boxShadow: s.active ? `0 0 0 2px ${s.color || 'var(--gold)'}` : undefined,
-                transition: 'box-shadow 0.12s',
-              }}
-              onClick={() => s.filter && setUrgFilter(u => u === s.filter ? '' : s.filter)}
-            >
-              <p className="stat-label">{s.label}</p>
-              <p
-                className="stat-value"
-                style={{ color: s.accent ? s.color : undefined }}
-              >
-                {s.value}
-              </p>
-              {s.sub && <p className="stat-delta neutral">{s.sub}</p>}
-            </button>
-          ))}
+        {/* ── Stat strip ─────────────────────────────────────────────────
+            ⚠ Five identical cards, three of them reading 0, gave the eye
+              nothing to land on — the screen said "3, 3, 0, 0, 0" in one
+              weight and left the reader to work out which mattered.
+
+              The total is a plain figure. The other four are FILTERS, and
+              they now look like filters: a zero one is quiet and not
+              clickable, a non-zero one carries its colour, and the active
+              one is outlined. Overdue is the only thing on this page that
+              is urgent, so it is the only thing drawn in red. */}
+        <div style={{
+          display: 'flex', alignItems: 'stretch', gap: '0.75rem',
+          flexWrap: 'wrap', marginBottom: '1.25rem',
+        }}>
+          {/* Total */}
+          <div className="stat-card" style={{ minWidth: 150, flex: '0 0 auto' }}>
+            <p className="stat-label">Maamuzi Wazi</p>
+            <p className="stat-value">{loading ? '…' : filteredSummary.total}</p>
+            {!loading && summary?.total != null && summary.total !== filteredSummary.total && (
+              <p className="stat-delta neutral">{summary.total} zote</p>
+            )}
+          </div>
+
+          {/* The four urgency filters */}
+          <div style={{
+            display: 'flex', gap: '0.5rem', flexWrap: 'wrap',
+            alignItems: 'center', flex: '1 1 auto',
+          }}>
+            {[
+              { key: 'overdue',     label: 'Imepita tarehe',   color: 'var(--danger)' },
+              { key: 'due_soon',    label: 'Inakaribia',       color: 'var(--warning, #d97706)' },
+              { key: 'on_track',    label: 'Iko sawa',         color: 'var(--success)' },
+              { key: 'no_deadline', label: 'Bila tarehe',      color: 'var(--text-tertiary)' },
+            ].map(f => {
+              const n       = filteredSummary[f.key] ?? 0;
+              const active  = urgFilter === f.key;
+              const enabled = n > 0 || active;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  disabled={!enabled}
+                  onClick={() => setUrgFilter(u => (u === f.key ? '' : f.key))}
+                  title={enabled ? `Chuja: ${f.label}` : undefined}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: '0.5rem',
+                    padding: '0.5rem 0.75rem', borderRadius: 8,
+                    background: active ? 'var(--surface-sunken)' : 'var(--surface-card)',
+                    border: `1px solid ${active ? f.color : 'var(--border-default)'}`,
+                    boxShadow: active ? `inset 0 0 0 1px ${f.color}` : 'none',
+                    cursor: enabled ? 'pointer' : 'default',
+                    opacity: enabled ? 1 : 0.45,
+                    font: 'inherit', transition: 'border-color .12s, box-shadow .12s',
+                  }}
+                >
+                  <span style={{
+                    fontSize: '1.125rem', fontWeight: 700, lineHeight: 1,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: n > 0 ? f.color : 'var(--text-tertiary)',
+                  }}>
+                    {loading ? '…' : n}
+                  </span>
+                  <span style={{
+                    fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap',
+                  }}>
+                    {f.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* ── Filter bar ────────────────────────────────────────────────── */}
@@ -553,7 +644,7 @@ export default function ResolutionsPage() {
         >
           {/* Search */}
           <div className="search-bar" style={{ flex: '1 1 220px', minWidth: 200 }}>
-            <IconSearch className="w-4 h-4" style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}/>
+            <IconSearch size={15} style={{ color: 'var(--text-tertiary)' }} />
             <input
               placeholder="Tafuta uamuzi, kikao, kikundi…"
               value={search}
@@ -561,7 +652,7 @@ export default function ResolutionsPage() {
             />
             {search && (
               <button onClick={() => setSearch('')}>
-                <IconX className="w-3.5 h-3.5" style={{ color: 'var(--text-tertiary)' }}/>
+                <IconX size={14} style={{ color: 'var(--text-tertiary)' }} />
               </button>
             )}
           </div>
@@ -601,7 +692,7 @@ export default function ResolutionsPage() {
               className="btn btn-ghost btn-sm"
               onClick={() => { setSearch(''); setUrgFilter(''); setStatusFilter(''); setGroupFilter(''); }}
             >
-              <IconX className="w-3.5 h-3.5"/> Ondoa Vichujio
+              <IconX size={14} /> Ondoa Vichujio
             </button>
           )}
 
@@ -630,7 +721,7 @@ export default function ResolutionsPage() {
                 }}
               >
                 <Icon
-                  className="w-3.5 h-3.5"
+                  size={14}
                   style={{ color: viewMode === mode ? 'var(--navy-dark)' : 'var(--text-secondary)' }}
                 />
               </button>
@@ -649,13 +740,13 @@ export default function ResolutionsPage() {
                 fontSize: '0.75rem', color: 'var(--navy)',
               }}
             >
-              <IconFilter className="w-3 h-3"/>
+              <IconList size={12} />
               {URGENCY_CONFIG[urgFilter]?.label}
               <button
                 onClick={() => setUrgFilter('')}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex' }}
               >
-                <IconX className="w-3 h-3"/>
+                <IconX size={12} />
               </button>
             </div>
           </div>
@@ -674,7 +765,7 @@ export default function ResolutionsPage() {
         {!loading && filtered.length === 0 && (
           <div className="card">
             <div className="empty-state">
-              <IconCheckSquare className="empty-state-icon" style={{ color: 'var(--success)' }}/>
+              <IconCheckSquare size={40} style={{ color: 'var(--success)' }} />
               <p className="empty-state-title">
                 {hasFilters ? 'Hakuna Matokeo' : 'Maamuzi Yote Yamekamilika! '}
               </p>
@@ -758,14 +849,20 @@ export default function ResolutionsPage() {
             </table>
 
             {/* Footer */}
-            <div className="card-footer">
-              <span className="text-xs text-navy-500">
-                {filtered.length} uamuzi
-                {filtered.length !== resolutions.length && ` (kati ya ${resolutions.length} wote wazi)`}
+            {/* ⚠ This read "3 uamuzi⚠ 3 imepita tarehe ya mwisho" — no gap
+                between the two spans, and uamuzi is the singular. */}
+            <div className="card-footer" style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              gap: '1rem', flexWrap: 'wrap',
+            }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+                {maamuzi(filtered.length)}
+                {filtered.length !== resolutions.length && ` kati ya ${resolutions.length} yaliyo wazi`}
               </span>
               {filteredSummary.overdue > 0 && (
-                <span className="text-xs" style={{ color: 'var(--danger)', fontWeight: 600 }}>
-                  ⚠ {filteredSummary.overdue} imepita tarehe ya mwisho
+                <span style={{ fontSize: '0.75rem', color: 'var(--danger)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
+                  <IconAlertCircle size={13} />
+                  {filteredSummary.overdue} yamepita tarehe ya mwisho
                 </span>
               )}
             </div>

@@ -1,0 +1,11 @@
+# Files left in R2 after clear-projects.js
+# Written 2026-12-13T09:05:44.586Z before any row was deleted.
+# table	row_id	column	url
+project_photos	1	file_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/56c63626-1475-4df4-9825-8da12bafa403.jpg
+project_photos	1	thumbnail_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/56c63626-1475-4df4-9825-8da12bafa403.jpg
+project_photos	2	file_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/5d9b0276-1d17-4a7d-8da6-aa273af6e40b.jpeg
+project_photos	2	thumbnail_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/5d9b0276-1d17-4a7d-8da6-aa273af6e40b.jpeg
+project_photos	3	file_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/47f0ef54-b070-454a-a99f-7b9b2420f8ff.jpeg
+project_photos	3	thumbnail_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/47f0ef54-b070-454a-a99f-7b9b2420f8ff.jpeg
+project_photos	4	file_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/10a84d6d-561c-44a0-9388-68601c8c2458.jpg
+project_photos	4	thumbnail_url	https://pub-a6232e7aac324e45bd42ee36e83738a3.r2.dev/projects/photos/10a84d6d-561c-44a0-9388-68601c8c2458.jpg
