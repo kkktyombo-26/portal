@@ -3,7 +3,6 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTranslation } from '../../../lib/i18n';
 import { announcementApi } from '../../../lib/api';
-import { canBroadcast } from '../../../lib/auth';
 import R2UploadService from '../../../lib/r2UploadService';
 import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
@@ -206,7 +205,7 @@ function ThumbStrip({ items, active, onSelect, lang }) {
 
 // ── Parallax Carousel ─────────────────────────────────────────────
 
-function AnnouncementCarousel({ items, lang, user, onDelete, onEdit }) {
+function AnnouncementCarousel({ items, lang, user, canManageAny, onDelete, onEdit }) {
   const [active, setActive]     = useState(0);
   const [dragStart, setDrag]    = useState(null);
   const [parallax, setParallax] = useState(0);
@@ -250,7 +249,7 @@ function AnnouncementCarousel({ items, lang, user, onDelete, onEdit }) {
 
   const item   = items[active];
   const theme  = SCOPE_THEMES[item.scope] || SCOPE_THEMES.church;
-  const canAct = user?.role === 'pastor' || item.author_id === user?.id;
+  const canAct = canManageAny || item.author_id === user?.id;
   const px     = parallax * 18;
 
   return (
@@ -367,9 +366,9 @@ function AnnouncementCarousel({ items, lang, user, onDelete, onEdit }) {
 
 // ── List row ──────────────────────────────────────────────────────
 
-function AnnouncementRow({ item, lang, user, onDelete, onEdit, index }) {
+function AnnouncementRow({ item, lang, user, canManageAny, onDelete, onEdit, index }) {
   const theme  = SCOPE_THEMES[item.scope] || SCOPE_THEMES.church;
-  const canAct = user?.role === 'pastor' || item.author_id === user?.id;
+  const canAct = canManageAny || item.author_id === user?.id;
 
   return (
     <div
@@ -500,7 +499,7 @@ function ImageUploadField({ value, onChange, lang, onError }) {
 // ── Shared announcement form fields ──────────────────────────────
 // Extracted so Create and Edit modals use the exact same markup.
 
-function AnnouncementFormFields({ form, setForm, user, lang, t, showToast }) {
+function AnnouncementFormFields({ form, setForm, user, canManageAny, lang, t, showToast }) {
   const set = f => e => setForm(v => ({ ...v, [f]: e.target.value }));
 
   return (
@@ -538,7 +537,11 @@ function AnnouncementFormFields({ form, setForm, user, lang, t, showToast }) {
         />
       </div>
 
-      {user?.role === 'pastor' && (
+      {/* ⚠ Also was `user?.role === 'pastor'`, so the scope selector appeared
+          for nobody and every announcement was created with the form's
+          default scope of 'church' — including ones a group leader meant
+          for their own group. */}
+      {canManageAny && (
         <div>
           <label className="field-label">{t('broadcast_to')}</label>
           <select value={form.scope} onChange={set('scope')} className="field-input">
@@ -567,7 +570,7 @@ function itemToForm(item) {
 }
 
 export default function AnnouncementsPage() {
-  const { user, lang } = useAuth();
+  const { user, lang, access } = useAuth();
   const { t }          = useTranslation(lang);
 
   const [items,      setItems]      = useState([]);
@@ -651,7 +654,38 @@ export default function AnnouncementsPage() {
     } catch (err) { showToast(err.message, 'error'); }
   };
 
-  const canPost       = canBroadcast(user?.role);
+  /**
+   * ⚠ WHAT WAS HERE, AND WHY THE PAGE WOULD NOT RENDER AT ALL
+   * Ref: BSS-KKKT-2026-049
+   *
+   *     import { canBroadcast } from '../../../lib/auth';
+   *     const canPost = canBroadcast(user?.role);
+   *
+   * lib/auth.js does not export canBroadcast. It was removed at migration
+   * 003 along with the other role-name helpers, and its own header lists the
+   * replacement — `access.can('tehama', 'read')` — precisely so a removed
+   * export would be a visible error rather than a silent false. This page
+   * never followed, so the import resolved to undefined and the first render
+   * threw "(0 , o.canBroadcast) is not a function". The whole screen was
+   * blank, not merely missing a button.
+   *
+   * smoke/apicalls.js now checks every named import from lib/ against what
+   * those files really export, which is what found it.
+   */
+  const canPost       = Boolean(access?.can?.('tehama', 'read'));
+
+  /**
+   * Managing somebody else's announcement — editing or deleting it.
+   *
+   * ⚠ Was `user?.role === 'pastor'`, in three separate places. 'pastor'
+   *   stopped being a role value at migration 003, so that half never
+   *   matched anybody: only the author could ever edit or delete, and the
+   *   Mchungaji could not touch a post somebody else had made.
+   *
+   * lib/auth.js maps the old canManageContent to tehama:write, which is the
+   * grant this page's own create button sits next to.
+   */
+  const canManageAny  = Boolean(access?.can?.('tehama', 'write'));
   const carouselItems = items.slice(0, 8);
   const listItems     = items.slice(8);
 
@@ -686,6 +720,7 @@ export default function AnnouncementsPage() {
               items={carouselItems}
               lang={lang}
               user={user}
+              canManageAny={canManageAny}
               onDelete={setDeleteId}
               onEdit={openEdit}
             />
@@ -711,6 +746,7 @@ export default function AnnouncementsPage() {
                         item={a}
                         lang={lang}
                         user={user}
+                        canManageAny={canManageAny}
                         onDelete={setDeleteId}
                         onEdit={openEdit}
                         index={i}
@@ -736,6 +772,7 @@ export default function AnnouncementsPage() {
             form={createForm}
             setForm={setCreateForm}
             user={user}
+            canManageAny={canManageAny}
             lang={lang}
             t={t}
             showToast={showToast}
@@ -768,6 +805,7 @@ export default function AnnouncementsPage() {
             form={editForm}
             setForm={setEditForm}
             user={user}
+            canManageAny={canManageAny}
             lang={lang}
             t={t}
             showToast={showToast}
