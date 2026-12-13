@@ -81,6 +81,33 @@ api.interceptors.response.use(
   }
 );
 
+/**
+ * What this copy of the file contains.
+ *
+ * ⚠ READ THIS WHEN A PAGE SAYS "<something>Api.<method> is not a function".
+ *
+ * That error means the page is newer than this file. It has happened three
+ * times: pledgeApi (the pledges and dashboard screens), listPhotos /
+ * listPayments / listDocuments (the project detail page), and
+ * previewMemberSms (the members page). In every case the page was correct
+ * and lib/api.js had not been replaced alongside it.
+ *
+ * To check which copy is deployed, in the browser console:
+ *
+ *     import('/lib/api.js').then(m => console.log(m.API_REVISION))
+ *
+ * or just look at this constant in the file on disk.
+ */
+export const API_REVISION = {
+  ref: 'BSS-KKKT-2026-046',
+  includes: [
+    'BSS-KKKT-2026-030  pledgeApi moved in from lib/pledgeApi.js',
+    'BSS-KKKT-2026-041  pledgeApi.previewMemberSms / sendMemberSms (pledge SMS)',
+    'BSS-KKKT-2026-042  projectApi.list* renamed to match the controller',
+    'BSS-KKKT-2026-046  userApi.previewMemberSms / sendMemberSms (member SMS)',
+  ],
+};
+
 export const authApi = {
   login:           (data) => api.post('/auth/login', data),
   register:        (data) => api.post('/auth/register', data),
@@ -89,6 +116,30 @@ export const authApi = {
   verifyPhoneOTP:  (data) => api.post('/auth/phone-login/verify', data),
   adminCreate:     (data) => api.post('/auth/admin-create', data),
   adminBulkCreate: (data) => api.post('/auth/admin-bulk-create', data),
+
+  // ── Member approval (BSS-KKKT-2026-050) ─────────────────────────────────
+  //
+  // ⚠ These exist so the pending-members page stops calling fetch() directly.
+  //   It was building its own requests against
+  //   `process.env.NEXT_PUBLIC_API_URL || ''`, which differs from this file's
+  //   fallback of http://localhost:4000/api — so in any environment where
+  //   that variable is unset, every other screen worked and that one asked
+  //   the Next origin instead, got an HTML 404 and failed with "Unexpected
+  //   token <". It also missed the response interceptor entirely: an expired
+  //   token showed as "Hitilafu ya seva" instead of bouncing to sign-in.
+  //
+  // All three are usajili:write — admin:katibu and super_admin
+  // (requireRegistryAdmin in middleware/permissions.js).
+
+  /** GET /api/auth/pending → { success, users: [...] } */
+  getPending:  ()        => api.get('/auth/pending'),
+
+  /** PATCH /api/auth/approve/:id → { success, message } */
+  approveUser: (id)      => api.patch(`/auth/approve/${id}`),
+
+  /** PATCH /api/auth/reject/:id — reason is optional and trimmed server-side. */
+  rejectUser:  (id, reason) =>
+    api.patch(`/auth/reject/${id}`, reason ? { reason } : {}),
 
   /**
    * GET /api/auth/members
@@ -282,6 +333,25 @@ export const siteContentApi = {
   getAll:     ()            => api.get('/site-content'),
   getOne:     (key)         => api.get(`/site-content/${key}`),
   getSection: (key)         => api.get(`/site-content/${key}`),
+
+  /**
+   * ⚠ THIS WAS MISSING, AND THE CONTENT EDITOR HAS BEEN CALLING IT.
+   *
+   * app/dashboard/content-editor/page.tsx line 593 calls
+   * siteContentApi.updateSection(blockKey, value) in handleSave. It did not
+   * exist, so every save threw a TypeError that the handler's bare catch
+   * reported as "Save failed" — the editor looked like it was working and
+   * the block was never written.
+   *
+   * The page's own header already said this was "Added to lib/api.js". It
+   * was not. smoke/apicalls.js now checks every xxxApi.method() call in the
+   * app against this file, which is what found it.
+   *
+   * Pairs with getSection above; `save` is the older spelling of the same
+   * PUT and is kept so nothing written against it breaks.
+   */
+  updateSection: (key, value) => api.put(`/site-content/${key}`, value),
+
   save:       (key, value)  => api.put(`/site-content/${key}`, value),
   reset:      (key)         => api.delete(`/site-content/${key}`),
 };

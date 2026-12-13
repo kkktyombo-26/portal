@@ -1,9 +1,30 @@
 'use client';
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from '../../../hooks/useAuth';
+import { authApi } from '../../../lib/api';
 
-const API = process.env.NEXT_PUBLIC_API_URL || "";
+/**
+ * ⚠ THERE IS NO `const API = process.env.NEXT_PUBLIC_API_URL || ""` HERE ANY
+ *   MORE, AND NO fetch(). Ref: BSS-KKKT-2026-050
+ *
+ * This page built its own requests. Three things came of that:
+ *
+ *   • A DIFFERENT BASE URL from every other screen. lib/api.js falls back to
+ *     http://localhost:4000/api; this fell back to the empty string, so with
+ *     NEXT_PUBLIC_API_URL unset it asked the Next origin, received the HTML
+ *     404 page, and died in res.json() with "Unexpected token <". Every
+ *     other screen worked, which makes that the hardest kind of bug to find.
+ *
+ *   • NO RESPONSE INTERCEPTOR. lib/api clears the session and returns to
+ *     sign-in on a 401, and puts status, code and validation details onto
+ *     the Error. Here an expired token read as "Hitilafu ya seva" and the
+ *     user was left on a page that would never work again.
+ *
+ *   • A HAND-ATTACHED TOKEN. `Bearer ${token}` is captured when the callback
+ *     is built; lib/api reads localStorage per request, so a token refreshed
+ *     mid-session is picked up.
+ */
 
 
 function Avatar({ name, photoUrl, size = 44, onClick }) {
@@ -98,10 +119,19 @@ function PhotoLightbox({ member, onClose }) {
 
 
 function Toast({ message, type, onDone }) {
+  // ⚠ Keyed on `message`, not on `onDone`.
+  //
+  // onDone is written inline at the call site, so it is a new function on
+  // every parent render — and this effect cleared and restarted the timer
+  // each time. A toast only disappeared 3.2 seconds after the LAST render,
+  // so on a page that re-renders while loading it could sit there
+  // indefinitely. The message is what the timer actually belongs to.
+  const doneRef = useRef(onDone);
+  useEffect(() => { doneRef.current = onDone; }, [onDone]);
   useEffect(() => {
-    const t = setTimeout(onDone, 3200);
+    const t = setTimeout(() => doneRef.current(), 3200);
     return () => clearTimeout(t);
-  }, [onDone]);
+  }, [message]);
 
   const typeClasses = {
     success: "bg-[#F0FDF4] text-success border-[#1A7F55]",
@@ -271,24 +301,38 @@ export default function PendingMembersPage() {
   const [toast, setToast]                 = useState(null);
   const [search, setSearch]               = useState("");
 
-  const { token } = useAuth();
+  const { access, loading: authLoading } = useAuth();
+
+  /**
+   * ⚠ THE PAGE HAD NO GATE AT ALL.
+   *
+   * All three endpoints are requireRegistryAdmin — usajili:write, which is
+   * admin:katibu and super_admin. Anyone else who opened this screen got the
+   * approve and reject buttons, pressed one, and received a 403 rendered as
+   * "Hitilafu: ...". The server was never at risk; the page simply lied
+   * about what the reader could do.
+   *
+   * Same grant the members page puts on its Add Member button, because
+   * admitting a member is the same act.
+   */
+  const canApprove = Boolean(access?.can?.('usajili', 'write'));
 
   const fetchPending = useCallback(async () => {
+    // Waiting for the grant: firing first is a guaranteed 403 that this page
+    // would render as a server error.
+    if (authLoading) return;
+    if (!canApprove) { setLoading(false); return; }
     setLoading(true);
     setError(null);
     try {
-      const res  = await fetch(`${API}/auth/pending`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.message || "Hitilafu ya seva");
-      setMembers(data.users || []);
+      const res = await authApi.getPending();
+      setMembers(res.data?.users || []);
     } catch (e) {
       setError(e.message);
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [authLoading, canApprove]);
 
   useEffect(() => { fetchPending(); }, [fetchPending]);
 
@@ -297,12 +341,7 @@ export default function PendingMembersPage() {
   const handleApprove = async (member) => {
     setActionLoading(member.id);
     try {
-      const res  = await fetch(`${API}/auth/approve/${member.id}`, {
-        method: "PATCH",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.message);
+      await authApi.approveUser(member.id);
       setMembers((prev) => prev.filter((m) => m.id !== member.id));
       showToast(`${member.full_name} ameidhinishwa.`, "success");
     } catch (e) {
@@ -316,16 +355,7 @@ export default function PendingMembersPage() {
     if (!rejectTarget) return;
     setActionLoading(rejectTarget.id);
     try {
-      const res  = await fetch(`${API}/auth/reject/${rejectTarget.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ reason }),
-      });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.message);
+      await authApi.rejectUser(rejectTarget.id, reason);
       setMembers((prev) => prev.filter((m) => m.id !== rejectTarget.id));
       showToast(`Ombi la ${rejectTarget.full_name} limekataliwa.`, "error");
     } catch (e) {
@@ -343,6 +373,19 @@ export default function PendingMembersPage() {
       m.namba_ya_usharika?.toLowerCase().includes(search.toLowerCase()) ||
       m.phone?.includes(search)
   );
+
+  // Said plainly, and apart from the empty state: somebody without the grant
+  // has not run out of applications, they are on the wrong screen.
+  if (!authLoading && !canApprove) {
+    return (
+      <div className="max-w-[760px] mx-auto px-5 py-8">
+        <h1 className="m-0 text-xl font-medium text-neutral-900">Huna ruhusa</h1>
+        <p className="m-0 mt-1.5 text-sm text-neutral-500">
+          Kuidhinisha washarika wapya ni kazi ya Katibu na Mchungaji.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <>
