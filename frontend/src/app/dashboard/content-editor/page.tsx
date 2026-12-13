@@ -81,10 +81,9 @@ import PreviewPane from '../../../components/editor/PreviewPane';
 import BlockPreview from '../../../components/editor/BlockPreview';
 import MarkdownToolbar from '../../../components/editor/MarkdownToolbar';
 import ImageField from '../../../components/editor/ImageField';
-import LinkField from '../../../components/editor/LinkField';
 import { INPUT, tx } from '../../../components/editor/editorShared';
 import { renderRichText, escapeText } from '../../../lib/richText';
-import { BLOCKS, BLOCK_KEYS, DAY_KEYS, label as blockLabel } from '../../../lib/siteBlocks';
+import { BLOCKS, BLOCK_KEYS, label as blockLabel } from '../../../lib/siteBlocks';
 import { UPLOAD_FOLDERS } from '../../../lib/uploadImage';
 
 // ─── Types (mirroring backend) ────────────────────────────────────────────────
@@ -149,28 +148,6 @@ function emptyRow(blockKey: BlockKey): BlockRow {
   return row;
 }
 
-/** A one-line description of a row, for the collapsed header. */
-function rowSummary(blockKey: BlockKey, row: BlockRow, lang: string): string {
-  const s = (k: string) => String(row[k] ?? '').trim();
-  switch (blockKey) {
-    case 'hero_slides':
-      return (Array.isArray(row.titleLines) ? (row.titleLines as string[]).join(' ') : '')
-        || s('tagEn') || s('id') || tx(lang, 'Slide', 'Bango');
-    case 'gallery_slides':
-      return s(lang === 'sw' ? 'captionSw' : 'captionEn') || s('url') || tx(lang, 'Photo', 'Picha');
-    case 'schedule':
-      return [s('dayKey'), s('time'), s(lang === 'sw' ? 'serviceSw' : 'serviceEn')]
-        .filter(Boolean).join(' · ');
-    case 'pastor_hours':
-      return [s('dayKey'), s(lang === 'sw' ? 'timeSw' : 'timeEn')].filter(Boolean).join(' · ');
-    case 'staff':
-      return [s(lang === 'sw' ? 'nameSw' : 'nameEn'), s(lang === 'sw' ? 'roleSw' : 'roleEn')]
-        .filter(Boolean).join(' — ');
-    default:
-      return '';
-  }
-}
-
 // ─── Toast ────────────────────────────────────────────────────────────────────
 // Uses the design-system .toast pattern: navy bg, gold/success/danger left border.
 function Toast({ message, type }: { message: string; type: 'success' | 'error' }) {
@@ -226,315 +203,30 @@ function errMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-// ─── One field of one row ─────────────────────────────────────────────────────
-function RowField({
-  spec, value, onChange, lang, folder,
-}: {
-  spec: FieldSpec;
-  value: unknown;
-  onChange: (val: unknown) => void;
-  lang: string;
-  folder: string;
-}) {
-  const name = blockLabel(spec, lang);
-
-  // An image lands in src on the public page, and a link in href. Both go
-  // through the components that refuse an unsafe scheme; the server refuses
-  // it again (siteContentController.isSafeHref).
-  if (spec.kind === 'url' && spec.image) {
-    return (
-      <ImageField
-        label={name}
-        value={String(value ?? '')}
-        onChange={url => onChange(url)}
-        lang={lang}
-        folder={folder}
-      />
-    );
-  }
-  if (spec.kind === 'url') {
-    return <LinkField label={name} value={String(value ?? '')} onChange={onChange} lang={lang} />;
-  }
-
-  if (spec.kind === 'bool') {
-    return (
-      <label className="field-row cursor-pointer select-none">
-        <span className="switch">
-          <input type="checkbox" checked={Boolean(value)} onChange={e => onChange(e.target.checked)} />
-          <span className="switch-track" />
-          <span className="switch-thumb" />
-        </span>
-        <span className="text-sm text-[var(--text-primary)]">{name}</span>
-      </label>
-    );
-  }
-
-  // ⚠ Not a free text box. app/page.jsx renders t.days[row.dayKey]; a day
-  // outside these seven prints "undefined" to every visitor, so the only
-  // safe control is one that cannot produce a different value.
-  if (spec.kind === 'day') {
-    return (
-      <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-[var(--text-secondary)]">{name}</label>
-        <select className={INPUT} value={String(value ?? '')} onChange={e => onChange(e.target.value)}>
-          <option value="">— {tx(lang, 'Select', 'Chagua')} —</option>
-          {DAY_KEYS.map((d: string) => (
-            <option key={d} value={d}>{d}</option>
-          ))}
-        </select>
-      </div>
-    );
-  }
-
-  if (spec.kind === 'lines') {
-    const lines = Array.isArray(value) ? (value as string[]) : [];
-    return (
-      <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-[var(--text-secondary)]">{name}</label>
-        <textarea
-          className={`${INPUT} min-h-[70px] resize-y font-mono text-sm`}
-          value={lines.join('\n')}
-          onChange={e => onChange(e.target.value.split('\n'))}
-          placeholder={tx(lang, 'One line per row of the title', 'Mstari mmoja kwa kila safu')}
-        />
-        <p className="text-[11px] text-[var(--text-tertiary)]">
-          {tx(lang,
-            `One line each, up to ${spec.max ?? 3}. They stack as the big title.`,
-            `Mstari mmoja kila moja, hadi ${spec.max ?? 3}. Huonekana kama kichwa kikubwa.`)}
-        </p>
-      </div>
-    );
-  }
-
-  if (spec.kind === 'cta') {
-    const cta = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-    const set = (k: string, v: unknown) => onChange({ ...cta, [k]: v });
-    return (
-      <div className="flex flex-col gap-2 rounded-md border border-[var(--border-subtle)] p-3">
-        <p className="text-xs font-semibold text-[var(--text-secondary)]">{name}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input
-            className={INPUT}
-            value={String(cta.label ?? '')}
-            onChange={e => set('label', e.target.value)}
-            placeholder={tx(lang, 'Label (English)', 'Maneno (Kiingereza)')}
-          />
-          <input
-            className={INPUT}
-            value={String(cta.labelSw ?? '')}
-            onChange={e => set('labelSw', e.target.value)}
-            placeholder={tx(lang, 'Label (Swahili)', 'Maneno (Kiswahili)')}
-          />
-        </div>
-        <LinkField
-          label={tx(lang, 'Link', 'Kiungo')}
-          value={String(cta.href ?? '')}
-          onChange={(v: string) => set('href', v)}
-          lang={lang}
-        />
-        <label className="field-row cursor-pointer select-none">
-          <input
-            type="checkbox"
-            className="checkbox"
-            checked={Boolean(cta.external)}
-            onChange={e => set('external', e.target.checked)}
-          />
-          <span className="text-xs text-[var(--text-secondary)]">
-            {tx(lang, 'Opens in a new tab (external site)', 'Hufunguka kwenye kichupo kipya')}
-          </span>
-        </label>
-      </div>
-    );
-  }
-
-  const long = spec.kind === 'rich';
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-medium text-[var(--text-secondary)]">
-        {name}{spec.required ? ' *' : ''}
-      </label>
-      {long ? (
-        <textarea
-          className={`${INPUT} min-h-[80px] resize-y`}
-          value={String(value ?? '')}
-          onChange={e => onChange(e.target.value)}
-        />
-      ) : (
-        <input
-          className={INPUT}
-          value={String(value ?? '')}
-          onChange={e => onChange(e.target.value)}
-        />
-      )}
-    </div>
-  );
-}
-
-// ─── One row of a list block ──────────────────────────────────────────────────
-function RowCard({
-  blockKey, row, index, total, lang, folder, onChange, onRemove, onMove,
+// ─── The editing surface ──────────────────────────────────────────────────────
+/**
+ * The block, drawn the way the public page draws it, with every field editable
+ * where it appears. Ref: BSS-KKKT-2026-051
+ *
+ * ⚠ THE FORM COLUMN IS GONE. It held RowField, RowCard and MapBlockEditor —
+ *   around three hundred lines whose whole job was to name fields that the
+ *   preview beside them was already drawing. Clicking the words is fewer
+ *   steps and cannot name the wrong field.
+ *
+ *   What that column could do and this cannot: show every field of every row
+ *   at once. Three fields have no text on the page to click, so they moved to
+ *   the ⚙ on the row they belong to (button links, slide id, image alt).
+ *
+ * Nothing about loading or saving changed — same getSection, same
+ * updateSection, same ignoredFields check.
+ */
+function BlockEditor({
+  blockKey, lang, onDirty,
 }: {
   blockKey: BlockKey;
-  row: BlockRow;
-  index: number;
-  total: number;
   lang: string;
-  folder: string;
-  onChange: (key: string, val: unknown) => void;
-  onRemove: () => void;
-  onMove: (dir: -1 | 1) => void;
+  onDirty?: (dirty: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const summary = rowSummary(blockKey, row, lang);
-  const fields  = (BLOCKS[blockKey].item ?? []) as FieldSpec[];
-
-  return (
-    <div className="card overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)]">
-        <span className="text-xs text-[var(--text-tertiary)] w-5 flex-shrink-0">{index + 1}</span>
-        <button
-          type="button"
-          onClick={() => setOpen(o => !o)}
-          className="flex-1 min-w-0 text-left text-sm font-medium text-[var(--text-primary)] truncate"
-        >
-          {summary || tx(lang, '(empty row)', '(safu tupu)')}
-        </button>
-        {/* Order matters on every one of these blocks — the page renders them
-            in array order, so moving a row is editing the page. */}
-        <button type="button" onClick={() => onMove(-1)} disabled={index === 0}
-          className="btn btn-ghost btn-icon btn-sm disabled:opacity-30" aria-label={tx(lang, 'Move up', 'Panda juu')}>↑</button>
-        <button type="button" onClick={() => onMove(1)} disabled={index === total - 1}
-          className="btn btn-ghost btn-icon btn-sm disabled:opacity-30" aria-label={tx(lang, 'Move down', 'Shuka chini')}>↓</button>
-        <button type="button" onClick={onRemove}
-          className="btn btn-ghost btn-icon btn-sm text-[var(--danger)]" aria-label={tx(lang, 'Remove', 'Ondoa')}>
-          <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
-            <path d="M1.5 3h10M4.5 3V1.5h4V3M5 5.5v4M8 5.5v4M2.5 3l.75 8h7.5L11.5 3H2.5z"
-              stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        <button type="button" onClick={() => setOpen(o => !o)}
-          className="btn btn-ghost btn-icon btn-sm" aria-expanded={open} aria-label={tx(lang, 'Edit', 'Hariri')}>
-          {open ? '▴' : '▾'}
-        </button>
-      </div>
-
-      {open && (
-        <div className="p-4 flex flex-col gap-3">
-          {fields.map(spec => (
-            <RowField
-              key={spec.key}
-              spec={spec}
-              value={row[spec.key]}
-              onChange={val => onChange(spec.key, val)}
-              lang={lang}
-              folder={folder}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── The label overlays ───────────────────────────────────────────────────────
-/**
- * translations_en / translations_sw are spread over T in app/page.jsx, so a
- * key here replaces a label on the live site without a deploy.
- *
- * Two of them are not strings — the page calls t.days[dayKey] and
- * t.portal_features.map(...) — so those get their own controls rather than a
- * text box that would take the page down.
- */
-function MapBlockEditor({
-  value, onChange, lang,
-}: {
-  value: Record<string, unknown>;
-  onChange: (next: Record<string, unknown>) => void;
-  lang: string;
-}) {
-  const [newKey, setNewKey] = useState('');
-  const entries = Object.entries(value);
-
-  const setKeyValue = (k: string, v: unknown) => onChange({ ...value, [k]: v });
-  const removeKey   = (k: string) => {
-    const next = { ...value };
-    delete next[k];
-    onChange(next);
-  };
-  const addKey = () => {
-    const k = newKey.trim();
-    if (!k || k in value) { setNewKey(''); return; }
-    onChange({ ...value, [k]: k === 'days' ? {} : k === 'portal_features' ? [] : '' });
-    setNewKey('');
-  };
-
-  return (
-    <div className="flex flex-col gap-3">
-      {entries.length === 0 && (
-        <p className="form-hint">
-          {tx(lang,
-            'No overrides. Every label falls back to the text built into the page.',
-            'Hakuna mabadiliko. Kila neno linatumia lililopo kwenye ukurasa.')}
-        </p>
-      )}
-
-      {entries.map(([k, v]) => (
-        <div key={k} className="card card-body flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <code className="text-xs font-mono text-[var(--text-secondary)] flex-1 truncate">{k}</code>
-            <button type="button" onClick={() => removeKey(k)}
-              className="btn btn-ghost btn-icon btn-sm text-[var(--danger)]" aria-label={tx(lang, 'Remove', 'Ondoa')}>×</button>
-          </div>
-
-          {k === 'days' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {DAY_KEYS.map((d: string) => (
-                <div key={d} className="flex items-center gap-2">
-                  <span className="text-xs text-[var(--text-tertiary)] w-20 flex-shrink-0">{d}</span>
-                  <input
-                    className={INPUT}
-                    value={String((v as Record<string, unknown>)?.[d] ?? '')}
-                    onChange={e => setKeyValue('days', { ...(v as object), [d]: e.target.value })}
-                  />
-                </div>
-              ))}
-              <p className="text-[11px] text-[var(--text-tertiary)] sm:col-span-2">
-                {tx(lang,
-                  'All seven are required — the schedule looks each day up by name.',
-                  'Zote saba zinahitajika — ratiba hutafuta kila siku kwa jina.')}
-              </p>
-            </div>
-          ) : k === 'portal_features' ? (
-            <textarea
-              className={`${INPUT} min-h-[70px] resize-y`}
-              value={(Array.isArray(v) ? (v as string[]) : []).join('\n')}
-              onChange={e => setKeyValue(k, e.target.value.split('\n').filter(Boolean))}
-              placeholder={tx(lang, 'One feature per line', 'Kipengele kimoja kwa mstari')}
-            />
-          ) : (
-            <input className={INPUT} value={String(v ?? '')} onChange={e => setKeyValue(k, e.target.value)} />
-          )}
-        </div>
-      ))}
-
-      <div className="flex gap-2">
-        <input
-          className={`${INPUT} flex-1 font-mono text-sm`}
-          value={newKey}
-          onChange={e => setNewKey(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addKey(); } }}
-          placeholder={tx(lang, 'Label name, e.g. hero_cta', 'Jina la neno, mfano hero_cta')}
-        />
-        <button type="button" onClick={addKey} className="btn btn-secondary btn-sm">
-          {tx(lang, 'Add label', 'Ongeza neno')}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── Block editor panel ───────────────────────────────────────────────────────
-function BlockEditor({ blockKey, lang }: { blockKey: BlockKey; lang: string }) {
   const block  = BLOCKS[blockKey];
   const isMap  = block.kind === 'map';
 
@@ -544,6 +236,7 @@ function BlockEditor({ blockKey, lang }: { blockKey: BlockKey; lang: string }) {
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving]   = useState(false);
   const [dirty, setDirty]     = useState(false);
+  const [view, setView]       = useState<'edit' | 'live'>('edit');
   const { toast, showToast }  = useToast();
 
   useEffect(() => {
@@ -570,22 +263,43 @@ function BlockEditor({ blockKey, lang }: { blockKey: BlockKey; lang: string }) {
     return () => { cancelled = true; };
   }, [blockKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const setRow = (i: number, key: string, val: unknown) => {
-    setRows(r => r.map((row, idx) => (idx === i ? { ...row, [key]: val } : row)));
-    setDirty(true);
-  };
-  const addRow    = () => { setRows(r => [...r, emptyRow(blockKey)]); setDirty(true); };
-  const removeRow = (i: number) => { setRows(r => r.filter((_, idx) => idx !== i)); setDirty(true); };
-  const moveRow   = (i: number, dir: -1 | 1) => {
-    setRows(r => {
-      const j = i + dir;
-      if (j < 0 || j >= r.length) return r;
-      const next = [...r];
-      [next[i], next[j]] = [next[j], next[i]];
-      return next;
-    });
-    setDirty(true);
-  };
+  // The parent needs this to stop a sidebar click from throwing the work away.
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
+
+  /**
+   * Everything the preview needs to write back. The setters all take the
+   * previous value as an argument, so this object does not depend on `rows`
+   * and a keystroke cannot be dropped by a stale closure.
+   */
+  const edit = useMemo(() => ({
+    on: true,
+    folder: UPLOAD_FOLDERS.landing,
+    max: block.max,
+    full: !isMap && rows.length >= block.max,
+    set: (i: number, key: string, val: unknown) => {
+      setRows(r => r.map((row, idx) => (idx === i ? { ...row, [key]: val } : row)));
+      setDirty(true);
+    },
+    setMap: (next: Record<string, unknown>) => { setMap(next); setDirty(true); },
+    add: () => {
+      setRows(r => (r.length >= block.max ? r : [...r, emptyRow(blockKey)]));
+      setDirty(true);
+    },
+    remove: (i: number) => {
+      setRows(r => r.filter((_, idx) => idx !== i));
+      setDirty(true);
+    },
+    move: (i: number, dir: -1 | 1) => {
+      setRows(r => {
+        const j = i + dir;
+        if (j < 0 || j >= r.length) return r;
+        const next = [...r];
+        [next[i], next[j]] = [next[j], next[i]];
+        return next;
+      });
+      setDirty(true);
+    },
+  }), [blockKey, block.max, isMap, rows.length]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -607,39 +321,18 @@ function BlockEditor({ blockKey, lang }: { blockKey: BlockKey; lang: string }) {
     }
   };
 
-  /**
-   * Draft preview — the section itself, not a list of row summaries
-   * (BSS-KKKT-2026-037).
-   *
-   * It used to render `<ol><li>sunday · 7:00 AM · Early Morning Service</li>…`,
-   * which tells you a row exists and nothing about whether it looks right.
-   * Uploading a photo and then having to save, leave and reload the public
-   * site to find out whether it was the correct one is the round trip that
-   * makes people stop using an editor.
-   *
-   * It goes through draftHeader rather than draftHtml because this is React,
-   * not a string: a photo, a gradient and a gold rule do not survive being
-   * flattened into markup. draftHtml stays empty — PreviewPane renders the
-   * header above it either way, which is how the story editor already draws
-   * its cover image and title.
-   */
-  const draftHtml = '';
-
-  const draftHeader = useMemo(() => (
-    <div>
-      <div className="mb-3">
-        <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-0.5">
-          {blockLabel(block, lang)}
-        </h2>
-        <p className="text-sm text-[var(--text-secondary)]">
-          {isMap
-            ? tx(lang, `${Object.keys(map).length} label overrides`, `Maneno ${Object.keys(map).length} yamebadilishwa`)
-            : tx(lang, `${rows.length} of ${block.max}`, `${rows.length} kati ya ${block.max}`)}
-        </p>
-      </div>
-      <BlockPreview blockKey={blockKey} rows={rows} map={map} lang={lang} />
-    </div>
-  ), [block, blockKey, isMap, map, rows, lang]);
+  // Ctrl/⌘-S, because the hands are already on the keyboard.
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.key === 's' && (e.metaKey || e.ctrlKey))) return;
+      e.preventDefault();
+      if (dirty && !saving) saveRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dirty, saving]);
 
   if (loading) {
     return (
@@ -649,96 +342,96 @@ function BlockEditor({ blockKey, lang }: { blockKey: BlockKey; lang: string }) {
     );
   }
 
-  const full = !isMap && rows.length >= block.max;
+  const count = isMap ? Object.keys(map).length : rows.length;
 
   return (
-    <div className="flex min-h-0 h-full">
-      {/* Form column */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <div className="flex flex-col gap-3 p-6 flex-1 overflow-auto">
-          {loadError && <div className="banner banner-danger text-sm">{loadError}</div>}
-
-          {isMap ? (
-            <MapBlockEditor value={map} onChange={v => { setMap(v); setDirty(true); }} lang={lang} />
-          ) : rows.length === 0 ? (
-            <div className="empty-state py-10">
-              <p className="empty-state-title">
-                {tx(lang, 'Nothing saved yet', 'Hakuna kilichohifadhiwa')}
-              </p>
-              <p className="empty-state-body">
-                {tx(lang,
-                  'The page is showing the text built into it. Add a row to take over.',
-                  'Ukurasa unaonyesha maandishi yaliyomo ndani yake. Ongeza safu ili kubadilisha.')}
-              </p>
-              <div className="empty-state-actions">
-                <button type="button" onClick={addRow} className="btn btn-secondary">
-                  {tx(lang, 'Add the first row', 'Ongeza safu ya kwanza')}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {rows.map((row, i) => (
-                <RowCard
-                  key={i}
-                  blockKey={blockKey}
-                  row={row}
-                  index={i}
-                  total={rows.length}
-                  lang={lang}
-                  folder={UPLOAD_FOLDERS.landing}
-                  onChange={(k, v) => setRow(i, k, v)}
-                  onRemove={() => removeRow(i)}
-                  onMove={d => moveRow(i, d)}
-                />
-              ))}
-              <button
-                type="button"
-                onClick={addRow}
-                disabled={full}
-                className="btn btn-secondary btn-sm self-start disabled:opacity-40"
-              >
-                {full
-                  ? tx(lang, `Limit is ${block.max} rows`, `Kikomo ni safu ${block.max}`)
-                  : tx(lang, 'Add a row', 'Ongeza safu')}
-              </button>
-            </>
-          )}
+    <div className="flex flex-col min-h-0 h-full">
+      {/* Block bar — what you are editing, and the two ways to look at it */}
+      <div className="flex items-center justify-between gap-3 px-6 py-3 border-b border-[var(--border-subtle)]">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+            {blockLabel(block, lang)}
+          </h2>
+          <p className="text-xs text-[var(--text-tertiary)]">
+            {isMap
+              ? tx(lang, `${count} label overrides`, `Maneno ${count} yamebadilishwa`)
+              : tx(lang, `${count} of ${block.max}`, `${count} kati ya ${block.max}`)}
+          </p>
         </div>
-
-        {/* Save bar */}
-        <div className="sticky bottom-0 border-t border-[var(--border-subtle)] px-6 py-4 flex items-center justify-between bg-[var(--surface-page)]">
-          <span className={`text-xs ${dirty ? 'text-[var(--warning)]' : 'text-[var(--text-tertiary)]'}`}>
-            {dirty
-              ? tx(lang, 'Unsaved changes', 'Mabadiliko hayajahifadhiwa')
-              : tx(lang, 'No changes', 'Hakuna mabadiliko')}
-          </span>
-          <button
-            onClick={handleSave}
-            disabled={!dirty || saving}
-            className="btn btn-primary btn-sm disabled:opacity-40 flex items-center gap-2"
-          >
-            {saving && <div className="w-3.5 h-3.5 rounded-full border-2 border-[var(--navy-dark)] border-t-transparent animate-spin" />}
-            {saving ? tx(lang, 'Saving…', 'Inahifadhi…') : tx(lang, 'Save changes', 'Hifadhi')}
-          </button>
+        <div className="tabs-pill flex-shrink-0" style={{ padding: 2 }}>
+          {(['edit', 'live'] as const).map(v => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => setView(v)}
+              className={`tab-pill${view === v ? ' active' : ''}`}
+              style={{ padding: '3px 12px', fontSize: 11 }}
+            >
+              {v === 'edit'
+                ? tx(lang, 'Edit', 'Hariri')
+                : tx(lang, 'Live site', 'Tovuti halisi')}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Preview column. The Deployed tab frames the real public page, which
-          reads these same blocks from the database — so once a change is
-          saved, that tab is the homepage as a visitor sees it now. */}
-      <div className="hidden xl:flex w-[46%] max-w-[760px] min-h-0">
-        <PreviewPane
-          draftHtml={draftHtml}
-          draftHeader={draftHeader}
-          deployedPath={block.anchor}
-          lang={lang}
-          deployedDisabledReason={
-            dirty
-              ? tx(lang, 'Save to see this on the live page.', 'Hifadhi ili kuona hili kwenye ukurasa halisi.')
-              : undefined
-          }
-        />
+      <div className="flex-1 min-h-0 overflow-auto p-6">
+        {loadError && <div className="banner banner-danger text-sm mb-4">{loadError}</div>}
+
+        {view === 'edit' ? (
+          <BlockPreview
+            blockKey={blockKey}
+            rows={rows}
+            map={map}
+            lang={lang}
+            edit={edit}
+          />
+        ) : (
+          /* The real public page, which reads these same blocks from the
+             database — so with nothing unsaved, this is what a visitor sees. */
+          <div className="flex flex-col gap-3">
+            {dirty && (
+              <div className="banner banner-warning text-sm">
+                {tx(lang,
+                  'Unsaved changes are not here yet — this is the page as it stands.',
+                  'Mabadiliko yasiyohifadhiwa hayapo hapa — huu ni ukurasa kama ulivyo sasa.')}
+              </div>
+            )}
+            <iframe
+              src={block.anchor}
+              title={tx(lang, 'The public page', 'Ukurasa wa umma')}
+              style={{
+                width: '100%', height: '68vh', minHeight: 420, background: '#fff',
+                border: '1px solid var(--border-default)', borderRadius: 12,
+              }}
+            />
+            <a
+              href={block.anchor}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-ghost btn-sm self-start"
+            >
+              {tx(lang, 'Open in a new tab', 'Fungua kwenye kichupo kipya')}
+            </a>
+          </div>
+        )}
+      </div>
+
+      {/* Save bar */}
+      <div className="sticky bottom-0 border-t border-[var(--border-subtle)] px-6 py-4 flex items-center justify-between bg-[var(--surface-page)]">
+        <span className={`text-xs ${dirty ? 'text-[var(--warning)]' : 'text-[var(--text-tertiary)]'}`}>
+          {dirty
+            ? tx(lang, 'Unsaved changes', 'Mabadiliko hayajahifadhiwa')
+            : tx(lang, 'No changes', 'Hakuna mabadiliko')}
+        </span>
+        <button
+          onClick={handleSave}
+          disabled={!dirty || saving}
+          className="btn btn-primary btn-sm disabled:opacity-40 flex items-center gap-2"
+        >
+          {saving && <div className="w-3.5 h-3.5 rounded-full border-2 border-[var(--navy-dark)] border-t-transparent animate-spin" />}
+          {saving ? tx(lang, 'Saving…', 'Inahifadhi…') : tx(lang, 'Save changes', 'Hifadhi')}
+        </button>
       </div>
 
       {toast && <Toast {...toast} />}
@@ -1275,6 +968,42 @@ export default function EditorPage() {
   const [section, setSection] = useState<BlockKey>(BLOCK_KEYS[0]);
 
   /**
+   * ⚠ SWITCHING BLOCKS USED TO THROW THE WORK AWAY, SILENTLY.
+   *
+   * BlockEditor is keyed by section, so picking another one in the sidebar
+   * unmounts it — and an unmounted editor takes its unsaved rows with it. The
+   * old form made that rare: you were typing in one field at a time and the
+   * save button was right under your hand. Editing on the page itself invites
+   * a dozen small changes across a section, so the same click now costs much
+   * more, and it happens at the moment attention moves elsewhere.
+   *
+   * So a dirty editor intercepts the click and says so. The same flag arms
+   * the browser's own warning for closing the tab.
+   */
+  const [dirty, setDirty]   = useState(false);
+  const [pending, setPending] = useState<BlockKey | null>(null);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const goToSection = (s: BlockKey) => {
+    if (s === section) return;
+    if (dirty) { setPending(s); return; }
+    setSection(s);
+  };
+
+  const leaveAnyway = () => {
+    if (!pending) return;
+    setDirty(false);
+    setSection(pending);
+    setPending(null);
+  };
+
+  /**
    * ⚠ Wait for the grant before deciding (BSS-KKKT-2026-033).
    *
    * createAccess(null) is DENY_ALL, so while /auth/me is in flight every
@@ -1322,12 +1051,36 @@ export default function EditorPage() {
         action={null}
       />
 
+      {pending && (
+        <div className="banner banner-warning flex items-center justify-between gap-3 mx-6 mb-2 text-sm">
+          <span>
+            {tx(lang,
+              'This section has changes you have not saved yet.',
+              'Sehemu hii ina mabadiliko ambayo hayajahifadhiwa.')}
+          </span>
+          <span className="flex items-center gap-2 flex-shrink-0">
+            <button type="button" onClick={() => setPending(null)} className="btn btn-secondary btn-sm">
+              {tx(lang, 'Stay and save', 'Baki uhifadhi')}
+            </button>
+            <button type="button" onClick={leaveAnyway} className="btn btn-ghost btn-sm text-[var(--danger)]">
+              {tx(lang, 'Discard them', 'Yatupe')}
+            </button>
+          </span>
+        </div>
+      )}
+
       {/* Main tabs — design-system .tabs, gold active underline */}
       <div className="tabs sticky top-0 z-10 bg-[var(--surface-page)] px-6">
         {(['landing', 'stories'] as const).map(t_ => (
           <button
             key={t_}
-            onClick={() => setTab(t_)}
+            onClick={() => {
+              if (t_ === tab) return;
+              // Leaving the landing tab unmounts the editor just as a sidebar
+              // click does, so it asks in the same way.
+              if (t_ === 'stories' && dirty) { setPending(section); return; }
+              setTab(t_);
+            }}
             className={`tab ${tab === t_ ? 'active' : ''}`}
           >
             {t_ === 'landing'
@@ -1348,7 +1101,7 @@ export default function EditorPage() {
             {BLOCK_KEYS.map((s: BlockKey) => (
               <button
                 key={s}
-                onClick={() => setSection(s)}
+                onClick={() => goToSection(s)}
                 className={[
                   'w-full text-left px-5 py-2.5 text-sm transition-colors relative',
                   section === s
@@ -1365,9 +1118,9 @@ export default function EditorPage() {
             ))}
           </nav>
 
-          {/* Editor + preview — inherits page background; no surface wrap */}
+          {/* The editing surface — inherits page background, no surface wrap */}
           <div className="flex-1 min-w-0 min-h-0">
-            <BlockEditor key={section} blockKey={section} lang={lang} />
+            <BlockEditor key={section} blockKey={section} lang={lang} onDirty={setDirty} />
           </div>
         </div>
       ) : (

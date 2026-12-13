@@ -14,6 +14,27 @@
  * is always req.user.id. There is no member_id in the request body, which is
  * the simplest possible guarantee that nobody commits on anyone else's behalf.
  *
+ * ⚠ AND THAT IS WHY NEITHER HANDLER CHECKS A PERMISSION (BSS-KKKT-2026-052)
+ * ─────────────────────────────────────────────────────────────────────────
+ * Both used to open with:
+ *
+ *     if (!can(req.user, MODULES.SADAKA, 'read')) return denied(res);
+ *
+ * sadaka is the offerings module, and eight of the thirteen keys hold none of
+ * it — Katibu, Katibu Msaidizi, Milki, Tehama, auditor, Mzee wa Kanisa,
+ * Kiongozi wa Jumuiya, parish worker. All of them are parishioners too, and
+ * all of them were refused their own ahadi. Widening sadaka instead would
+ * have opened everyone else's offerings to an elder, which the parish spec
+ * forbids outright.
+ *
+ * A caller reading and writing their own row needs no grant beyond being the
+ * caller, which authenticate already established. The route keeps
+ * blockReadOnly on the PUT.
+ *
+ * ⚠ So do NOT add a member_id parameter to either handler. The moment one
+ *   exists, this file is reading somebody else's pledge with no permission
+ *   check in front of it.
+ *
  * ⚠ WHY THIS IS NOT addMemberPledge
  * ─────────────────────────────────
  * pledgeController.addMemberPledge already has a self-pledge branch, and it
@@ -62,7 +83,7 @@
  */
 
 const db = require('../config/db');
-const { MODULES, can } = require('../config/permissions');
+
 
 // A commitment is filed under the campaign's own year, never a year from the
 // request body. The window only bounds which year the screen may ASK for.
@@ -75,9 +96,6 @@ const MAX_COMMITMENTS = 50;
 
 /** Only a live member of this parish holds a subscription — same rule as enrolment. */
 const LIVE = "is_active = 1 AND member_status = 'hai'";
-
-const denied = (res, message = 'Access denied.') =>
-  res.status(403).json({ success: false, message });
 
 function intIn(value, min, max) {
   const n = Number.parseInt(value, 10);
@@ -143,8 +161,6 @@ function stateOf(row) {
 // ═══════════════════════════════════════════════════════════════════════════
 exports.getMyCommitments = async (req, res, next) => {
   try {
-    if (!can(req.user, MODULES.SADAKA, 'read')) return denied(res);
-
     const year = intIn(req.query.year, MIN_YEAR, MAX_YEAR);
     if (year === null) {
       return res.status(400).json({
@@ -245,8 +261,6 @@ exports.getMyCommitments = async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════════════════════
 exports.putMyCommitments = async (req, res, next) => {
   try {
-    if (!can(req.user, MODULES.SADAKA, 'read')) return denied(res);
-
     const year = intIn(req.body?.year, MIN_YEAR, MAX_YEAR);
     if (year === null) {
       return res.status(400).json({

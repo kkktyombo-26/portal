@@ -432,7 +432,25 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleEn: 'payments to confirm',
           badgeTitleSw: 'malipo yanayosubiri kuthibitishwa',
         },
-        access.has('sadaka') && {
+        // ── Own pledges — no grant at all (BSS-KKKT-2026-052) ──────────────
+        //
+        // ⚠ This is the ONE item in this section that is not about the parish's
+        //   money. It is the person's own ahadi, so everybody gets it.
+        //
+        //   It was access.has('sadaka'), which hid it from eight of the
+        //   thirteen keys: Katibu, Katibu Msaidizi, Milki, Tehama, the
+        //   auditor, the Mzee wa Kanisa, the Kiongozi wa Jumuiya and the
+        //   parish worker. Each of them is also a parishioner with an ahadi to
+        //   state, and the nav simply did not offer them the page.
+        //
+        //   Widening sadaka was not the answer — that is the offerings module,
+        //   and it would have handed an elder everyone else's giving. The two
+        //   /my-commitments routes now take any authenticated caller instead,
+        //   which they can afford to because neither accepts a member_id.
+        //
+        //   Consequence worth knowing: every role now sees a Finance section,
+        //   and for most of them it holds this item alone.
+        {
           href:    '/dashboard/my-pledges',
           labelEn: 'My Pledges',
           labelSw: 'Ahadi Zangu',

@@ -71,9 +71,11 @@
  *   GET    /api/pledges/types                  any authenticated user
  *
  * Campaigns
- *   GET    /api/pledges/campaigns              sadaka:read
- *                                                (managers: all in scope;
- *                                                 members:  church-wide active only)
+ *   GET    /api/pledges/campaigns              any authenticated user
+ *                                                (managers: all in scope, with totals;
+ *                                                 members:  church-wide active, with totals;
+ *                                                 no sadaka: church-wide active plus the
+ *                                                 campaigns they are in, NO totals)
  *   POST   /api/pledges/campaigns              sadaka:write
  *   GET    /api/pledges/campaigns/:id          sadaka:read
  *   PUT    /api/pledges/campaigns/:id          sadaka:write
@@ -84,9 +86,14 @@
  *   POST   /api/pledges/campaigns/:id/members    sadaka:read
  *                                                 managers → any member_id
  *                                                 members  → self only (pending)
- *   GET    /api/pledges/members/:userId          sadaka:read  (controller scopes)
+ *   GET    /api/pledges/members/:userId          own row: any authenticated user
+ *                                                 anyone else: sadaka:read + scope
  *   PUT    /api/pledges/member-pledges/:pledgeId sadaka:read  (controller gates fields)
  *   DELETE /api/pledges/member-pledges/:pledgeId sadaka:delete
+ *
+ * Own commitments (the caller's own pledge, no member_id anywhere)
+ *   GET    /api/pledges/my-commitments           any authenticated user
+ *   PUT    /api/pledges/my-commitments           any authenticated user, not read-only
  *
  * Payments (installments)
  *   GET    /api/pledges/payments/pending                  sadaka:write
@@ -370,7 +377,13 @@ router.get(
 
 // Members can list campaigns so they know what to pledge to.
 // The controller restricts them to church-wide active campaigns only.
-router.get('/campaigns', canReadSadaka, ctrl.getCampaigns);
+// ⚠ NO canReadSadaka (BSS-KKKT-2026-053). The controller answers every
+// authenticated caller, but the grant decides what the response CONTAINS:
+// without sadaka it returns the campaigns the caller is in, named and dated,
+// and none of subscriber_count, total_pledged, total_paid or who opened them.
+// A gate here would mean nobody outside the five sadaka keys could put a name
+// against their own pledge on /dashboard/my-pledges.
+router.get('/campaigns', ctrl.getCampaigns);
 
 // Only managers create campaigns.
 router.post(
@@ -491,12 +504,27 @@ router.post(
 // Fedha na Mipango has opened for a year. Fedha creates the campaigns; the
 // member states the amount.
 //
-// canReadSadaka, not canManageSadaka: a plain member holds sadaka at 'read'
-// and that is the grant this is for. 'write' would exclude every member and
-// let elders in, who hold no sadaka at all — the parish spec says
-// "Elder – Not Sadaka".
+// ⚠ NO MODULE GRANT. Authentication is the whole gate. (BSS-KKKT-2026-052)
 //
-// blockReadOnly on the PUT so the auditor cannot commit on a read-only key.
+// These two were canReadSadaka, which reads as the careful choice and was
+// wrong: sadaka is the OFFERINGS module — other people's money — and only
+// five of the thirteen keys hold it at any level. The other eight are
+// Katibu, Katibu Msaidizi, Milki, Tehama, the auditor, the Mzee wa Kanisa,
+// the Kiongozi wa Jumuiya and the parish worker. Every one of them is also a
+// parishioner with their own ahadi, and every one of them got 403 trying to
+// state it.
+//
+// The fix is NOT to hand those eight sadaka:read. That would open the whole
+// offerings module to an elder and a group leader, and the parish spec is
+// explicit twice over — "Elder = Not Sadaka", "Group Leader – Not SADAKA".
+// canReadSadaka still guards the other ten routes in this file.
+//
+// What makes authentication sufficient here is the paragraph below: there is
+// no member_id to point anywhere. The caller can only ever read and write
+// their own row, which needs no permission beyond being the caller.
+//
+// blockReadOnly stays on the PUT: a read-only key does not write, and that
+// includes writing its own pledge. The auditor can still OPEN the page.
 //
 // Both paths are literal and declared BEFORE '/members/:userId' and
 // '/member-pledges/:pledgeId', so neither is read as an id.
@@ -507,7 +535,6 @@ router.post(
 // ═════════════════════════════════════════════════════════════════════════════
 router.get(
   '/my-commitments',
-  canReadSadaka,
   [query('year').toInt().isInt({ min: 2000, max: 2100 }).withMessage('year must be between 2000 and 2100')],
   validate,
   commit.getMyCommitments
@@ -516,7 +543,6 @@ router.get(
 router.put(
   '/my-commitments',
   blockReadOnly,
-  canReadSadaka,
   [
     body('year').toInt().isInt({ min: 2000, max: 2100 }).withMessage('year must be between 2000 and 2100'),
     body('commitments').isArray({ min: 1, max: 50 }).withMessage('commitments must be an array of 1 to 50 entries'),
@@ -527,11 +553,16 @@ router.put(
 
 // ── All pledges for one member ────────────────────────────────────────────────
 // Rev 2 had no guard at all here, relying entirely on the controller. The
-// coarse gate is now explicit; the controller still does the row scoping
-// (member → own records only).
+// coarse gate was then made explicit — and that gate turned out to lock the
+// eight keys with no sadaka out of their OWN pledges (BSS-KKKT-2026-053).
+//
+// ⚠ So the coarse gate is gone again, and this time deliberately: the
+//   controller refuses :userId unless the caller holds sadaka:read, and
+//   refuses anyone but a manager a :userId other than their own. Reading your
+//   own row needs no grant. Both checks are at the top of getMemberPledges
+//   with a note not to reorder them.
 router.get(
   '/members/:userId',
-  canReadSadaka,
   [param('userId').toInt().isInt({ min: 1 }).withMessage('userId must be a positive integer')],
   validate,
   ctrl.getMemberPledges

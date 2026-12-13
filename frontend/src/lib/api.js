@@ -99,12 +99,14 @@ api.interceptors.response.use(
  * or just look at this constant in the file on disk.
  */
 export const API_REVISION = {
-  ref: 'BSS-KKKT-2026-046',
+  ref: 'BSS-KKKT-2026-053',
   includes: [
     'BSS-KKKT-2026-030  pledgeApi moved in from lib/pledgeApi.js',
     'BSS-KKKT-2026-041  pledgeApi.previewMemberSms / sendMemberSms (pledge SMS)',
     'BSS-KKKT-2026-042  projectApi.list* renamed to match the controller',
     'BSS-KKKT-2026-046  userApi.previewMemberSms / sendMemberSms (member SMS)',
+    'BSS-KKKT-2026-050  authApi.getPending / approveUser / rejectUser',
+    'BSS-KKKT-2026-053  own pledges need no sadaka grant (notes below)',
   ],
 };
 
@@ -780,10 +782,24 @@ export const pledgeApi = {
   // ── Campaigns ───────────────────────────────────────────────────────────
 
   /**
-   * GET /api/pledges/campaigns — sadaka:read.
+   * GET /api/pledges/campaigns — ANY authenticated caller (BSS-KKKT-2026-053).
    *
-   * A member receives church-wide ACTIVE campaigns only; the controller
-   * narrows the list rather than the caller doing it.
+   * The controller narrows the list rather than the caller doing it:
+   *   sadaka:write  every campaign in scope, with the totals
+   *   sadaka:read   church-wide active campaigns, with the totals
+   *   no sadaka     church-wide active campaigns PLUS any campaign this
+   *                 caller holds a pledge in, and NO totals at all
+   *
+   * ⚠ CHECK data.meta.financials BEFORE READING A TOTAL. For the eight keys
+   * with no sadaka grant — Katibu, Katibu Msaidizi, Milki, Tehama, auditor,
+   * Mzee wa Kanisa, Kiongozi wa Jumuiya, parish worker — subscriber_count,
+   * total_pledged, total_paid, created_by_name and target_member_name are
+   * ABSENT, not zero. A collection bar built without checking renders 0%
+   * for them and looks like a parish that has collected nothing.
+   *
+   * This used to be gated sadaka:read and answered those eight with 403,
+   * which is what broke /dashboard/my-pledges for them: they could not put a
+   * campaign name against their own ahadi.
    *
    * ⚠ total_pledged is overstated: getCampaigns joins payments to pledges and
    * then sums mp.annual_amount, so a pledge is counted once per payment made
@@ -906,8 +922,14 @@ export const pledgeApi = {
     api.post(`/pledges/campaigns/${campaignId}/members`, data),
 
   /**
-   * GET /api/pledges/members/:userId — sadaka:read.
-   * A member may read their own; the controller scopes the rest.
+   * GET /api/pledges/members/:userId
+   *
+   * Own row: any authenticated caller, no grant needed (BSS-KKKT-2026-053).
+   * Anyone else's: sadaka:read, and then only within the caller's member
+   * scope — a group-scoped key is held to its own jumuiya.
+   *
+   * So pass the signed-in user's own id freely; passing somebody else's is a
+   * 403 for every key that is not a sadaka manager.
    */
   getMemberPledges: (userId) => api.get(`/pledges/members/${userId}`),
 

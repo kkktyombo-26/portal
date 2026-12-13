@@ -109,57 +109,103 @@ exports.getCampaigns = async (req, res, next) => {
   try {
     const { id: userId, groupId } = req.user;
 
-    // Read gate first. Row scope is derived from the caller's member grant,
-    // and a role with no sadaka grant can still have a member scope of
-    // 'group' (elder does) — so scope branching must never run before this.
-    if (!canViewSadaka(req.user)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
-    }
+    /**
+     * ⚠ THE 403 BECAME A NARROWER ANSWER (BSS-KKKT-2026-053)
+     *
+     * This opened with a blanket canViewSadaka check, so eight of the thirteen
+     * keys could not read the campaign list at all — and /dashboard/my-pledges
+     * needs it to put a name against the caller's own rows. Katibu, Katibu
+     * Msaidizi, Milki, Tehama, the auditor, the Mzee wa Kanisa, the Kiongozi
+     * wa Jumuiya and the parish worker all got 403 looking at their own ahadi.
+     *
+     * Opening the whole response to them was not an option: the columns below
+     * include subscriber_count, total_pledged and total_paid — how much the
+     * parish has pledged and collected — plus the name of whoever opened the
+     * campaign and, for a member-scoped one, whose it is. That is the
+     * offerings module, and "Elder = Not Sadaka" is in the parish spec twice.
+     *
+     * So the grant now decides WHAT COMES BACK rather than WHETHER anything
+     * does. Without sadaka the caller gets the campaigns they are in, named
+     * and dated, and none of the money.
+     */
+    const seesMoney = canViewSadaka(req.user);
+
+    // The financial columns, and the joins that compute them, exist only for a
+    // caller entitled to them — cheaper than selecting and deleting, and there
+    // is no path where an aggregate is computed and then dropped.
+    const moneyCols = seesMoney ? `,
+        u.full_name                         AS created_by_name,
+        mu.full_name                        AS target_member_name,
+        COUNT(DISTINCT mp.id)               AS subscriber_count,
+        COALESCE(SUM(mp.annual_amount), 0)  AS total_pledged,
+        COALESCE(SUM(pp.amount), 0)         AS total_paid` : '';
+
+    const moneyJoins = seesMoney ? `
+      JOIN      users            u  ON u.id  = pc.created_by
+      LEFT JOIN users            mu ON mu.id = pc.member_id
+      LEFT JOIN member_pledges   mp ON mp.campaign_id = pc.id
+      LEFT JOIN pledge_payments  pp ON pp.pledge_id   = mp.id` : '';
 
     let sql = `
       SELECT
         pc.*,
         pt.name_sw                          AS pledge_type_name,
         pt.name_en                          AS pledge_type_name_en,
-        u.full_name                         AS created_by_name,
-        g.name                              AS group_name,
-        mu.full_name                        AS target_member_name,
-        COUNT(DISTINCT mp.id)               AS subscriber_count,
-        COALESCE(SUM(mp.annual_amount), 0)  AS total_pledged,
-        COALESCE(SUM(pp.amount), 0)         AS total_paid
+        g.name                              AS group_name${moneyCols}
       FROM pledge_campaigns pc
-      JOIN  pledge_types pt   ON pt.id  = pc.pledge_type_id
-      JOIN  users        u    ON u.id   = pc.created_by
-      LEFT JOIN \`groups\`  g    ON g.id   = pc.group_id
-      LEFT JOIN users      mu   ON mu.id  = pc.member_id
-      LEFT JOIN member_pledges mp ON mp.campaign_id = pc.id
-      LEFT JOIN pledge_payments pp ON pp.pledge_id = mp.id
+      JOIN      pledge_types pt ON pt.id = pc.pledge_type_id
+      LEFT JOIN \`groups\`     g  ON g.id  = pc.group_id${moneyJoins}
     `;
 
     const params = [];
 
-    if (sadakaScope(req.user) === 'group') {
-      // Group leaders see church-wide + their own group campaigns
+    if (!seesMoney) {
+      // Church-wide campaigns, plus any campaign this caller actually holds a
+      // pledge in — which is what a page listing their own pledges needs.
+      //
+      // ⚠ The subquery is keyed on the CALLER, never on a parameter, so this
+      //   branch cannot be pointed at anyone else's subscriptions.
+      //
+      // is_active is required of a church-wide campaign (a closed one is not
+      // something to pledge to) but NOT of one they are already in: a pledge
+      // in a campaign that has since been closed still needs its name, or the
+      // row renders with a blank label.
+      sql += ` WHERE (pc.scope = 'church' AND pc.is_active = 1)
+                  OR pc.id IN (SELECT campaign_id FROM member_pledges WHERE member_id = ?)`;
+      params.push(userId);
+    } else if (sadakaScope(req.user) === 'group') {
+      // Church-wide plus their own group's campaigns.
+      //
+      // ⚠ NO ROLE REACHES THIS TODAY. The only group-scoped keys are elder and
+      //   group_leader and neither holds any sadaka, so they land in the
+      //   branch above. It is kept because it is the correct behaviour if the
+      //   matrix ever grants a group-scoped key sadaka:read — unlike the
+      //   duplicate `else if (!canManageSadaka)` that used to sit at the foot
+      //   of this chain, which repeated the condition of the branch before it
+      //   and could never run under any matrix at all.
       sql += ` WHERE pc.is_active = 1
                  AND (pc.scope = 'church'
                       OR (pc.scope = 'group' AND pc.group_id = ?))`;
       params.push(groupId);
     } else if (!canManageSadaka(req.user)) {
-      // Members see church-wide active campaigns only (so they can self-pledge)
+      // A member: church-wide active campaigns, so they can self-pledge.
       sql += ` WHERE pc.is_active = 1 AND pc.scope = 'church'`;
-    } else if (!canManageSadaka(req.user)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
+
+    // Only the aggregate shape needs grouping.
+    if (seesMoney) {
+      sql += `
+      GROUP BY
+        pc.id, pt.name_sw, pt.name_en,
+        u.full_name, g.name, mu.full_name`;
     }
 
     sql += `
-      GROUP BY
-        pc.id, pt.name_sw, pt.name_en,
-        u.full_name, g.name, mu.full_name
       ORDER BY pc.pledge_year DESC, pc.created_at DESC
     `;
 
     const [rows] = await db.execute(sql, params);
-    res.json({ success: true, data: rows });
+    res.json({ success: true, data: rows, meta: { financials: seesMoney } });
   } catch (err) { next(err); }
 };
 
@@ -495,21 +541,32 @@ exports.getMemberPledges = async (req, res, next) => {
   try {
     const { id: callerId, groupId } = req.user;
     const targetId = parseInt(req.params.userId);
+    const isSelf   = callerId === targetId;
 
     // Read gate first. Row scope is derived from the caller's member grant,
     // and a role with no sadaka grant can still have a member scope of
     // 'group' (elder does) — so scope branching must never run before this.
-    if (!canViewSadaka(req.user)) {
+    //
+    // ⚠ EXCEPT FOR YOUR OWN ROWS (BSS-KKKT-2026-053). sadaka is the offerings
+    //   module and eight of the thirteen keys hold none of it, so this check
+    //   was refusing those eight their own ahadi on /dashboard/my-pledges.
+    //   Reading your own pledge needs no grant beyond being you.
+    //
+    //   This is safe because of the check immediately below, which already
+    //   confined every non-manager to their own id: the only callers the
+    //   exemption lets through are asking about themselves, and the query is
+    //   WHERE member_id = targetId. Do not reorder these two.
+    if (!isSelf && !canViewSadaka(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
     // Members can view their own; managers can view anyone in scope
-    if (!canManageSadaka(req.user) && callerId !== targetId) {
+    if (!canManageSadaka(req.user) && !isSelf) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
     if (sadakaScope(req.user) === 'group') {
       const inGroup = await memberInGroup(targetId, groupId);
-      if (!inGroup && callerId !== targetId) {
+      if (!inGroup && !isSelf) {
         return res.status(403).json({ success: false, message: 'Access denied.' });
       }
     }

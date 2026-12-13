@@ -8,23 +8,14 @@
  *   node backend/seed-site-content.js            ← migrate + upsert
  *   node backend/seed-site-content.js --fresh    ← truncate then re-seed
  *
- * ⚠ THE PATHS IN THIS FILE WERE ALREADY RIGHT — DO NOT "FIX" THEM AGAIN
- * ─────────────────────────────────────────────────────────────────────
- * config/ and .env live inside backend/, beside this script. So:
- *
- *     require('./config/db')                        ← not '../config/db'
- *     path.join(__dirname, '.env')                  ← not '..', '.env'
- *
- * The migration scripts resolve '../config/db' and '..', '.env' because they
- * sit one level deeper, not because config is at the project root. Copying
- * their form into this file breaks it two ways, and the second way is quiet:
- *
- *   • '../config/db'   → Cannot find module. Loud, caught at once.
- *   • '..', '.env'     → dotenv finds no file and says nothing. The script
- *                        then connects with no credentials at all and MySQL
- *                        answers "Access denied for user 'root'@'localhost'
- *                        (using password: NO)" — which reads like a database
- *                        problem and is really a missing .env.
+ * ⚠ THE PATHS ARE NOT COUNTED ANY MORE — see the resolver below.
+ * ──────────────────────────────────────────────────────────────
+ * This file used './config/db' and __dirname/.env, which is right in
+ * backend/ and wrong one level deeper. Both forms have now been got wrong
+ * once each, in different directions, so the script finds the backend by
+ * looking for config/db.js instead of counting '..'s. The quiet half is why
+ * it matters: a wrong path to .env makes dotenv do nothing silently, and the
+ * pool then connects with no credentials at all.
  *
  * ⚠ ONE THING WAS WRONG (BSS-KKKT-2026-036)
  * ─────────────────────────────────────────
@@ -45,17 +36,118 @@
  */
 
 const path = require('path');
-// .env sits beside this file, in backend/. See the warning above.
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+const fs   = require('fs');
 
-const pool = require('./config/db');
-const { BLOCK_KEYS, cleanBlock } = require('./config/siteBlocks');
+// ─── Finding the backend, from wherever this script has been put ─────────────
+//
+// ⚠ DO NOT go back to counting directories. This script has now been run from
+//   backend/ and from backend/scripts/, and a hard-coded './config/db' or
+//   '../..' is wrong in one of them. Worse, the two halves fail differently:
+//
+//     the wrong path to config/db  → "Cannot find module". Loud.
+//     the wrong path to .env       → dotenv finds no file and SAYS NOTHING.
+//                                    The pool then connects with no
+//                                    credentials and MySQL answers
+//                                    "Access denied for user 'root'@'localhost'
+//                                    (using password: NO)", which reads like a
+//                                    database fault and is a missing .env.
+//
+//   So the backend root is found by looking for config/db.js, walking up from
+//   this file, and .env is taken from beside it. Both are printed before
+//   anything connects, and a missing one stops the script instead of letting
+//   it fail later as something else.
+
+function findUp(rel, from, levels = 5) {
+  const tried = [];
+  let dir = from;
+  for (let i = 0; i <= levels; i++) {
+    const candidate = path.join(dir, rel);
+    tried.push(candidate);
+    if (fs.existsSync(candidate)) return { found: candidate, dir, tried };
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return { found: null, dir: null, tried };
+}
+
+const dbHit = findUp(path.join('config', 'db.js'), __dirname);
+if (!dbHit.found) {
+  console.error('\n\u274c  Could not find config/db.js. Looked for:\n   ' + dbHit.tried.join('\n   '));
+  console.error('\n    Put this script inside the backend, or beside the folder that holds config/.\n');
+  process.exit(1);
+}
+
+/** The directory that holds config/ — the backend root, whatever it is called. */
+const BACKEND = dbHit.dir;
+
+const envPath = fs.existsSync(path.join(BACKEND, '.env'))
+  ? path.join(BACKEND, '.env')
+  : (fs.existsSync(path.join(path.dirname(BACKEND), '.env'))
+      ? path.join(path.dirname(BACKEND), '.env')
+      : null);
+
+if (!envPath) {
+  console.error('\n\u274c  No .env found next to config/, nor one level above it.');
+  console.error('    Looked in:\n      ' + path.join(BACKEND, '.env') +
+                '\n      ' + path.join(path.dirname(BACKEND), '.env'));
+  console.error('\n    Without it the pool connects with no credentials and MySQL says');
+  console.error("    \"Access denied for user 'root'@'localhost' (using password: NO)\".\n");
+  process.exit(1);
+}
+
+const envResult = require('dotenv').config({ path: envPath });
+if (envResult.error) {
+  console.error(`\n\u274c  Could not read ${envPath}: ${envResult.error.message}\n`);
+  process.exit(1);
+}
+
+const pool = require(dbHit.found);
+
+/** Printed before connecting, so a credentials error is traceable at a glance. */
+function reportPaths() {
+  console.log(`   .env     ${envPath}`);
+  console.log(`   config   ${dbHit.found}`);
+  const hasCreds = ['DB_PASSWORD', 'MYSQL_PASSWORD', 'DATABASE_URL', 'DB_PASS']
+    .some(k => process.env[k] !== undefined && process.env[k] !== '');
+  if (!hasCreds) {
+    console.log('   \u26a0  that .env sets no database password. If the next line is');
+    console.log('      "Access denied ... (using password: NO)", this is why.');
+  }
+  console.log('');
+}
+
+/** Says what an access-denied actually means, rather than leaving it as MySQL put it. */
+function explainDbError(err) {
+  if (err && err.code === 'ER_ACCESS_DENIED_ERROR') {
+    console.error(`\n    The credentials came from ${envPath}`);
+    console.error('    "(using password: NO)" means none reached MySQL — check that file');
+    console.error('    has DB_USER and DB_PASSWORD, and that it is the one named above.');
+  }
+}
+
+const { BLOCK_KEYS, cleanBlock } = require(path.join(BACKEND, 'config', 'siteBlocks'));
 
 // ── Block definitions ────────────────────────────────────────────────────────
 //
 // These mirror the defaults in app/page.jsx. Keep them in step: the page uses
 // its own copy only while a block is empty, so a difference here is a
 // difference a visitor sees the moment this runs.
+//
+// ⚠ THREE HAD ALREADY DRIFTED (BSS-KKKT-2026-054). The rule above was
+//   written and then not kept, which is why smoke/seedcontent.js now diffs
+//   this list against T in app/page.jsx key by key rather than trusting it:
+//
+//     pastor_bio (en)  only the first of two sentences
+//     pastor_bio (sw)  the same, in Swahili
+//     portal_login(sw) "mwanachama" for "msharika" — club member, not
+//                      parishioner, and the rest of the product says
+//                      washarika throughout
+//
+//   Each one would have been published by the next seed run, silently, as a
+//   quiet edit nobody made. pastor_name (sw) still disagrees and is left
+//   alone: the page says "Mchungaji Delemi" and this file says "Mchungaji
+//   Joshua Delem", and which is the Mchungaji's name is not a thing to guess.
 
 const BLOCKS = [
   {
@@ -80,7 +172,7 @@ const BLOCKS = [
       pastor_title:       'Meet Our Pastor',
       pastor_name:        'Mchungaji Joshua Delem',
       pastor_role:        'Senior Pastor, KKKT DMP Yombo',
-      pastor_bio:         'Leading our congregation with faith, wisdom, and love.',
+      pastor_bio:         'Leading our congregation with faith, wisdom, and love. Pastor Delem shepherds the Yombo community with a heart for God and the people of Dar es Salaam.',
       pastor_meet:        'Meet with Pastor Delem',
       pastor_hours_title: 'Pastoral Office Hours',
       pastor_hours_note:  'Walk-ins welcome. For urgent matters, contact the church office.',
@@ -108,12 +200,12 @@ const BLOCKS = [
       portal_title:       'Pata Taarifa Maalum Kwako',
       portal_sub:         'Jiandikishe kupitia mfumo wetu ili upate ratiba kamili, matangazo ya vikundi, na rasilimali za kanisa — maalum kwako.',
       portal_cta:         'Jiandikishe Sasa',
-      portal_login:       'Tayari mwanachama? Ingia',
+      portal_login:       'Tayari msharika? Ingia',
       portal_features:    ['Matangazo & arifa', 'Ratiba za vikundi', 'Ukumbusho wa matukio', 'Rasilimali za kidijitali'],
       pastor_title:       'Kukutana na Mchungaji Wetu',
       pastor_name:        'Mchungaji Joshua Delem',
       pastor_role:        'Mchungaji Mkuu, KKKT DMP Yombo',
-      pastor_bio:         'Anaongoza mkutano wetu kwa imani, hekima, na upendo.',
+      pastor_bio:         'Anaongoza mkutano wetu kwa imani, hekima, na upendo. Mchungaji Delemi anachunga jumuia ya Yombo kwa moyo wa Mungu na watu wa Dar es Salaam.',
       pastor_meet:        'Kukutana na Mchungaji Delemi',
       pastor_hours_title: 'Masaa ya Ofisi ya Uchungaji',
       pastor_hours_note:  'Karibu bila miadi. Kwa mambo ya haraka, wasiliana na ofisi ya kanisa.',
@@ -308,6 +400,7 @@ async function main() {
     // ── 1. Check the data BEFORE the database ───────────────
     // Nothing is written if anything is wrong, so a bad edit to this file
     // cannot half-apply and leave the public page broken.
+    reportPaths();
     console.log('Checking seed data against config/siteBlocks.js...');
     const blocks = validateAll(BLOCKS);
     console.log(`  ✓ ${blocks.length} block(s) valid\n`);
@@ -377,6 +470,7 @@ async function main() {
 
   } catch (err) {
     console.error('\n❌  Error:', err.message);
+    explainDbError(err);
     // ⚠ The original exited 0 whatever happened, so a failed seed looked
     //   like a successful one to anything running it — a deploy script, a
     //   Makefile, a person reading $?.
