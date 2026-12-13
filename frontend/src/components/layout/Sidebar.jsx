@@ -27,6 +27,43 @@ import { roleLabel } from '../../lib/permissions';
 // helper, because the dashboard header needs the same strings. Two copies of
 // this map is how the first version ended up with four of the eleven roles.
 
+/* ─── Visual language (BSS-KKKT-2026-061) ─────────────────────────────────────
+ * The sidebar now matches the dashboard's chrome, which went dark in 060.
+ * That is the whole reason it is dark: this component and the dashboard header
+ * are the same furniture, and one of them being white while the other is navy
+ * reads as two apps bolted together. Working surfaces — Members, Pledges, the
+ * tables people read figures off — stay light. Chrome is dark, content is not.
+ *
+ * Four rules carried across from the landing page:
+ *
+ *   1. PHOTOGRAPHS RUN AT FULL STRENGTH. The one photograph a sidebar has is
+ *      the member's own, and it was a 32px circle. With a photo present the
+ *      identity strip now carries it full-bleed under a scrim. With no photo it
+ *      stays as initials and text — a text-only strip does not reserve space
+ *      for a picture that is not coming.
+ *
+ *   2. EDGE TO EDGE. The active item was an inset tinted pill with a 4px
+ *      radius, floating inside a 20px gutter. It is now a full-width band with
+ *      a gold rail down its leading edge — the same rail the announcement
+ *      cards use, so "this is the selected thing" looks the same everywhere.
+ *
+ *   3. ONE GROUND. rgba(91,60,112,…) appeared three times, hand-mixed from the
+ *      navy's RGB. That is the palette having a second source of truth, which
+ *      is what the dashboard's styling policy is about. On a dark ground these
+ *      are white veils instead, which do not need to know the ground's colour.
+ *
+ *   4. HOVER BELONGS TO CSS. Four onMouseEnter/onMouseLeave handlers were
+ *      assigning to e.currentTarget.style. Imperative style writes are how the
+ *      padding warning on the landing page happened; they also lose to any
+ *      rule with real specificity and leave inline junk behind on unmount.
+ *      There is a scoped <style> block now.
+ *
+ * ⚠ NOT numbered. The landing page and the dashboard number their sections
+ *   because a reader needs to know where they are in a sequence. A nav is not
+ *   a sequence — the labels ARE the structure, and numbering them would add a
+ *   column of digits nobody reads to the one component that must stay scannable.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
 // ─── Icons ────────────────────────────────────────────────────────────────────
 const ICONS = {
   dashboard: (
@@ -158,8 +195,12 @@ function Badge({ count, urgent = false, title }) {
         lineHeight: 1,
         fontVariantNumeric: 'tabular-nums',
         letterSpacing: '0.01em',
-        background: urgent ? 'var(--danger)'     : 'rgba(91,60,112,.12)',
-        color:      urgent ? '#fff'              : 'var(--navy)',
+        // ⚠ was '#fff' (a hex literal, which the styling policy forbids) over
+        //   rgba(91,60,112,.12) — the navy's RGB typed out by hand. On a dark
+        //   ground the quiet badge is a white veil, which needs to know
+        //   nothing about what is behind it.
+        background: urgent ? 'var(--danger)' : 'rgba(255,255,255,.10)',
+        color:      urgent ? 'var(--text-inverse)' : 'rgba(255,255,255,.72)',
       }}
     >
       {label}
@@ -171,13 +212,19 @@ function Badge({ count, urgent = false, title }) {
 function NavItem({ active, icon, label, badge, urgent, badgeTitle }) {
   return (
     <span
-      className={`nav-item ${active ? 'active' : ''}`}
+      className={`nav-item sb-item ${active ? 'active' : ''}`}
       style={{
-        color: active ? 'var(--navy)' : 'var(--text-secondary)',
-        background: active ? 'rgba(91,60,112,.10)' : undefined,
+        // The rail replaces the tinted pill. A 2px gold edge reads as "you are
+        // here" at a glance and does not need a background to do it, so the
+        // item can run the full width of the rail instead of sitting inside a
+        // gutter. Inactive items reserve the same 2px so nothing shifts.
+        borderLeft: `2px solid ${active ? 'var(--gold)' : 'transparent'}`,
+        color: active ? 'var(--text-inverse)' : 'rgba(255,255,255,.62)',
+        background: active ? 'rgba(255,255,255,.07)' : undefined,
+        borderRadius: 0,
       }}
     >
-      <span className="nav-item-icon" style={{ opacity: active ? 1 : 0.55 }}>
+      <span className="nav-item-icon" style={{ opacity: active ? 1 : 0.5, color: active ? 'var(--gold)' : undefined }}>
         {icon}
       </span>
       <span className="font-sans text-sm">{label}</span>
@@ -185,6 +232,45 @@ function NavItem({ active, icon, label, badge, urgent, badgeTitle }) {
     </span>
   );
 }
+
+/**
+ * Hover, focus and the dark overrides for the globals.css classes this file
+ * reuses.
+ *
+ * ⚠ These were four onMouseEnter/onMouseLeave pairs writing to
+ *   e.currentTarget.style. Three problems with that, and the parish hit the
+ *   first one on the landing page already:
+ *     • an imperative style write during a render is the padding warning;
+ *     • it loses to any stylesheet rule with real specificity, silently;
+ *     • onMouseLeave setting background to '' or 'none' leaves the element
+ *       carrying an inline style forever, so the CSS can never take it back.
+ *
+ *   .nav-item and .avatar are styled in globals.css for a LIGHT ground, so the
+ *   dark overrides here are deliberately specific enough to win.
+ */
+const SIDEBAR_CSS = `
+  /* ⚠ aside.sb-shell, not .sb-shell. globals.css styles .sidebar-dashboard on
+     the same element, and two single-class selectors have equal specificity —
+     which of them wins would then depend on stylesheet order, i.e. on the
+     inline <style> below happening to come after the global sheet. Adding the
+     element name makes this win outright rather than by luck. */
+  aside.sb-shell { background: var(--navy-dark); }
+  .sb-shell .sb-item {
+    border-radius: 0;
+    transition: background 150ms ease, color 150ms ease;
+  }
+  .sb-shell .sb-item:hover    { background: rgba(255,255,255,.07); color: var(--text-inverse); }
+  .sb-shell a:focus-visible .sb-item,
+  .sb-shell .sb-section-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+
+  .sb-shell .sb-section-btn { transition: background 150ms ease; }
+  .sb-shell .sb-section-btn:hover { background: rgba(255,255,255,.05); }
+
+  .sb-shell .sb-strip:hover .sb-strip-name { color: var(--gold-light, var(--gold)); }
+
+  .sb-shell .sb-out:hover { background: var(--danger-bg); color: var(--danger) !important; }
+  .sb-shell .sb-out:hover .nav-item-icon { opacity: 1; }
+`;
 
 // ─── Accordion section ────────────────────────────────────────────────────────
 function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMobileClose }) {
@@ -200,21 +286,24 @@ function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMo
       {/* Section header / toggle */}
       <button
         onClick={onToggle}
+        className="sb-section-btn"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '8px',
           width: '100%',
-          padding: '5px 20px',
+          // Edge to edge: the 20px gutter became 2px of rail + 18px, so the
+          // header's text sits on the same vertical as the items beneath it.
+          paddingTop: '7px',
+          paddingBottom: '7px',
+          paddingLeft: '20px',
+          paddingRight: '16px',
           background: 'none',
           border: 'none',
           cursor: 'pointer',
-          borderRadius: '4px',
-          transition: 'background 150ms',
+          borderRadius: 0,
         }}
-        onMouseEnter={e => { e.currentTarget.style.background = 'rgba(91,60,112,0.05)'; }}
-        onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
         aria-expanded={isOpen}
       >
         <span
@@ -222,9 +311,11 @@ function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMo
           style={{
             fontSize: '0.6375rem',
             fontWeight: 700,
-            letterSpacing: '0.08em',
+            letterSpacing: '0.1em',
             textTransform: 'uppercase',
-            color: hasActive ? 'var(--gold-dark)' : 'var(--text-tertiary)',
+            // Gold when the section holds the current page — the same signal
+            // the item's rail gives, one level up.
+            color: hasActive ? 'var(--gold)' : 'rgba(255,255,255,.38)',
             transition: 'color 150ms',
           }}
         >
@@ -235,12 +326,11 @@ function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMo
           {!isOpen && <Badge count={rollup} urgent={rollupUrgent} />}
           <span
             style={{
-              color: 'var(--text-tertiary)',
+              color: 'rgba(255,255,255,.45)',
               display: 'flex',
               alignItems: 'center',
               transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
               transition: 'transform 200ms ease',
-              opacity: 0.6,
             }}
           >
             {ICONS.chevron}
@@ -260,7 +350,10 @@ function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMo
           <div style={{ paddingBottom: isOpen ? '4px' : '0' }}>
             {items.map(item => {
               const active = pathname === item.href;
-              const label  = lang === 'sw' ? item.labelSw : item.labelEn;
+              // ⚠ was `const label`, shadowing this component's own `label`
+              //   prop — the section heading and an item inside it sharing one
+              //   name in one scope. Renamed, not merely moved.
+              const itemLabel = lang === 'sw' ? item.labelSw : item.labelEn;
               return (
                 <Link
                   key={item.href}
@@ -271,7 +364,7 @@ function AccordionSection({ label, items, isOpen, onToggle, lang, pathname, onMo
                   <NavItem
                     active={active}
                     icon={item.icon}
-                    label={label}
+                    label={itemLabel}
                     badge={item.badge}
                     urgent={item.urgent}
                     badgeTitle={lang === 'sw' ? item.badgeTitleSw : item.badgeTitleEn}
@@ -562,6 +655,9 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
   // Every hook is above this line.
   if (!user) return null;
 
+  // A photograph changes the shape of the identity strip, so it is asked once.
+  const hasPhoto = !!user.profile_photo_url;
+
   const initials = user.full_name
     ?.split(' ')
     .map(n => n[0])
@@ -582,13 +678,16 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
       <aside
         className={[
           'sidebar-dashboard',
+          'sb-shell',
           'transition-transform duration-200 ease-out',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
           'md:translate-x-0',
         ].join(' ')}
       >
+        <style>{SIDEBAR_CSS}</style>
+
         {/* ── Wordmark ──────────────────────────────────────────── */}
-        <div style={{ borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
+        <div style={{ borderBottom: '1px solid rgba(255,255,255,.08)', flexShrink: 0 }}>
           <div
             className="flex items-center justify-between px-5"
             style={{ height: 'calc(var(--topbar-h) - 3px)' }}
@@ -600,13 +699,13 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
               <div>
                 <p
                   className="font-display font-bold leading-tight"
-                  style={{ fontSize: '0.8125rem', color: 'var(--navy)', letterSpacing: '-0.02em' }}
+                  style={{ fontSize: '0.8125rem', color: 'var(--text-inverse)', letterSpacing: '-0.02em' }}
                 >
                   KKKT DMP
                 </p>
                 <span
                   className="block font-sans font-semibold leading-none"
-                  style={{ fontSize: '0.5625rem', letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--gold-dark)' }}
+                  style={{ fontSize: '0.5625rem', letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--gold)' }}
                 >
                   Yombo
                 </span>
@@ -625,39 +724,67 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           </div>
         </div>
 
-        {/* ── Identity strip ─────────────────────────────────────── */}
+        {/* ── Identity strip ─────────────────────────────────────────
+            With a photograph: full-bleed, full strength, name over a scrim —
+            rule 1. Without one: initials and text, compact, reserving no space
+            for a picture that is not coming. Same split as the announcement
+            cards on the dashboard. */}
         <Link
           href="/dashboard/profile"
           onClick={onMobileClose}
-          className="flex-shrink-0 block no-underline group"
-          style={{ borderBottom: '1px solid var(--border-subtle)' }}
+          className="flex-shrink-0 block no-underline group sb-strip"
+          style={{
+            borderBottom: '1px solid rgba(255,255,255,.08)',
+            position: 'relative',
+            overflow: 'hidden',
+            minHeight: hasPhoto ? 118 : undefined,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-end',
+          }}
         >
-          <div className="flex items-center gap-3 px-5 py-3.5">
-            <div className="avatar avatar-md avatar-gold flex-shrink-0" aria-hidden="true">
-              {user.profile_photo_url
-                ? <img src={user.profile_photo_url} alt={user.full_name} className="w-full h-full object-cover" />
-                : <span className="text-xs font-bold">{initials}</span>
-              }
-            </div>
+          {hasPhoto && (
+            <div style={{
+              position: 'absolute', inset: 0,
+              backgroundImage: `url(${user.profile_photo_url})`,
+              backgroundSize: 'cover', backgroundPosition: 'center 28%',
+            }} />
+          )}
+          {hasPhoto && (
+            <div style={{
+              position: 'absolute', inset: 0, pointerEvents: 'none',
+              background: `linear-gradient(to top,
+                rgba(36,19,48,.96) 0%,
+                rgba(36,19,48,.74) 42%,
+                rgba(36,19,48,.30) 100%)`,
+            }} />
+          )}
+
+          <div className={`flex items-center gap-3 px-5 ${hasPhoto ? 'pb-3 pt-6' : 'py-3.5'}`} style={{ position: 'relative' }}>
+            {!hasPhoto && (
+              <div className="avatar avatar-md avatar-gold flex-shrink-0" aria-hidden="true">
+                <span className="text-xs font-bold">{initials}</span>
+              </div>
+            )}
 
             <div className="min-w-0 flex-1">
               <p
-                className="font-sans font-semibold truncate leading-snug"
-                style={{ fontSize: '0.875rem', color: 'var(--text-primary)' }}
+                className="font-sans font-semibold truncate leading-snug sb-strip-name"
+                style={{ fontSize: '0.875rem', color: 'var(--text-inverse)', transition: 'color 150ms ease' }}
               >
                 {user.full_name}
               </p>
               <p
                 className="font-sans font-medium truncate"
-                style={{ fontSize: '0.6875rem', color: 'var(--gold-dark)', marginTop: '1px' }}
+                style={{ fontSize: '0.6875rem', color: 'var(--gold)', marginTop: '1px' }}
               >
                 {roleLabel(user, lang, access.label)}
               </p>
             </div>
 
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"
-              className="flex-shrink-0 opacity-30 group-hover:opacity-60 transition-opacity duration-150">
-              <path d="M4.5 2.5l4 3.5-4 3.5" stroke="var(--navy)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              className="flex-shrink-0 opacity-40 group-hover:opacity-80 transition-opacity duration-150">
+              <path d="M4.5 2.5l4 3.5-4 3.5" stroke="var(--gold)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
         </Link>
@@ -684,12 +811,12 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
         {/* ── Bottom bar ────────────────────────────────────────── */}
         <div
           className="flex-shrink-0 px-4 py-4 flex flex-col gap-2"
-          style={{ borderTop: '1px solid var(--border-subtle)' }}
+          style={{ borderTop: '1px solid rgba(255,255,255,.08)' }}
         >
           {/* Language toggle */}
           <div
             className="flex gap-0.5 rounded p-0.5"
-            style={{ background: 'var(--border-subtle)', border: '1px solid var(--border-default)' }}
+            style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)' }}
           >
             {['en', 'sw'].map(l => (
               <button
@@ -698,7 +825,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
                 className="flex-1 py-1.5 text-center rounded transition-all duration-150 border-none cursor-pointer"
                 style={lang === l
                   ? { background: 'var(--gold)', color: 'var(--navy-dark)', fontSize: '0.6875rem', fontWeight: 700, letterSpacing: '0.06em' }
-                  : { background: 'transparent', color: 'var(--text-tertiary)', fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.06em' }
+                  : { background: 'transparent', color: 'rgba(255,255,255,.55)', fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.06em' }
                 }
               >
                 {l === 'en' ? 'EN' : 'SW'}
@@ -707,20 +834,16 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           </div>
 
           {/* Sign out */}
+          {/* ⚠ The two handlers here set colour AND background on the element
+              itself, and onMouseLeave put background back to '' — so after one
+              hover the button carried an inline background forever and no
+              stylesheet could reach it again. Now .sb-out in SIDEBAR_CSS. */}
           <button
             onClick={logout}
-            className="nav-item"
-            style={{ color: 'var(--text-tertiary)' }}
-            onMouseEnter={e => {
-              e.currentTarget.style.color = 'var(--danger)';
-              e.currentTarget.style.background = 'var(--danger-bg)';
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.color = 'var(--text-tertiary)';
-              e.currentTarget.style.background = '';
-            }}
+            className="nav-item sb-out"
+            style={{ color: 'rgba(255,255,255,.5)', borderRadius: 0 }}
           >
-            <span className="nav-item-icon" style={{ opacity: 0.55 }}>{ICONS.logout}</span>
+            <span className="nav-item-icon" style={{ opacity: 0.5 }}>{ICONS.logout}</span>
             <span className="font-sans text-sm">{t('logout')}</span>
           </button>
         </div>
