@@ -590,12 +590,297 @@ export const dashboardApi = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// PLEDGES — campaigns, member pledges, payments  (BSS-KKKT-2026-030)
+//
+// Mounted at /api/pledges, the same router as the clearances, imports and
+// commitments below. These used to live in a lib/pledgeApi.js of their own,
+// which meant a SECOND axios instance with its own interceptors: a 401 caught
+// there cleared the session by its own rules, and the status / code / details
+// this file attaches to every Error were missing from any call made through
+// it. One instance, one interceptor chain, one place to fix.
+//
+// Gate every one of these on `access`, never on a role name:
+//   read a campaign, a pledge, a payment     → access.can('sadaka', 'read')
+//   create or edit, record a payment         → access.can('sadaka', 'write')
+//   approve, reject, remove                  → access.can('sadaka', 'delete')
+// The server re-checks all of it. These notes exist so a screen does not
+// offer a control the endpoint will refuse — which is exactly how the
+// Campaigns and Pledges tabs ended up with no working buttons at all
+// (BSS-KKKT-2026-026 / 029).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const pledgeApi = {
+
+  // ── Catalogue ───────────────────────────────────────────────────────────
+
+  /** GET /api/pledges/types — what may be pledged to. No permission check on
+   *  the server: it carries no amounts and a member needs it to read a form. */
+  getTypes: () => api.get('/pledges/types'),
+
+  // ── Campaigns ───────────────────────────────────────────────────────────
+
+  /**
+   * GET /api/pledges/campaigns — sadaka:read.
+   *
+   * A member receives church-wide ACTIVE campaigns only; the controller
+   * narrows the list rather than the caller doing it.
+   *
+   * ⚠ total_pledged is overstated: getCampaigns joins payments to pledges and
+   * then sums mp.annual_amount, so a pledge is counted once per payment made
+   * against it. subscriber_count escapes it (COUNT DISTINCT); total_paid is
+   * right. Do not build a collection rate off total_pledged without reading
+   * the note at the foot of app/dashboard/pledges/page.jsx first.
+   */
+  /**
+   * ⚠ IT TAKES NO PARAMETERS. The route is mounted bare —
+   *
+   *     router.get('/campaigns', canReadSadaka, ctrl.getCampaigns)
+   *
+   * — with no query validators, and the controller reads nothing off
+   * req.query: its WHERE clause is built from the caller's grant alone.
+   * lib/pledgeApi.js took a `params` object and passed it through, so a caller
+   * filtering by year got the whole list back with no sign the filter had been
+   * ignored. Filter in the component, or add a validator and a WHERE clause to
+   * the server first — do not pass params here expecting them to apply.
+   */
+  getCampaigns: () => api.get('/pledges/campaigns'),
+
+  /** GET /api/pledges/campaigns/:id — sadaka:read. */
+  getCampaign: (id) => api.get(`/pledges/campaigns/${id}`),
+
+  /**
+   * POST /api/pledges/campaigns — sadaka:write.
+   *
+   * ⚠ scope 'group' REQUIRES group_id and scope 'member' REQUIRES member_id;
+   * without them the server answers 400, not a default. A group-scoped
+   * caller may not create scope 'church' at all, and may only name their own
+   * group. Send a scope you have the id for.
+   *
+   * @param {Object} data
+   * @param {string} data.name
+   * @param {number} data.pledge_type_id
+   * @param {number} data.pledge_year
+   * @param {'church'|'group'|'member'} [data.scope]  — default 'church'
+   * @param {number} [data.group_id]   — required when scope is 'group'
+   * @param {number} [data.member_id]  — required when scope is 'member'
+   * @param {number} [data.target_amount]
+   * @param {string} [data.start_date] — YYYY-MM-DD
+   * @param {string} [data.end_date]   — YYYY-MM-DD
+   * @param {string} [data.description]
+   */
+  createCampaign: (data) => api.post('/pledges/campaigns', data),
+
+  /**
+   * PUT /api/pledges/campaigns/:id — sadaka:write.
+   *
+   * ⚠ Writes name, description, start_date, end_date, target_amount and
+   * is_active ONLY. scope, pledge_type_id and pledge_year are immutable once
+   * a campaign exists and are silently ignored, so do not offer them for
+   * editing on a screen — the user will change them and nothing will happen.
+   */
+  updateCampaign: (id, data) => api.put(`/pledges/campaigns/${id}`, data),
+
+  /**
+   * ⚠ THERE IS NO toggleCampaign, AND THERE NEVER WAS A ROUTE FOR ONE.
+   *
+   * lib/pledgeApi.js exported one:
+   *
+   *     toggleCampaign: (id) => api.patch(`/pledges/campaigns/${id}/toggle`)
+   *
+   * routes/pledgeRoutes.js mounts no such path. Everything under /campaigns is
+   * '/campaigns', '/campaigns/:id' and '/campaigns/:id/members' — nothing
+   * else — so every call it ever made answered 404. Nothing in the app calls
+   * it, so it is dropped rather than carried over as a dead helper.
+   *
+   * To turn a campaign on or off, write the field:
+   *
+   *     pledgeApi.updateCampaign(id, { is_active: 0 })
+   *
+   * which is a real route, and is what deleteCampaign does internally anyway.
+   */
+
+  /**
+   * DELETE /api/pledges/campaigns/:id — sadaka:delete.
+   *
+   * A SOFT delete: it sets is_active = 0 and leaves every pledge standing.
+   * The response carries `affected_pledges`, the number of subscriptions the
+   * deactivation touches — show it, because the campaign vanishing from the
+   * default list is otherwise the only sign anything happened.
+   */
+  deleteCampaign: (id) => api.delete(`/pledges/campaigns/${id}`),
+
+  // ── Member pledges ──────────────────────────────────────────────────────
+
+  /**
+   * GET /api/pledges/campaigns/:id/members — sadaka:WRITE, not read.
+   *
+   * Every pledge in one campaign, across members. This is a campaign's
+   * subscriber list and NOT a way to find a member: someone who has not
+   * subscribed does not appear, so a new campaign returns nothing. To pick a
+   * member, search the register with authApi.getMembers.
+   */
+  getCampaignPledges: (campaignId) => api.get(`/pledges/campaigns/${campaignId}/members`),
+
+  /** Older name for getCampaignPledges, kept so existing callers keep working. */
+  getCampaignMembers: (campaignId) => api.get(`/pledges/campaigns/${campaignId}/members`),
+
+  /**
+   * POST /api/pledges/campaigns/:id/members — sadaka:read, write to add for
+   * someone else.
+   *
+   * A manager passes member_id; a member pledging for themselves does not,
+   * and the controller uses their own id whatever the body says. A member
+   * may only self-pledge to a CHURCH-WIDE campaign, and their row lands as
+   * 'pending'; a manager's lands 'active'.
+   *
+   * ⚠ One pledge per member per campaign, enforced with 409 and
+   * `existing_pledge_id` in the body. That is the normal answer rather than
+   * an exceptional one: migration 08 gave every numbered member a
+   * PLACEHOLDER row in the standing campaigns, so for those the only way to
+   * record a figure is updateMemberPledge on the row that is already there.
+   * Handle the 409 by opening that pledge, not by showing a failure.
+   *
+   * ⚠ pledge_type is ignored — the campaign's own pledge_type_id is used.
+   */
+  addMemberPledge: (campaignId, data) =>
+    api.post(`/pledges/campaigns/${campaignId}/members`, data),
+
+  /**
+   * GET /api/pledges/members/:userId — sadaka:read.
+   * A member may read their own; the controller scopes the rest.
+   */
+  getMemberPledges: (userId) => api.get(`/pledges/members/${userId}`),
+
+  /**
+   * PUT /api/pledges/member-pledges/:pledgeId — sadaka:read, and the
+   * controller decides field by field what this caller may write.
+   *
+   * Writing annual_amount clears is_placeholder, so a figure entered here is
+   * a STATED pledge and the member's own commitment screen will no longer
+   * offer to set it.
+   *
+   * ⚠ Refused with 409 STAGED_AWAITING_AUTHORISATION while the row carries a
+   * staged_amount from an import. The message names the batch; show it,
+   * because the user has to decide that batch before this edit can land.
+   * `status` is sadaka:delete — approving or rejecting is not an edit.
+   */
+  updateMemberPledge: (pledgeId, data) =>
+    api.put(`/pledges/member-pledges/${pledgeId}`, data),
+
+  /** DELETE /api/pledges/member-pledges/:pledgeId — sadaka:delete. */
+  deleteMemberPledge: (pledgeId) => api.delete(`/pledges/member-pledges/${pledgeId}`),
+
+  // ── Payments (instalments) ──────────────────────────────────────────────
+
+  /** GET /api/pledges/member-pledges/:pledgeId/payments — sadaka:read. */
+  getPayments: (pledgeId) => api.get(`/pledges/member-pledges/${pledgeId}/payments`),
+
+  /** POST /api/pledges/member-pledges/:pledgeId/payments — sadaka:write. */
+  addPayment: (pledgeId, data) =>
+    api.post(`/pledges/member-pledges/${pledgeId}/payments`, data),
+
+  /**
+   * PUT /api/pledges/payments/:paymentId — sadaka:write.
+   *
+   * ⚠ A payment whose source is 'elder' is a CLEARANCE and is not confirmed
+   * here: updatePayment answers CLEARANCE_NOT_YOURS_TO_DECIDE to anyone who
+   * does not hold uwakili:delete, which is admin:fedha alone. Those go
+   * through clearanceApi.approve / .reject below.
+   */
+  updatePayment: (paymentId, data) => api.put(`/pledges/payments/${paymentId}`, data),
+
+  /** DELETE /api/pledges/payments/:paymentId — sadaka:delete. */
+  deletePayment: (paymentId) => api.delete(`/pledges/payments/${paymentId}`),
+
+  /**
+   * GET /api/pledges/payments/pending — sadaka:write.
+   * Payments awaiting confirmation across every member.
+   * @param {{ campaignId?: number, limit?: number }} opts  limit 1–200
+   */
+  getPendingPayments: ({ campaignId, limit = 50 } = {}) =>
+    api.get('/pledges/payments/pending', {
+      params: {
+        ...(campaignId ? { campaign_id: campaignId } : {}),
+        limit: Math.min(Math.max(Number(limit) || 50, 1), 200),
+      },
+    }),
+
+  // ── Reporting ───────────────────────────────────────────────────────────
+
+  /**
+   * GET /api/pledges/report — sadaka:WRITE. It aggregates across members, so
+   * it is manager-level despite being a GET; a member gets 403.
+   * @param {{ year?: number, campaign_id?: number, group_id?: number,
+   *           is_fulfilled?: 0|1|'0'|'1', scope?: 'church'|'group'|'member' }} params
+   */
+  // ── Messaging one member (BSS-KKKT-2026-041) ────────────────────────────
+
+  /**
+   * POST /api/pledges/members/:userId/sms — uwakili:DELETE, not sadaka.
+   *
+   * ⚠ CALL IT TWICE, ON PURPOSE.
+   *
+   * previewMemberSms sends nothing. It returns the templates this member's
+   * own rows support, the exact text that would go, the number it would go
+   * to, and what the gateway will bill for it. Show that. Only when the user
+   * accepts do you call sendMemberSms, which sends and cannot be undone.
+   *
+   * Never wire the two to the same button. Same rule as
+   * pledgeImportApi.notify, for the same reason, with one recipient instead
+   * of a thousand.
+   *
+   * ⚠ WHO MAY: admin:fedha and super_admin (Mchungaji and Katibu). The
+   * Treasurer and the Accountant hold sadaka:write and may edit every figure
+   * a message would quote — they still may not send one. Gate the button on
+   * access.can('uwakili', 'delete'), not on sadaka.
+   *
+   * @param {number} userId
+   * @param {Object} [opts]
+   * @param {string} [opts.templateId]  balance | statement | thanks | no_amount | blank
+   * @param {string} [opts.message]     the final text, when the sender edited it
+   * @param {number} [opts.campaignId]  narrow the message to one campaign
+   * @param {number} [opts.year]        campaign year; server defaults to the current one
+   */
+  previewMemberSms: (userId, { templateId, message, campaignId, year } = {}) =>
+    api.post(`/pledges/members/${userId}/sms`, {
+      ...(templateId ? { template_id: templateId } : {}),
+      ...(message    ? { message }                 : {}),
+      ...(campaignId ? { campaign_id: campaignId } : {}),
+      ...(year       ? { year }                    : {}),
+    }),
+
+  /**
+   * The second call. `templateId` is required even when the text was
+   * rewritten — it is recorded alongside the message so the audit trail says
+   * what it started from.
+   *
+   * Refused with TOO_MANY_SEGMENTS above six parts, and the message names the
+   * characters that forced it when a single curly quote has dropped the limit
+   * from 160 to 70.
+   */
+  sendMemberSms: (userId, { templateId, message, campaignId, year }) =>
+    api.post(`/pledges/members/${userId}/sms`, {
+      template_id: templateId,
+      message,
+      ...(campaignId ? { campaign_id: campaignId } : {}),
+      ...(year       ? { year }                    : {}),
+      confirm: true,
+    }),
+
+  /** GET — what has already been sent to this member, newest first. */
+  listMemberSms: (userId, { limit = 20 } = {}) =>
+    api.get(`/pledges/members/${userId}/sms`, { params: { limit: Math.min(limit, 100) } }),
+
+  getReport: (params = {}) => api.get(`/pledges/report${qs(params)}`),
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // PLEDGE CLEARANCES (BSS-KKKT-2026-004)
 //
-// Elders record pledge payments; Fedha na Mipango authorises them. Kept here
-// rather than in lib/pledgeApi.js because the two halves answer to different
-// grants — uwakili, not sadaka — and mixing them invites someone to reach for
-// a sadaka helper on a clearance screen.
+// Elders record pledge payments; Fedha na Mipango authorises them. Kept as a
+// separate object from pledgeApi above because the two halves answer to
+// different grants — uwakili, not sadaka — and mixing them invites someone to
+// reach for a sadaka helper on a clearance screen.
 //
 // Gate every one of these on `access`, not on role names:
 //   lookup / submit  → access.can('uwakili', 'write')   (elders)

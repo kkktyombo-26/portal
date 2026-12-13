@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
-import { authApi } from '../../lib/api';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { authApi, groupApi } from '../../lib/api';
 import * as XLSX from 'xlsx';
 import { JUMUIYA_LIST } from '../../lib/constants';
 import { useAuth } from '../../hooks/useAuth';
@@ -107,6 +107,81 @@ const EMPTY_FORM = {
 const EMPTY_DEPENDANT = { full_name: '', date_of_birth: '', relationship: '' };
 
 /**
+ * Groups and ministries (BSS-KKKT-2026-031).
+ *
+ * ⚠ THESE ARE NOT DEPARTMENTS, AND CANNOT BE.
+ *
+ * The Department selector on step 0 exists only for role 'admin', and its
+ * four values are PERMISSION KEYS: config/permissions.js builds `admin:fedha`
+ * and looks it up in MATRIX. Put 'Kwaya Kuu' in that box and two things
+ * happen — routes/auth.js rejects it outright with
+ * body('department').isIn(DEPARTMENT_LIST), and if it somehow got past,
+ * keyFor() would find no MATRIX['admin:kwaya_kuu'] and return null, which
+ * denies the account everything. A ministry is not a committee of the church
+ * council and must not be typed as one.
+ *
+ * Where they belong is `groups` — migration BSS-KKKT-2026-005 folded the
+ * ministries and committees catalogues into one table, with group_members
+ * carrying role_in_group for the office a person holds there.
+ */
+const EMPTY_GROUP = { group_id: '', role_in_group: 'Mwanachama' };
+
+/**
+ * The offices a group fills, as the parish writes them.
+ *
+ * A fixed list rather than a free box: 'Katibu', 'katibu' and 'KATIBU MSDZ'
+ * are three different strings to a database and one office to a person, and
+ * nothing can be counted once they diverge. Msdz / Msaidizi is written out
+ * in full here for the same reason.
+ */
+const GROUP_OFFICES = [
+  'Mwenyekiti',
+  'Mwenyekiti Msaidizi',
+  'Katibu',
+  'Katibu Msaidizi',
+  'Mhazini',
+  'Mhazini Msaidizi',
+  'Mwanachama',
+];
+
+/**
+ * The four group types this step is about.
+ *
+ * groups.type also allows 'jumuiya' and 'vingine'. Jumuiya is left out
+ * because it is already asked for by name on the Residence step, and
+ * because the server agrees: syncMemberGroups treats exactly
+ * huduma | kwaya | idara | kamati as the ministry set and refuses the rest
+ * as "non-spiritual". Asked for by ?types= so the filtering is the
+ * server's, not a guess made after the fact.
+ */
+const GROUP_TYPE_LABELS = {
+  idara:  'Umoja / Idara',
+  kwaya:  'Kwaya',
+  huduma: 'Huduma',
+  kamati: 'Kamati',
+};
+const GROUP_TYPE_ORDER = ['idara', 'kwaya', 'huduma', 'kamati'];
+const GROUP_TYPES_QUERY = GROUP_TYPE_ORDER.join(',');
+
+/** GET /api/groups answers { success, data: rows }; this keeps what the form
+ *  needs. A row whose type is not one of the four is dropped rather than
+ *  filed under a heading it does not belong to. */
+function normaliseGroups(payload) {
+  const rows =
+    (Array.isArray(payload) && payload) ||
+    payload?.data ||
+    payload?.groups ||
+    [];
+  return (Array.isArray(rows) ? rows : [])
+    .filter(g => g && g.id != null && !g.is_archived && GROUP_TYPE_LABELS[g.type])
+    .map(g => ({
+      id:   g.id,
+      name: g.name_sw || g.name || `#${g.id}`,
+      type: g.type,
+    }));
+}
+
+/**
  * Additional roles (BSS-KKKT-2026-027).
  *
  * `role` + `department` on step 0 is the PRIMARY role. These are the others:
@@ -134,15 +209,31 @@ function combinationProblem(roles) {
 }
 
 const WIZARD_STEPS = [
-  { short: 'Account',    label: 'Account basics',      icon: ICONS.user },
-  { short: 'Personal',   label: 'Personal details',    icon: ICONS.user },
-  { short: 'Marital',    label: 'Marital information', icon: ICONS.heart },
-  { short: 'Work',       label: 'Professional',        icon: ICONS.briefcase },
-  { short: 'Residence',  label: 'Residence',           icon: ICONS.mapPin },
-  { short: 'Spiritual',  label: 'Spiritual',           icon: ICONS.heart },
-  { short: 'Dependants', label: 'Dependants',          icon: ICONS.baby },
-  { short: 'Password',   label: 'Password',            icon: ICONS.key },
+  { key: 'account',    short: 'Account',    label: 'Account basics',      icon: ICONS.user },
+  { key: 'personal',   short: 'Personal',   label: 'Personal details',    icon: ICONS.user },
+  { key: 'marital',    short: 'Marital',    label: 'Marital information', icon: ICONS.heart },
+  { key: 'work',       short: 'Work',       label: 'Professional',        icon: ICONS.briefcase },
+  { key: 'residence',  short: 'Residence',  label: 'Residence',           icon: ICONS.mapPin },
+  { key: 'spiritual',  short: 'Spiritual',  label: 'Spiritual',           icon: ICONS.heart },
+  { key: 'groups',     short: 'Groups',     label: 'Groups & ministries', icon: ICONS.users },
+  { key: 'dependants', short: 'Dependants', label: 'Dependants',          icon: ICONS.baby },
+  { key: 'password',   short: 'Password',   label: 'Password',            icon: ICONS.key },
 ];
+
+/**
+ * Step index by name.
+ *
+ * ⚠ The step checks were written as literals — `if (s === 7)` for the
+ * password rules, with handleSingleSubmit calling validateStep(7). Inserting
+ * Groups at 6 pushes Password to 8, and the only reason the rules kept
+ * running is that BOTH literals were 7 and so happened to still agree with
+ * each other. The rule had already stopped naming the password step: it now
+ * named Dependants, and pressing Next there ran the password checks. Change
+ * either number alone — or add one more step — and a short password stops
+ * being checked at all with nothing to show for it. Derive, never count.
+ */
+const STEP = Object.fromEntries(WIZARD_STEPS.map((s, i) => [s.key, i]));
+const LAST_STEP = WIZARD_STEPS.length - 1;
 
 // ── Bulk: column map ───────────────────────────────────────────────────────
 const COL_MAP = {
@@ -547,11 +638,38 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
   const [form, setForm]             = useState(EMPTY_FORM);
   const [dependants, setDependants] = useState([]);
   const [extraRoles, setExtraRoles] = useState([]);
+  const [groups,     setGroups]     = useState([]);   // chosen: [{ group_id, role_in_group }]
   const [errors, setErrors]         = useState({});
   const [saving, setSaving]         = useState(false);
   const [showPw, setShowPw]         = useState(false);
   const [result, setResult]         = useState(null);
   const [copied, setCopied]         = useState(false);
+
+  // ── Group catalogue (BSS-KKKT-2026-031) ──────────────────────────────────
+  // Loaded once when the modal opens. A failure here is NOT fatal: the rest
+  // of the wizard works, and the Groups step says what happened instead of
+  // showing an empty dropdown that looks like a parish with no ministries.
+  const [groupCatalogue, setGroupCatalogue] = useState([]);
+  const [groupsLoading,  setGroupsLoading]  = useState(true);
+  const [groupsError,    setGroupsError]    = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res  = await groupApi.getAll({ types: GROUP_TYPES_QUERY, is_archived: '0' });
+        const list = normaliseGroups(res?.data);
+        if (!cancelled) setGroupCatalogue(list);
+      } catch (err) {
+        if (!cancelled) {
+          setGroupsError(err?.response?.data?.message ?? err?.message ?? 'Could not load the groups list.');
+        }
+      } finally {
+        if (!cancelled) setGroupsLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // ── Bulk state ───────────────────────────────────────────────────────────
   const [bulkRows, setBulkRows]     = useState(null);
@@ -571,7 +689,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
   // ── Step validation ───────────────────────────────────────────────────────
   const validateStep = (s) => {
     const e = {};
-    if (s === 0) {
+    if (s === STEP.account) {
       if (!form.full_name.trim()) e.full_name = 'Full name is required.';
       if (!form.email.trim() && !form.phone.trim() && !form.ahadi_number.trim())
         e.email = 'At least an email, phone, or ahadi number is required.';
@@ -612,7 +730,21 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
         }
       }
     }
-    if (s === 7) {
+    if (s === STEP.groups) {
+      const chosen = groups.filter(g => g.group_id !== '');
+      if (chosen.length !== groups.length) {
+        e.groups = 'Choose a group on every row, or remove the empty one.';
+      } else {
+        const ids = chosen.map(g => String(g.group_id));
+        if (new Set(ids).size !== ids.length) {
+          // Two offices in one group is a real thing — but it is two people,
+          // not one person twice. group_members keys on (group, member).
+          e.groups = 'The same group is listed twice.';
+        }
+      }
+    }
+
+    if (s === STEP.password) {
       if (!form.autoPassword && form.password.length < 6)
         e.password = 'Password must be at least 6 characters.';
     }
@@ -623,7 +755,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     const e = validateStep(step);
     if (Object.keys(e).length) { setErrors(e); return; }
     setErrors({});
-    setStep(s => Math.min(s + 1, WIZARD_STEPS.length - 1));
+    setStep(s => Math.min(s + 1, LAST_STEP));
   };
   const goBack = () => { setErrors({}); setStep(s => Math.max(s - 1, 0)); };
 
@@ -642,9 +774,61 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     idx === i ? { ...row, [k]: v, ...(k === 'role' && v !== 'admin' ? { department: '' } : {}) } : row
   ));
 
+  const addGroup    = ()        => setGroups(g => [...g, { ...EMPTY_GROUP }]);
+  const removeGroup = (i)       => setGroups(g => g.filter((_, idx) => idx !== i));
+  const updateGroup = (i, k, v) => {
+    setGroups(g => g.map((row, idx) => (idx === i ? { ...row, [k]: v } : row)));
+    setErrors(e => ({ ...e, groups: undefined }));
+  };
+
   // ── Final submit ──────────────────────────────────────────────────────────
+  /**
+   * Put the new member into the groups chosen on the Groups step.
+   *
+   * Runs AFTER the member exists, one call per group, and never throws: the
+   * member has already been created by the time this runs, so a group that
+   * will not take them must not be reported as a failure to add the member.
+   * Each outcome is carried to the success screen by name.
+   */
+  const assignGroups = async (userId) => {
+    const chosen = groups.filter(g => g.group_id !== '');
+    if (!userId || chosen.length === 0) return [];
+
+    const settled = await Promise.allSettled(
+      chosen.map(g =>
+        groupApi.addMember(g.group_id, {
+          // ⚠ user_id, NOT member_id. groupRoutes.js validates
+          // body('user_id').isInt({ min: 1 }) and the controller reads
+          // req.body.user_id; the column it lands in is group_members
+          // .member_id, which is what makes the wrong name so easy to pick.
+          user_id:       userId,
+          role_in_group: g.role_in_group || 'Mwanachama',
+          // Today, so the membership has a start. `year` is left out on
+          // purpose: addGroupMember resolves it as
+          // body.year → the group's own year → the current year, and the
+          // group's own year is the right answer for a cohort group such as
+          // "Baraza la Wazee 2008". Sending today's year would file a new
+          // member under the wrong cohort.
+          joined_date:   new Date().toISOString().slice(0, 10),
+        })
+      )
+    );
+
+    return settled.map((s, i) => {
+      const g    = chosen[i];
+      const name = groupCatalogue.find(c => String(c.id) === String(g.group_id))?.name
+                   ?? `#${g.group_id}`;
+      return s.status === 'fulfilled'
+        ? { name, office: g.role_in_group, ok: true }
+        : {
+            name, office: g.role_in_group, ok: false,
+            reason: s.reason?.response?.data?.message ?? s.reason?.message ?? 'Failed',
+          };
+    });
+  };
+
   const handleSingleSubmit = async () => {
-    const e = validateStep(7);
+    const e = validateStep(STEP.password);
     if (Object.keys(e).length) { setErrors(e); return; }
     setSaving(true);
     try {
@@ -692,10 +876,12 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
       };
       const res  = await authApi.adminCreate(payload);
       const data = res.data;
+      const groupResults = await assignGroups(data.userId);
       setResult({
         name:              form.full_name,
         email:             form.email,
         temporaryPassword: data.temporaryPassword ?? null,
+        groups:            groupResults,
       });
       onAdded?.(data.userId);
     } catch (err) {
@@ -808,9 +994,34 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
             </div>
           )}
 
+          {/* Group outcomes (BSS-KKKT-2026-031). The member was created
+              before any of these ran, so a failure here is a group that did
+              not take them — not a member who was not added. Named one by
+              one, because "2 of 3 groups" tells nobody which one to redo. */}
+          {result.groups?.length > 0 && (
+            <div className="card overflow-hidden text-left mb-5">
+              {result.groups.map((g, i) => (
+                <div key={i}
+                  className={`flex items-start gap-2 px-3 py-2 border-b border-subtle last:border-b-0 ${g.ok ? '' : 'bg-[var(--danger-bg)]'}`}>
+                  <Icon
+                    path={g.ok ? ICONS.check : ICONS.alert}
+                    size={13}
+                    className={`flex-shrink-0 mt-0.5 ${g.ok ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}
+                  />
+                  <div>
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      {g.name} — {g.office}
+                    </span>
+                    {!g.ok && <p className="text-xs text-[var(--danger)]">{g.reason}</p>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="flex gap-2">
             <button
-              onClick={() => { setForm(EMPTY_FORM); setDependants([]); setExtraRoles([]); setResult(null); setStep(0); }}
+              onClick={() => { setForm(EMPTY_FORM); setDependants([]); setExtraRoles([]); setGroups([]); setResult(null); setStep(0); }}
               className="btn btn-secondary flex-1">
               Add another
             </button>
@@ -876,7 +1087,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
 
               {/* ── Step 0: Account basics ─────────────────────────────── */}
-              {step === 0 && (
+              {step === STEP.account && (
                 <>
                   <SectionLabel>Required</SectionLabel>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1055,7 +1266,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
 
               {/* ── Step 1: Personal ──────────────────────────────────── */}
-              {step === 1 && (
+              {step === STEP.personal && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Field label="Gender">
                     <SelectInput value={form.gender} onChange={e => set('gender', e.target.value)}>
@@ -1077,7 +1288,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
 
               {/* ── Step 2: Marital ───────────────────────────────────── */}
-              {step === 2 && (
+              {step === STEP.marital && (
                 <>
                   <Field label="Marital status">
                     <SelectInput value={form.marital_status} onChange={e => set('marital_status', e.target.value)}>
@@ -1116,7 +1327,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
 
               {/* ── Step 3: Professional ─────────────────────────────── */}
-              {step === 3 && (
+              {step === STEP.work && (
                 <Field label="Occupation">
                   <TextInput value={form.occupation}
                     onChange={e => set('occupation', e.target.value)}
@@ -1125,7 +1336,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
 
               {/* ── Step 4: Residence ─────────────────────────────────── */}
-              {step === 4 && (
+              {step === STEP.residence && (
                 <Field label="Jumuiya">
                   <TextInput
                     list="jumuiya-options"
@@ -1140,7 +1351,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
 
               {/* ── Step 5: Spiritual ─────────────────────────────────── */}
-              {step === 5 && (
+              {step === STEP.spiritual && (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="Baptism date">
@@ -1163,8 +1374,113 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                 </>
               )}
 
-              {/* ── Step 6: Dependants ───────────────────────────────── */}
-              {step === 6 && (
+              {/* ── Step 6: Groups & ministries (BSS-KKKT-2026-031) ────
+                  The umoja, kwaya, huduma and kamati of the parish, with the
+                  office this person holds in each: "UMOJA WA VIJANA — KATIBU".
+                  Written to group_members after the member exists, NOT to
+                  users.department — see the note by EMPTY_GROUP for why that
+                  box cannot take them. */}
+              {step === STEP.groups && (
+                <>
+                  {groupsLoading ? (
+                    <div className="space-y-2">
+                      {[1, 2].map(i => (
+                        <div key={i} className="skeleton" style={{ height: 44, borderRadius: 8 }} />
+                      ))}
+                    </div>
+                  ) : groupsError ? (
+                    <div className="banner banner-danger">
+                      <Icon path={ICONS.alert} size={15} className="flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-medium text-sm">Could not load the groups list</p>
+                        <p className="text-xs mt-0.5 opacity-80">{groupsError}</p>
+                        <p className="text-xs mt-1 opacity-80">
+                          You can finish adding the member and set their groups afterwards.
+                        </p>
+                      </div>
+                    </div>
+                  ) : groupCatalogue.length === 0 ? (
+                    <div className="empty-state py-8">
+                      <Icon path={ICONS.users} size={36} className="empty-state-icon" />
+                      <p className="empty-state-title">No groups yet</p>
+                      <p className="empty-state-body">
+                        The parish has no groups, ministries or committees on record.
+                      </p>
+                    </div>
+                  ) : groups.length === 0 ? (
+                    <div className="empty-state py-8">
+                      <Icon path={ICONS.users} size={36} className="empty-state-icon" />
+                      <p className="empty-state-title">No groups yet</p>
+                      <p className="empty-state-body">
+                        Add the umoja, kwaya, huduma or kamati this member belongs to,
+                        and the office they hold in each.
+                      </p>
+                      <div className="empty-state-actions">
+                        <button type="button" onClick={addGroup} className="btn btn-secondary">
+                          <Icon path={ICONS.plus} size={14} />
+                          Add a group
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {groups.map((g, i) => (
+                        <div key={i} className="flex items-end gap-2">
+                          <Field label={i === 0 ? 'Group' : undefined} className="flex-1 mb-0">
+                            <SelectInput
+                              value={g.group_id}
+                              onChange={e => updateGroup(i, 'group_id', e.target.value)}
+                            >
+                              <option value="">— Select —</option>
+                              {GROUP_TYPE_ORDER
+                                .filter(type => groupCatalogue.some(c => c.type === type))
+                                .map(type => (
+                                  <optgroup key={type} label={GROUP_TYPE_LABELS[type]}>
+                                    {groupCatalogue
+                                      .filter(c => c.type === type)
+                                      .map(c => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                      ))}
+                                  </optgroup>
+                                ))}
+                            </SelectInput>
+                          </Field>
+
+                          <Field label={i === 0 ? 'Office' : undefined} className="flex-1 mb-0">
+                            <SelectInput
+                              value={g.role_in_group}
+                              onChange={e => updateGroup(i, 'role_in_group', e.target.value)}
+                            >
+                              {GROUP_OFFICES.map(o => (
+                                <option key={o} value={o}>{o}</option>
+                              ))}
+                            </SelectInput>
+                          </Field>
+
+                          <button
+                            type="button"
+                            onClick={() => removeGroup(i)}
+                            className="btn btn-ghost btn-icon btn-sm text-[var(--text-disabled)] hover:text-[var(--danger)] mb-1"
+                            aria-label="Remove this group"
+                          >
+                            <Icon path={ICONS.trash} size={13} />
+                          </button>
+                        </div>
+                      ))}
+
+                      <button type="button" onClick={addGroup} className="btn btn-secondary btn-sm">
+                        <Icon path={ICONS.plus} size={13} />
+                        Add another group
+                      </button>
+                    </div>
+                  )}
+
+                  {errors.groups && <p className="form-error">{errors.groups}</p>}
+                </>
+              )}
+
+              {/* ── Step 7: Dependants ───────────────────────────────── */}
+              {step === STEP.dependants && (
                 <>
                   {dependants.length === 0 ? (
                     <div className="empty-state py-8">
@@ -1198,8 +1514,8 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                 </>
               )}
 
-              {/* ── Step 7: Password ─────────────────────────────────── */}
-              {step === 7 && (
+              {/* ── Step 8: Password ─────────────────────────────────── */}
+              {step === STEP.password && (
                 <>
                   <label className="field-row cursor-pointer mb-1">
                     <input type="checkbox" className="checkbox"
@@ -1246,7 +1562,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                 </button>
               )}
               <button onClick={onClose} className="btn btn-secondary">Cancel</button>
-              {step < WIZARD_STEPS.length - 1 ? (
+              {step < LAST_STEP ? (
                 <button onClick={goNext} className="btn btn-primary">
                   Next
                   <Icon path={ICONS.chevronR} size={14} />

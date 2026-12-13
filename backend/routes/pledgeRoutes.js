@@ -114,6 +114,7 @@ const clr  = require('../controllers/clearanceController');
 const ahadi = require('../config/ahadiNumber');
 const imp  = require('../controllers/pledgeImportController');
 const commit = require('../controllers/pledgeCommitmentController');
+const sms  = require('../controllers/pledgeSmsController');
 
 // Local aliases — the whole file is one module, so name the three tiers once.
 const SADAKA = MODULES.SADAKA;
@@ -237,6 +238,16 @@ router.post(
 const canSubmitClearance  = requirePermission(MODULES.UWAKILI, 'write');
 const canReadClearance    = requirePermission(MODULES.UWAKILI, 'read');
 const canDecideClearance  = requirePermission(MODULES.UWAKILI, 'delete');
+
+// ⚠ UWAKILI, not SADAKA — and written separately from canDecideClearance even
+// though the two admit exactly the same people today (admin:fedha and
+// super_admin, which is the Mchungaji and the Katibu).
+//
+// Messaging a member about their own money is not the same act as approving
+// an elder's clearance, and if the parish ever separates them this is the
+// line that changes. The Treasurer and the Accountant hold sadaka:write and
+// can edit every figure a message would quote; they still may not send one.
+const canSendMemberSms    = requirePermission(MODULES.UWAKILI, 'delete');
 
 // Look up a member by ahadi number. Returns the number and their pledges —
 // no name, phone, address or jumuiya. See the controller for why.
@@ -524,6 +535,49 @@ router.get(
   [param('userId').toInt().isInt({ min: 1 }).withMessage('userId must be a positive integer')],
   validate,
   ctrl.getMemberPledges
+);
+
+// ── Message one member about their own pledges (BSS-KKKT-2026-041) ───────────
+//
+// ⚠ POST, and it is NOT idempotent — that is the whole point. Without
+//   confirm:true nothing is sent and the response is a preview: the templates
+//   this member's rows support, the exact text, the number, and what the
+//   gateway will bill. With confirm:true the message goes and cannot be
+//   recalled. Never wire both calls to the same button.
+//
+// blockReadOnly as well as the permission: an auditor key must not be able to
+// spend the parish's SMS credit even if it somehow held uwakili:delete.
+router.post(
+  '/members/:userId/sms',
+  blockReadOnly,
+  canSendMemberSms,
+  [
+    param('userId').toInt().isInt({ min: 1 }).withMessage('userId must be a positive integer'),
+    body('template_id').optional().isString().isLength({ max: 32 }),
+    // Length is checked here AND in the controller. This one stops an
+    // oversized body being parsed and rendered at all; the controller's
+    // counts segments, which is what actually decides the bill.
+    body('message').optional().isString().isLength({ max: 1600 })
+      .withMessage('message must be 1600 characters or fewer'),
+    body('campaign_id').optional({ nullable: true }).toInt().isInt({ min: 1 }),
+    body('year').optional().toInt().isInt({ min: 2000, max: 2100 }),
+    body('confirm').optional().isBoolean(),
+  ],
+  validate,
+  sms.sendMemberSms
+);
+
+// What has already been sent to this member. Same gate as sending, so whoever
+// is about to send a reminder can see that one went out last week.
+router.get(
+  '/members/:userId/sms',
+  canSendMemberSms,
+  [
+    param('userId').toInt().isInt({ min: 1 }),
+    query('limit').optional().toInt().isInt({ min: 1, max: 100 }),
+  ],
+  validate,
+  sms.listMemberSms
 );
 
 // ── Edit a specific member pledge ─────────────────────────────────────────────

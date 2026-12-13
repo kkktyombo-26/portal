@@ -5,7 +5,7 @@ import { useAuth }        from '../../hooks/useAuth';
 import { useTranslation } from '../../lib/i18n';
 import { userApi, announcementApi, groupApi, eventApi } from '../../lib/api';
 import api                from '../../lib/api';
-import { pledgeApi }      from '../../lib/pledgeApi';
+import { pledgeApi }      from '../../lib/api';
 import { roleLabel }      from '../../lib/permissions';
 
 /* ─── Styling policy ──────────────────────────────────────────────────────────
@@ -57,10 +57,49 @@ function wantsElevatedDashboard(access) {
       || access.can('vikao', 'write');
 }
 
+// ─── Year scoping ─────────────────────────────────────────────────────────────
+/**
+ * Everything with a money figure on this dashboard is the CURRENT year's.
+ * Ref: BSS-KKKT-2026-040.
+ *
+ * ⚠ The subtitle has always said "Year-to-date overview" / "Muhtasari wa mwaka
+ *   hadi sasa" while the figures under it summed every year the parish has
+ *   ever recorded. getCampaigns returns all of them, and nothing here was
+ *   filtering — so Total Pledged, Confirmed Paid, Balance Due, the campaign
+ *   rows, the Pledge Status panel and the At-a-Glance campaign count were all
+ *   cumulative, under a heading promising they were not.
+ *
+ *   The year is now named in the subtitle rather than implied, so the scope
+ *   is visible instead of being something the reader has to assume.
+ */
+function campaignsInYear(campaigns = [], year) {
+  return campaigns.filter(c => Number(c.pledge_year) === year);
+}
+
+/**
+ * Keep rows belonging to `year`, and rows that cannot be placed in any year.
+ *
+ * Pledge rows carry pledge_year; payment rows may not. Where a row says
+ * nothing about its year it is KEPT rather than dropped — a figure shown
+ * under the wrong heading is a reporting error, but a row that silently
+ * disappears from a screen someone works from is never dealt with at all.
+ * That is the safer direction for anything awaiting a decision.
+ */
+function rowsInYear(rows = [], year) {
+  return rows.filter(r => {
+    const y = Number(r?.pledge_year ?? r?.year);
+    return !Number.isFinite(y) || y === year;
+  });
+}
+
 // ─── Pledge data aggregator ───────────────────────────────────────────────────
 /**
  * Accepts the array returned by pledgeApi.getCampaigns() (v_pledge_summary rows)
  * and returns the four headline figures for the KPI strip.
+ *
+ * ⚠ Hand it the CURRENT YEAR's campaigns, not every campaign — see
+ *   campaignsInYear above. pendingPayments is deliberately not year-scoped;
+ *   the reason is at the call site.
  */
 function aggregatePledges(campaigns = [], pendingPayments = []) {
   const totals = campaigns.reduce(
@@ -662,7 +701,7 @@ function MobileTabs({ tab, setTab, tabs }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  MEMBER DASHBOARD
 // ═══════════════════════════════════════════════════════════════════════════════
-function MemberDashboard({ user, lang, t, access, announcements, videos, groups, upcomingEvents, memberPledges, loading }) {
+function MemberDashboard({ user, lang, t, access, year, announcements, videos, groups, upcomingEvents, memberPledges, loading }) {
   const firstName     = user.full_name?.split(' ')[0] ?? '';
   const [tab, setTab] = useState('announcements');
 
@@ -679,7 +718,16 @@ function MemberDashboard({ user, lang, t, access, announcements, videos, groups,
     { key: 'events',        label: lang === 'sw' ? 'Ratiba' : 'Schedule' },
   ].filter(Boolean);
 
-  const activePledges = memberPledges.filter(p => p.pledge_status !== 'rejected');
+  /**
+   * This year's pledges, rejected ones excluded.
+   *
+   * getMemberPledges takes no year, so a member who has pledged for several
+   * years received all of them at once — last year's fulfilled pledge sitting
+   * above this year's outstanding one, with nothing to tell them apart. Rows
+   * that carry no pledge_year are kept; see rowsInYear.
+   */
+  const activePledges = rowsInYear(memberPledges, year)
+    .filter(p => p.pledge_status !== 'rejected');
   const videoCount    = Math.min(videos.length, 6);
 
   return (
@@ -733,11 +781,11 @@ function MemberDashboard({ user, lang, t, access, announcements, videos, groups,
 
           {tab === 'pledges' && seesPledges && (
             <Panel>
-              <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} actionHref="/dashboard/pledges" action={lang === 'sw' ? 'Zote →' : 'All →'} />
+              <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} subtitle={String(year)} actionHref="/dashboard/pledges" action={lang === 'sw' ? 'Zote →' : 'All →'} />
               {loading
                 ? <Loading />
                 : !activePledges.length
-                  ? <EmptyState text={lang === 'sw' ? 'Huna ahadi zilizosajiliwa' : 'You have no registered pledges'} />
+                  ? <EmptyState text={lang === 'sw' ? `Huna ahadi za mwaka ${year}` : `You have no pledges for ${year}`} />
                   : activePledges.map((p, i) => <MemberPledgeRow key={p.id ?? i} p={p} lang={lang} isLast={i === activePledges.length - 1} />)
               }
             </Panel>
@@ -811,11 +859,11 @@ function MemberDashboard({ user, lang, t, access, announcements, videos, groups,
 
           {seesPledges && (
             <Panel>
-              <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
+              <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} subtitle={String(year)} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
               {loading
                 ? <Loading />
                 : !activePledges.length
-                  ? <EmptyState text={lang === 'sw' ? 'Huna ahadi zilizosajiliwa' : 'No pledges registered yet'} />
+                  ? <EmptyState text={lang === 'sw' ? `Huna ahadi za mwaka ${year}` : `No pledges for ${year}`} />
                   : activePledges.map((p, i) => <MemberPledgeRow key={p.id ?? i} p={p} lang={lang} isLast={i === activePledges.length - 1} />)
               }
             </Panel>
@@ -852,9 +900,12 @@ function MemberDashboard({ user, lang, t, access, announcements, videos, groups,
 // 'katibu') were not role values, so most people were greeted "Welcome".
 // The title is now a plain greeting — always correct, and warmer — with the
 // role shown in the eyebrow, where roleLabel() covers all eleven.
-function ElevatedDashboard({ user, lang, t, access, stats, announcements, projects, resolutions, campaigns, pendingPayments, loading }) {
+function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, projects, resolutions, campaigns, pendingPayments, loading }) {
   const firstName = user.full_name?.split(' ')[0] ?? '';
   const now = new Date();
+
+  /** The only campaign list this component should read. */
+  const yearCampaigns = campaignsInYear(campaigns, year);
 
   // What this person can actually see, asked once.
   const seesMembers    = access.canReadMembers && access.memberScope !== 'own';
@@ -864,7 +915,18 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
   const seesVikao      = access.has('vikao');
   const seesContracts  = access.has('mikataba');
 
-  const pledgeTotals = aggregatePledges(campaigns, pendingPayments);
+  /**
+   * Money figures come from this year's campaigns. The pending queue does
+   * NOT: a payment awaiting confirmation is work outstanding, not a
+   * year-to-date figure, and last year's unapproved payment still has to be
+   * approved by somebody. Scoping it to the year would hide it from the only
+   * screen that lists it, and nobody would ever decide on it.
+   */
+  const pledgeTotals = aggregatePledges(yearCampaigns, pendingPayments);
+
+  /** True when the queue holds something that is not from this year. */
+  const pendingOutsideYear =
+    pendingPayments.length !== rowsInYear(pendingPayments, year).length;
 
   // Open on the first tab this person actually has, not always 'projects' —
   // an auditor landing on a tab they cannot populate sees an empty panel and
@@ -885,7 +947,14 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
       { label: lang === 'sw' ? 'Jumla Iliyoahidiwa' : 'Total Pledged',     value: fmtMoney(pledgeTotals.totalPledged),  primary: !seesMembers },
       { label: lang === 'sw' ? 'Imethibitishwa' : 'Confirmed Paid',        value: fmtMoney(pledgeTotals.confirmedPaid), sub: pledgeTotals.totalPledged ? `${Math.round((pledgeTotals.confirmedPaid / pledgeTotals.totalPledged) * 100)}% ${lang === 'sw' ? 'ya lengo' : 'of target'}` : undefined, subColor: 'var(--success)' },
       { label: lang === 'sw' ? 'Iliyobaki' : 'Balance Due',                value: fmtMoney(pledgeTotals.balanceDue),    subColor: 'var(--danger)' },
-      { label: lang === 'sw' ? 'Zinazosubiri Idhini' : 'Pending Approval', value: pledgeTotals.pendingCount, sub: pledgeTotals.pendingAmount ? fmtMoney(pledgeTotals.pendingAmount) : undefined, subColor: 'var(--warning)' },
+      // Labelled "all years" when it holds anything from outside this one, so
+      // the cell is never read as part of the year-to-date set beside it.
+      { label: lang === 'sw' ? 'Zinazosubiri Idhini' : 'Pending Approval',
+        value: pledgeTotals.pendingCount,
+        sub: pledgeTotals.pendingAmount
+          ? `${fmtMoney(pledgeTotals.pendingAmount)}${pendingOutsideYear ? ` · ${lang === 'sw' ? 'miaka yote' : 'all years'}` : ''}`
+          : undefined,
+        subColor: 'var(--warning)' },
     ] : []),
     // Split from the member block: a Milki admin sees projects but no member
     // counts, and getStats only returns activeProjects to callers who may
@@ -895,6 +964,9 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
     ] : []),
     ...(seesVikao ? [
       { label: lang === 'sw' ? 'Maamuzi Wazi' : 'Open Resolutions', value: resolutions.length },
+      // ⚠ resolutions and projects are NOT year-scoped here. They are not
+      //   pledge figures and the endpoints carry no year, so scoping them
+      //   would be a guess. Said plainly rather than left to be assumed.
     ] : []),
   ].filter(Boolean);
 
@@ -922,7 +994,7 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
       <PageHeader
         eyebrow={`${lang === 'sw' ? 'Dashibodi' : 'Dashboard'} · ${roleLabel(user, lang, access.label)}`}
         title={lang === 'sw' ? `Karibu, ${firstName}` : `Welcome, ${firstName}`}
-        subtitle={now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' · ' + (lang === 'sw' ? 'Muhtasari wa mwaka hadi sasa' : 'Year-to-date overview')}
+        subtitle={now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' · ' + (lang === 'sw' ? `Muhtasari wa mwaka ${year}` : `${year} overview`)}
       />
 
       {kpiCells.length > 0 && <KpiStrip cells={kpiCells} />}
@@ -1047,15 +1119,15 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
             {activeTab === 'pledges' && (
               <div>
                 {/* Active campaign progress */}
-                {campaigns.length > 0 && (
+                {yearCampaigns.length > 0 && (
                   <div style={{ borderBottom: '1px solid var(--border-default)' }}>
                     <div style={{ padding: '10px 1.25rem 6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span className="stat-label">{lang === 'sw' ? 'Kampeni za Ahadi' : 'Pledge Campaigns'}</span>
+                      <span className="stat-label">{lang === 'sw' ? `Kampeni za Ahadi ${year}` : `${year} Pledge Campaigns`}</span>
                       <Link href="/dashboard/pledges" className="btn btn-ghost btn-sm">
                         {lang === 'sw' ? 'Zote →' : 'All →'}
                       </Link>
                     </div>
-                    {campaigns.filter(c => c.is_active || c.status === 'active').slice(0, 3).map((c, i) => (
+                    {yearCampaigns.filter(c => c.is_active || c.status === 'active').slice(0, 3).map((c, i) => (
                       <CampaignRow key={c.id ?? i} c={c} lang={lang} showPending />
                     ))}
                   </div>
@@ -1094,12 +1166,12 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
             {/* Active campaigns sidebar (finance roles) */}
             {seesPledges && (
               <Panel>
-                <PanelHead title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
+                <PanelHead title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} subtitle={String(year)} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
                 {loading
                   ? <Loading />
-                  : !campaigns.length
-                    ? <EmptyState text={lang === 'sw' ? 'Hakuna kampeni' : 'No campaigns'} />
-                    : campaigns.filter(c => c.is_active || c.status === 'active').map((c, i) => (
+                  : !yearCampaigns.length
+                    ? <EmptyState text={lang === 'sw' ? `Hakuna kampeni za ${year}` : `No campaigns for ${year}`} />
+                    : yearCampaigns.filter(c => c.is_active || c.status === 'active').map((c, i) => (
                         <CampaignRow key={c.id ?? i} c={c} lang={lang} showPending />
                       ))
                 }
@@ -1114,7 +1186,7 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
                   { label: lang === 'sw' ? 'Matangazo' : 'Announcements', value: announcements.length },
                   { label: lang === 'sw' ? 'Miradi'    : 'Projects',      value: projects.length },
                   { label: lang === 'sw' ? 'Maamuzi'   : 'Resolutions',   value: resolutions.length },
-                  { label: lang === 'sw' ? 'Kampeni'   : 'Campaigns',     value: campaigns.length },
+                  { label: lang === 'sw' ? 'Kampeni'   : 'Campaigns',     value: yearCampaigns.length },
                 ].map((c, i) => (
                   <div key={i} style={{
                     padding: '1rem 1.25rem',
@@ -1161,6 +1233,13 @@ function ElevatedDashboard({ user, lang, t, access, stats, announcements, projec
 export default function DashboardPage() {
   const { user, lang, access } = useAuth();
   const { t }                  = useTranslation(lang);
+
+  /**
+   * Captured once, not read on every render, so a dashboard left open across
+   * New Year keeps showing the year its figures were fetched for rather than
+   * silently re-labelling them. Same rule as the pledges page.
+   */
+  const [thisYear] = useState(() => new Date().getFullYear());
 
   const [stats,           setStats]           = useState(null);
   const [announcements,   setAnnouncements]   = useState([]);
@@ -1253,7 +1332,7 @@ export default function DashboardPage() {
   if (memberView) {
     return (
       <MemberDashboard
-        user={user} lang={lang} t={t} access={access}
+        user={user} lang={lang} t={t} access={access} year={thisYear}
         announcements={announcements}
         videos={videos}
         groups={groups}
@@ -1266,7 +1345,7 @@ export default function DashboardPage() {
 
   return (
     <ElevatedDashboard
-      user={user} lang={lang} t={t} access={access}
+      user={user} lang={lang} t={t} access={access} year={thisYear}
       stats={stats}
       announcements={announcements}
       projects={projects}
@@ -1277,3 +1356,44 @@ export default function DashboardPage() {
     />
   );
 }
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ⚠ WHAT IS YEAR-SCOPED HERE, AND WHAT IS NOT (BSS-KKKT-2026-040)
+ *
+ * SCOPED to the current year, because the subtitle promises it:
+ *   Total Pledged · Confirmed Paid · Balance Due · the campaign rows in the
+ *   Pledges tab · the Pledge Status sidebar · the At-a-Glance campaign count ·
+ *   a member's own pledges in My Pledges.
+ *
+ * NOT SCOPED, deliberately:
+ *   • Payments awaiting confirmation. This is a queue of work, not a
+ *     year-to-date figure. Last year's unapproved payment still has to be
+ *     decided on, and this is the only screen that lists it — scoping it
+ *     would hide it until someone went looking in the database. The KPI cell
+ *     says "all years" whenever the queue holds anything from outside this
+ *     year, so it is never read as part of the set beside it.
+ *   • Projects and open resolutions. Not pledge figures, and neither endpoint
+ *     carries a year, so scoping them would be a guess.
+ *
+ * ⚠ THE NARROWING IS CLIENT-SIDE. getCampaigns returns every year and this
+ *   file drops what is not current, which means the whole register still
+ *   crosses the network on every dashboard load and grows with each year the
+ *   parish records. getCampaigns accepts a year parameter — passing it from
+ *   the loader would make this filtering a second line of defence rather
+ *   than the only one.
+ *
+ * ⚠ A ROW WITH NO YEAR IS KEPT, NOT DROPPED — see rowsInYear. Pledge rows
+ *   carry pledge_year; payment rows may not. A figure under the wrong heading
+ *   is a reporting error that someone notices; a row that silently vanishes
+ *   from a screen people work from is never dealt with at all.
+ *
+ * ⚠ total_pledged IS STILL OVERSTATED at source. getCampaigns joins payments
+ *   to pledges and then sums mp.annual_amount, so a pledge counts once per
+ *   payment made against it. Narrowing the year does not touch that: the
+ *   figures here are this year's, and this year's are inflated by instalment
+ *   count. The repair is in pledgeController.getCampaigns — see the note at
+ *   the foot of app/dashboard/pledges/page.jsx, which carries the subquery
+ *   that fixes it.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */

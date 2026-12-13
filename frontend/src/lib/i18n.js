@@ -256,6 +256,12 @@ export const translations = {
     cp_scope_church:          'Church-wide',
     cp_scope_group:           'Group',
     cp_scope_member:          'Member',
+// BSS-KKKT-2026-029 — scopes this form cannot submit are no longer offered,
+// and the fields updateCampaign ignores are no longer editable.
+cp_err_scope_unavailable: 'That scope cannot be created from this form yet.',
+cp_scope_none_available:
+  'Your access covers your own group only, and this form cannot yet name a group for the campaign. Ask Fedha na Mipango or Tehama to create it.',
+cp_fixed_after_create:    'Type and year are fixed once a campaign exists.',
     cp_group:                 'Group',
     cp_members:               'Members',
     cp_collected:             'Collected',
@@ -645,6 +651,31 @@ profile_pw_tooshort: 'Password must be at least 8 characters.',
     pl_edit_blocked:   'Decide the pending amount first',
     pg_year:      'Year',
     pg_all_years: 'All years',
+    pg_no_year_campaigns:   'No campaigns have been opened for {year}.',
+    pg_show_other_years:    'Show {years}',
+    pg_show_this_year_only: 'Show {year} only',
+    // ── Member SMS (BSS-KKKT-2026-041) ───────────────────────────────────
+    sms_button:        'SMS',
+    sms_title:         'Send a message about these pledges',
+    sms_template:      'Message',
+    sms_message:       'What will be sent',
+    sms_will_go_to:    'Goes to',
+    sms_unreachable:   'No usable mobile number on this record, so nothing can be sent.',
+    sms_last_sent:     'Already sent',
+    sms_failed_short:  'failed',
+    sms_characters:    'characters',
+    sms_part_one:      'SMS',
+    sms_part_many:     'SMS',
+    sms_left_in_part:  'left in this one',
+    sms_edited:        'edited',
+    sms_non_gsm:       'Costs more because of',
+    sms_non_gsm_hint:  'one character outside the GSM alphabet drops the limit from 160 to 70 per part.',
+    sms_too_long:      'Too long. The limit is this many parts',
+    sms_send:          'Send',
+    sms_sending:       'Sending...',
+    sms_sent:          'Message sent.',
+    sms_err_load:      'Could not prepare the message.',
+    sms_err_send:      'The message was not sent.',
     pg_no_access_title: 'No access to this section',
     pg_no_access_body:  'Your role does not include offerings and pledges.',
   },
@@ -907,6 +938,10 @@ pledges_available: 'Zinazopatikana',
     cp_scope_church:          'Kanisa lote',
     cp_scope_group:           'Kikundi',
     cp_scope_member:          'Msharika',
+cp_err_scope_unavailable: 'Aina hiyo haiwezi kutengenezwa kwa fomu hii bado.',
+cp_scope_none_available:
+  'Ruhusa yako inahusu jumuiya yako pekee, na fomu hii bado haiwezi kuchagua jumuiya ya kampeni. Muombe Fedha na Mipango au Tehama waitengeneze.',
+cp_fixed_after_create:    'Aina na mwaka haviwezi kubadilika baada ya kampeni kuanzishwa.',
     cp_group:                 'Kikundi',
     cp_members:               'Washarika',
     cp_collected:             'Zilizokusanywa',
@@ -1262,6 +1297,31 @@ profile_pw_tooshort: 'Nywila lazima iwe na herufi 8 au zaidi.',
     pl_edit_blocked:   'Amua kuhusu kiasi kinachosubiri kwanza',
     pg_year:      'Mwaka',
     pg_all_years: 'Miaka yote',
+    pg_no_year_campaigns:   'Hakuna kampeni zilizofunguliwa kwa mwaka {year}.',
+    pg_show_other_years:    'Onyesha {years}',
+    pg_show_this_year_only: 'Onyesha {year} pekee',
+    // ── Member SMS (BSS-KKKT-2026-041) ───────────────────────────────────
+    sms_button:        'SMS',
+    sms_title:         'Tuma ujumbe kuhusu ahadi hizi',
+    sms_template:      'Ujumbe',
+    sms_message:       'Kitakachotumwa',
+    sms_will_go_to:    'Kitakwenda kwa',
+    sms_unreachable:   'Hakuna namba sahihi ya simu, hivyo hakuna kinachoweza kutumwa.',
+    sms_last_sent:     'Tayari kimetumwa',
+    sms_failed_short:  'hakikufika',
+    sms_characters:    'herufi',
+    sms_part_one:      'SMS',
+    sms_part_many:     'SMS',
+    sms_left_in_part:  'zimebaki hapa',
+    sms_edited:        'kimehaririwa',
+    sms_non_gsm:       'Gharama imeongezeka kwa sababu ya',
+    sms_non_gsm_hint:  'herufi moja nje ya alfabeti ya GSM hupunguza kikomo kutoka 160 hadi 70 kwa kila sehemu.',
+    sms_too_long:      'Ni kirefu mno. Kikomo ni sehemu',
+    sms_send:          'Tuma',
+    sms_sending:       'Inatuma...',
+    sms_sent:          'Ujumbe umetumwa.',
+    sms_err_load:      'Imeshindikana kuandaa ujumbe.',
+    sms_err_send:      'Ujumbe haukutumwa.',
     pg_no_access_title: 'Huna ruhusa ya sehemu hii',
     pg_no_access_body:  'Wadhifa wako haujumuishi sadaka na ahadi.',
   },
@@ -1293,7 +1353,25 @@ profile_pw_tooshort: 'Nywila lazima iwe na herufi 8 au zaidi.',
  */
 export const useTranslation = (lang = 'en') => {
   return useMemo(() => {
-    const t = (key) => translations[lang]?.[key] ?? translations.en?.[key] ?? key;
+    /**
+     * @param {string} key
+     * @param {Object} [vars] values for {placeholders} in the string, e.g.
+     *                        t('pg_no_year_campaigns', { year: 2026 })
+     *
+     * Interpolation is opt-in: with no second argument the string is returned
+     * exactly as before, so every existing call is unaffected. A placeholder
+     * with no matching key is left visible rather than blanked, so a missing
+     * value shows up in testing instead of reading as finished copy.
+     *
+     * vars is an argument, not a closure, so t stays memoised on lang alone —
+     * see the warning above, which still applies.
+     */
+    const t = (key, vars) => {
+      const raw = translations[lang]?.[key] ?? translations.en?.[key] ?? key;
+      if (!vars) return raw;
+      return String(raw).replace(/\{(\w+)\}/g, (match, name) =>
+        Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match);
+    };
     return { t };
   }, [lang]);
 };

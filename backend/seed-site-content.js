@@ -7,14 +7,55 @@
  * Usage (run from project root):
  *   node backend/seed-site-content.js            ← migrate + upsert
  *   node backend/seed-site-content.js --fresh    ← truncate then re-seed
+ *
+ * ⚠ THE PATHS IN THIS FILE WERE ALREADY RIGHT — DO NOT "FIX" THEM AGAIN
+ * ─────────────────────────────────────────────────────────────────────
+ * config/ and .env live inside backend/, beside this script. So:
+ *
+ *     require('./config/db')                        ← not '../config/db'
+ *     path.join(__dirname, '.env')                  ← not '..', '.env'
+ *
+ * The migration scripts resolve '../config/db' and '..', '.env' because they
+ * sit one level deeper, not because config is at the project root. Copying
+ * their form into this file breaks it two ways, and the second way is quiet:
+ *
+ *   • '../config/db'   → Cannot find module. Loud, caught at once.
+ *   • '..', '.env'     → dotenv finds no file and says nothing. The script
+ *                        then connects with no credentials at all and MySQL
+ *                        answers "Access denied for user 'root'@'localhost'
+ *                        (using password: NO)" — which reads like a database
+ *                        problem and is really a missing .env.
+ *
+ * ⚠ ONE THING WAS WRONG (BSS-KKKT-2026-036)
+ * ─────────────────────────────────────────
+ *     hero_slides and staff were seeded EMPTY. The landing page falls back to
+ *     the versions hardcoded in app/page.jsx when a block is empty, so the
+ *     site looked right — but anyone opening those two in the content editor
+ *     found nothing, and changing one word meant retyping four slides or
+ *     three leadership cards from scratch. They are seeded from the page's
+ *     own defaults now, so the editor opens on what is live.
+ *
+ * ⚠ AND IT WRITES STRAIGHT TO THE TABLE, so none of the API's checks apply.
+ *   That is the one remaining way to put a shape in the database the page
+ *   cannot render — a dayKey outside the seven prints "undefined" to every
+ *   visitor, and a string where t.days or t.portal_features is expected
+ *   throws on render. Every block is therefore run through the SAME
+ *   validation the API uses (config/siteBlocks.js) before anything is
+ *   written, and a block that fails stops the seed rather than being stored.
  */
 
 const path = require('path');
+// .env sits beside this file, in backend/. See the warning above.
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const pool = require('./config/db');
+const { BLOCK_KEYS, cleanBlock } = require('./config/siteBlocks');
 
 // ── Block definitions ────────────────────────────────────────────────────────
+//
+// These mirror the defaults in app/page.jsx. Keep them in step: the page uses
+// its own copy only while a block is empty, so a difference here is a
+// difference a visitor sees the moment this runs.
 
 const BLOCKS = [
   {
@@ -116,16 +157,147 @@ const BLOCKS = [
     ],
   },
   {
+    // The four slides buildHeroSlides() falls back to, written out so the
+    // editor opens on what the site is showing. isEaster drives the
+    // countdown; isDigital the @handles.
     block_key: 'hero_slides',
-    data: [],
+    data: [
+      {
+        id: 'welcome',
+        bg: '/worship1.jpeg',
+        tagEn: 'Kanisa La Kiinjili La Kilutheri',
+        tagSw: 'Kanisa La Kiinjili La Kilutheri',
+        titleLines:   ['KKKT DMP', 'YOMBO'],
+        titleLinesSw: ['KKKT DMP', 'YOMBO'],
+        subEn: 'A community of faith, love, and worship in Dar es Salaam.',
+        subSw: 'Jumuia ya imani, upendo, na ibada huko Dar es Salaam.',
+        cta:    { label: 'Join Our Community', labelSw: 'Jiunge Nasi', href: '/auth/register' },
+        ctaAlt: { label: 'Sign In',            labelSw: 'Ingia',       href: '/auth/login' },
+      },
+      {
+        id: 'mavuno',
+        bg: '/pasaka.jpeg',
+        tagEn: 'Special Event',
+        tagSw: 'Matukio Maalum',
+        titleLines:   ['MAVUNO', '2026'],
+        titleLinesSw: ['MAVUNO', '2026'],
+        subEn: 'Celebrating the MAVUNO Festival. Join us for our special MAVUNO services.',
+        subSw: 'Maadimisho ya Sikukuu ya MAVUNO 2026. Karibuni umtolee BWANA kwa moyo wa shukrani.',
+        cta: { label: 'View Schedule', labelSw: 'Angalia Ratiba', href: '#schedule' },
+        isEaster: true,
+      },
+      {
+        id: 'youtube',
+        bg: '/youtube.jpeg',
+        tagEn: 'New! YouTube Channel',
+        tagSw: 'Mpya! Chaneli ya YouTube',
+        titleLines:   ['WATCH US', 'ONLINE'],
+        titleLinesSw: ['TAZAMA', 'MTANDAONI'],
+        subEn: "We've launched our YouTube channel! Watch our sermons and worship sessions anytime, anywhere.",
+        subSw: 'Tumefungua chaneli yetu ya YouTube! Tazama mahubiri na ibada zetu wakati wowote.',
+        cta:    { label: 'Subscribe on YouTube', labelSw: 'Jiunge YouTube',  href: 'https://www.youtube.com/@KKKTDMPYOMBO', external: true },
+        ctaAlt: { label: 'Follow on Instagram',  labelSw: 'Fuata Instagram', href: 'https://www.instagram.com/kkktyombo/',  external: true },
+        isDigital: true,
+      },
+      {
+        id: 'community',
+        bg: '/community.jpeg',
+        tagEn: 'Community',
+        tagSw: 'Ushirika',
+        titleLines:   ['BE PART', 'OF US'],
+        titleLinesSw: ['JIUNGE', 'NASI'],
+        subEn: 'Register on our digital portal to access announcements, schedules, and exclusive resources.',
+        subSw: 'Jiandikishe kwenye mfumo wetu wa kidijitali na upate matangazo, ratiba, na rasilimali maalum.',
+        cta:    { label: 'Register Now', labelSw: 'Jiandikishe Sasa', href: '/auth/register' },
+        ctaAlt: { label: 'Learn More',   labelSw: 'Jifunze Zaidi',    href: '#carousel' },
+      },
+    ],
   },
   {
+    // DEFAULT_STAFF from app/page.jsx. The pastor's card took its name from
+    // the translation overlay when it was a code default; a stored row
+    // carries its own, so it is written out here in both languages.
     block_key: 'staff',
-    data: [],
+    data: [
+      {
+        photo: '/pastor.jpeg',
+        altEn: 'Pastor',       altSw: 'Mchungaji',
+        nameEn: 'Mchungaji Joshua Delem', nameSw: 'Mchungaji Joshua Delem',
+        roleEn: 'Senior Pastor', roleSw: 'Mchungaji Mkuu',
+        badgeEn: 'Our Shepherd', badgeSw: 'Kiongozi Wetu',
+        featured: true,
+      },
+      {
+        photo: '/evangelist.jpeg',
+        altEn: 'Evangelist',   altSw: 'Mwinjilisti',
+        nameEn: 'Evangelist Amos Mntwambwe', nameSw: 'Mwinjilisti Amos Mntwambwe',
+        roleEn: 'Evangelist',  roleSw: 'Mwinjilisti',
+        badgeEn: 'The Word',   badgeSw: 'Neno',
+        featured: false,
+      },
+      {
+        photo: '/parish.jpeg',
+        altEn: 'Parish Worker', altSw: 'Parish Worker',
+        nameEn: 'P/W Hilda Chuma', nameSw: 'P/W Hilda Chuma',
+        roleEn: 'Parish Worker', roleSw: 'Parish Worker',
+        badgeEn: 'Community',   badgeSw: 'Jamii',
+        featured: false,
+      },
+    ],
   },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Run every block through the API's own checks before touching the database.
+ *
+ * Returns the cleaned blocks, or throws with everything that is wrong at
+ * once — a seed that stops halfway leaves the site in a state nobody chose.
+ */
+function validateAll(blocks) {
+  const problems = [];
+  const cleaned  = [];
+
+  const seen = new Set();
+  for (const block of blocks) {
+    const key = block.block_key;
+
+    if (seen.has(key)) { problems.push(`${key}: listed twice.`); continue; }
+    seen.add(key);
+
+    if (!BLOCK_KEYS.includes(key)) {
+      problems.push(`${key}: not a block the landing page reads. Known: ${BLOCK_KEYS.join(', ')}.`);
+      continue;
+    }
+
+    const result = cleanBlock(key, block.data);
+    if (result.fatal) { problems.push(`${key}: ${result.fatal}`); continue; }
+    if (result.errors.length) {
+      result.errors.forEach(e => problems.push(`${key}: ${e}`));
+      continue;
+    }
+    if (result.ignored.length) {
+      // Not fatal — but a field nobody reads is a field somebody wrote by
+      // mistake, so it is said out loud rather than quietly dropped.
+      console.log(`  ! ${key}: ignoring unknown field(s): ${result.ignored.join(', ')}`);
+    }
+
+    cleaned.push({ block_key: key, data: result.data });
+  }
+
+  const missing = BLOCK_KEYS.filter(k => !seen.has(k));
+  if (missing.length) {
+    console.log(`  ! not seeded (left to the page's own defaults): ${missing.join(', ')}`);
+  }
+
+  if (problems.length) {
+    const err = new Error(`${problems.length} problem(s) in the seed data:\n   - ${problems.join('\n   - ')}`);
+    err.problems = problems;
+    throw err;
+  }
+  return cleaned;
+}
 
 async function main() {
   console.log('\n╔══════════════════════════════════════╗');
@@ -133,7 +305,14 @@ async function main() {
   console.log('╚══════════════════════════════════════╝\n');
 
   try {
-    // ── 1. Create table — updated_by is INT (signed) to match users.id ──
+    // ── 1. Check the data BEFORE the database ───────────────
+    // Nothing is written if anything is wrong, so a bad edit to this file
+    // cannot half-apply and leave the public page broken.
+    console.log('Checking seed data against config/siteBlocks.js...');
+    const blocks = validateAll(BLOCKS);
+    console.log(`  ✓ ${blocks.length} block(s) valid\n`);
+
+    // ── 2. Create table — updated_by is INT (signed) to match users.id ──
     console.log('⚙️   Running migration...');
     await pool.query(`
       CREATE TABLE IF NOT EXISTS site_content (
@@ -157,26 +336,34 @@ async function main() {
     `);
     console.log('  ✓ site_content table ready\n');
 
-    // ── 2. Optionally wipe ───────────────────────────────────
+    // ── 3. Optionally wipe ───────────────────────────────────
     const flag = process.argv[2];
     if (flag === '--fresh') {
       await pool.query('TRUNCATE TABLE site_content');
       console.log('🗑️  Cleared site_content\n');
     }
 
-    // ── 3. Upsert blocks ─────────────────────────────────────
+    // ── 4. Upsert blocks ─────────────────────────────────────
+    //
+    // ⚠ This OVERWRITES whatever the parish has edited. Re-running it after
+    //   someone has used the content editor puts these values back. That is
+    //   what --fresh makes obvious and what a plain re-run does quietly, so
+    //   the row count written is reported below.
     console.log('Seeding blocks...');
-    for (const block of BLOCKS) {
+    for (const block of blocks) {
       await pool.query(
         `INSERT INTO site_content (block_key, data)
          VALUES (?, ?)
          ON DUPLICATE KEY UPDATE data = VALUES(data)`,
         [block.block_key, JSON.stringify(block.data)]
       );
-      console.log(`  ✓ ${block.block_key}`);
+      const count = Array.isArray(block.data)
+        ? `${block.data.length} row(s)`
+        : `${Object.keys(block.data).length} label(s)`;
+      console.log(`  ✓ ${block.block_key.padEnd(18)} ${count}`);
     }
 
-    // ── 4. Verify ────────────────────────────────────────────
+    // ── 5. Verify ────────────────────────────────────────────
     const [rows] = await pool.query(
       'SELECT block_key, updated_at FROM site_content ORDER BY id'
     );
@@ -190,9 +377,15 @@ async function main() {
 
   } catch (err) {
     console.error('\n❌  Error:', err.message);
+    // ⚠ The original exited 0 whatever happened, so a failed seed looked
+    //   like a successful one to anything running it — a deploy script, a
+    //   Makefile, a person reading $?.
+    process.exitCode = 1;
   } finally {
-    await pool.end();
-    process.exit(0);
+    // ⚠ Guarded. When the connection itself failed, pool.end() throws too —
+    // and thrown from a finally it replaces the message that explains what
+    // happened with a second stack trace about a closed pool.
+    await pool.end().catch(() => {});
   }
 }
 

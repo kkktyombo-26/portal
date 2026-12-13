@@ -218,7 +218,7 @@ router.post(
       .withMessage('Password must be at least 6 characters.'),
   ],
   validate,
-  adminBulkCreateUsers
+  adminBulkCreateUsers,
 );
 
 // ── Get members ───────────────────────────────────────────

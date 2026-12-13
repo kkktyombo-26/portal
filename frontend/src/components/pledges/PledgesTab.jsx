@@ -79,8 +79,8 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { pledgeApi } from '../../lib/pledgeApi';
-import { authApi } from '../../lib/api';
+import { pledgeApi, authApi } from '../../lib/api';
+import { segmentsFor } from '../../lib/smsSegments';
 import { useTranslation } from '../../lib/i18n';
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
@@ -92,6 +92,11 @@ const PlusIcon = () => (
 const CloseIcon = () => (
   <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
     <path d="M4 4l10 10M14 4L4 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+);
+const SmsIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+    <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v6A1.5 1.5 0 0 1 12.5 12H6l-3 2.5V12h-.5A1.5 1.5 0 0 1 1 10.5v-6" />
   </svg>
 );
 const SearchIcon = () => (
@@ -388,6 +393,236 @@ function SubscribeModal({ campaigns, subscribedIds, defaultCampaignId, onClose, 
   );
 }
 
+// ─── SMS modal (BSS-KKKT-2026-041) ────────────────────────────────────────────
+/**
+ * Message one member about their own pledges.
+ *
+ * ⚠ TWO CALLS, AND THEY ARE NOT THE SAME BUTTON.
+ *
+ * Opening the modal calls previewMemberSms, which sends nothing: it returns
+ * the templates this member's own rows support, the text each would produce,
+ * the number it would reach and what the gateway will bill. Only the Send
+ * button calls sendMemberSms. An SMS cannot be recalled, so the user sees the
+ * exact characters before any of them leave.
+ *
+ * The segment count is computed in the browser as the user types, from
+ * lib/smsSegments.js — a byte-identical copy of the server's counter. It is
+ * not `length / 160`: one curly quote pasted from Word drops the limit from
+ * 160 to 70 and turns a one-part message into three, and the person writing
+ * it should see that happen rather than find out on the bill.
+ */
+function SmsModal({
+  member, campaignId, year, onClose, addToast, t, lang,
+}) {
+  const [loading,  setLoading]  = useState(true);
+  const [error,    setError]    = useState('');
+  const [sending,  setSending]  = useState(false);
+  const [preview,  setPreview]  = useState(null);   // server's reply
+  const [templateId, setTemplateId] = useState('');
+  const [text,     setText]     = useState('');
+  const [history,  setHistory]  = useState([]);
+
+  // ── Load the templates this member's rows support ───────────────────────
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const r = await pledgeApi.previewMemberSms(member.id, { campaignId, year });
+        if (cancelled) return;
+        const data = r.data ?? {};
+        setPreview(data);
+        const first = data.templates?.[0];
+        if (first) { setTemplateId(first.id); setText(first.text); }
+      } catch (e) {
+        if (!cancelled) setError(e?.message ?? t('sms_err_load'));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [member.id, campaignId, year]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Shown so nobody sends the same reminder twice in a week. A failure here
+  // must not block sending — it is context, not a gate.
+  useEffect(() => {
+    let cancelled = false;
+    pledgeApi.listMemberSms(member.id, { limit: 3 })
+      .then(r => { if (!cancelled) setHistory(r.data?.data ?? []); })
+      .catch(() => { /* history is a courtesy */ });
+    return () => { cancelled = true; };
+  }, [member.id]);
+
+  const pickTemplate = (id) => {
+    const tpl = preview?.templates?.find(x => x.id === id);
+    setTemplateId(id);
+    if (tpl) setText(tpl.text);
+  };
+
+  const billing  = segmentsFor(text);
+  const maxSeg   = preview?.limits?.max_segments ?? 6;
+  const reach    = preview?.member;
+  const tooLong  = billing.segments > maxSeg;
+  const empty    = !text.trim();
+  const canSend  = Boolean(reach?.reachable) && !empty && !tooLong && !sending && !loading;
+
+  const chosen   = preview?.templates?.find(x => x.id === templateId);
+  const edited   = Boolean(chosen && text !== chosen.text);
+
+  const handleSend = async () => {
+    setSending(true);
+    setError('');
+    try {
+      const r = await pledgeApi.sendMemberSms(member.id, {
+        templateId, message: text, campaignId, year,
+      });
+      if (addToast) addToast(r.data?.message ?? t('sms_sent'), 'success');
+      onClose();
+    } catch (e) {
+      setError(e?.message ?? t('sms_err_send'));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <div className="modal-header">
+          <h2 className="modal-title">{t('sms_title')}</h2>
+          <button onClick={onClose} className="btn btn-ghost btn-icon btn-sm" aria-label={t('cancel')}>
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="modal-body flex flex-col gap-4">
+          {error && <div className="banner banner-danger">{error}</div>}
+
+          {loading ? (
+            <div className="flex flex-col gap-2">
+              {[1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 40, borderRadius: 8 }} />)}
+            </div>
+          ) : !preview ? null : (
+            <>
+              {/* ── Who it reaches ────────────────────────────────────── */}
+              <div style={{
+                padding: '0.625rem 0.75rem', borderRadius: 8,
+                background: 'var(--surface-page)',
+                border: '1px solid var(--border-subtle)',
+              }}>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  {reach?.name}
+                  {reach?.ahadi_number ? (
+                    <span className="badge badge-neutral" style={{ marginLeft: '0.5rem' }}>
+                      {reach.ahadi_number}
+                    </span>
+                  ) : null}
+                </p>
+                {reach?.reachable ? (
+                  <p className="form-hint" style={{ marginTop: '0.125rem' }}>
+                    {t('sms_will_go_to')}: <strong>{reach.phone}</strong>
+                  </p>
+                ) : (
+                  <p style={{ marginTop: '0.25rem', fontSize: '0.75rem', color: 'var(--danger)' }}>
+                    {reach?.phone_problem ?? t('sms_unreachable')}
+                  </p>
+                )}
+              </div>
+
+              {/* ── Already sent ──────────────────────────────────────── */}
+              {history.length > 0 && (
+                <p className="form-hint">
+                  {t('sms_last_sent')}:{' '}
+                  {history.map((h, i) => (
+                    <span key={h.id}>
+                      {i > 0 && ' · '}
+                      {fmtDateShort(h.created_at)}
+                      {h.status === 'failed' ? ` (${t('sms_failed_short')})` : ''}
+                    </span>
+                  ))}
+                </p>
+              )}
+
+              {/* ── Template ──────────────────────────────────────────── */}
+              <div className="form-group">
+                <label className="form-label">{t('sms_template')}</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
+                  {preview.templates.map(tpl => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => pickTemplate(tpl.id)}
+                      className={`btn btn-sm ${templateId === tpl.id ? 'btn-primary' : 'btn-secondary'}`}
+                    >
+                      {lang === 'sw' ? tpl.label_sw : tpl.label_en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* ── The message ───────────────────────────────────────── */}
+              <div className="form-group">
+                <label className="form-label" htmlFor="sms-text">{t('sms_message')}</label>
+                <textarea
+                  id="sms-text"
+                  className="textarea"
+                  rows={8}
+                  style={{ minHeight: 170, fontFamily: 'inherit', lineHeight: 1.5 }}
+                  value={text}
+                  onChange={e => setText(e.target.value)}
+                />
+
+                {/* The count that matters is parts, not characters — that is
+                    what NextSMS bills. Characters are shown beside it because
+                    that is what the person is editing. */}
+                <p
+                  className="form-hint"
+                  style={{ marginTop: '0.375rem', color: tooLong ? 'var(--danger)' : undefined }}
+                >
+                  {billing.characters} {t('sms_characters')} ·{' '}
+                  <strong>{billing.segments} {billing.segments === 1 ? t('sms_part_one') : t('sms_part_many')}</strong>
+                  {' · '}{billing.remaining} {t('sms_left_in_part')}
+                  {edited ? <> · {t('sms_edited')}</> : null}
+                </p>
+
+                {/* A single non-GSM character costs more than most people
+                    would guess, so name the character rather than the rule. */}
+                {billing.encoding === 'UCS-2' && (
+                  <p className="form-hint" style={{ color: 'var(--warning)', marginTop: '0.25rem' }}>
+                    {t('sms_non_gsm')}: <strong>{billing.nonGsm.join(' ')}</strong> — {t('sms_non_gsm_hint')}
+                  </p>
+                )}
+
+                {tooLong && (
+                  <p style={{ fontSize: '0.75rem', color: 'var(--danger)', marginTop: '0.25rem' }}>
+                    {t('sms_too_long')} ({maxSeg})
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="modal-footer">
+          <button onClick={onClose} className="btn btn-ghost">{t('cancel')}</button>
+          <button onClick={handleSend} disabled={!canSend} className="btn btn-primary">
+            {sending ? t('sms_sending') : t('sms_send')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** dd Mon — enough to tell last week from last month without a formatter prop. */
+function fmtDateShort(d) {
+  if (!d) return '—';
+  try {
+    return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  } catch { return String(d); }
+}
+
 // ─── Main tab ─────────────────────────────────────────────────────────────────
 export default function PledgesTab({
   selectedMember,
@@ -408,6 +643,7 @@ export default function PledgesTab({
   const [loading,       setLoading]       = useState(false);
   const [error,         setError]         = useState('');
   const [showSubscribe, setShowSubscribe] = useState(false);
+  const [showSms,       setShowSms]       = useState(false);
   const [actionLoading, setActionLoading] = useState({}); // pledgeId → bool
   const [editingId,     setEditingId]     = useState(null);
   const [editDraft,     setEditDraft]     = useState('');
@@ -430,6 +666,14 @@ export default function PledgesTab({
   const canApprove = Boolean(perms.canApprovePledge);  // sadaka:delete
   const canRemove  = Boolean(perms.canDeletePledge);   // sadaka:delete
   const isSelfOnly = Boolean(perms.isSelfOnly);        // a member reading their own
+
+  /**
+   * May message this member (BSS-KKKT-2026-041). uwakili:delete — admin:fedha
+   * and super_admin only. NOT the same as canManage: the Treasurer and the
+   * Accountant hold sadaka:write and may edit every figure a message would
+   * quote, and still may not send one.
+   */
+  const canSendSms = Boolean(perms.canSendSms);
 
   const money = (n) => (fmtMoney ? fmtMoney(n) : Number(n).toLocaleString());
   const date  = (d) => (fmtDate  ? fmtDate(d)  : d);
@@ -631,6 +875,15 @@ export default function PledgesTab({
             onClick={() => onSelectMember(null)}
           >
             {t('pl_change_member')}
+          </button>
+        )}
+
+        {/* SMS — needs a member, and a stricter grant than everything else
+            on this bar. Opening it sends nothing; see SmsModal. */}
+        {selectedMember && canSendSms && (
+          <button onClick={() => setShowSms(true)} className="btn btn-secondary btn-sm">
+            <SmsIcon />
+            {t('sms_button')}
           </button>
         )}
 
@@ -900,6 +1153,19 @@ const total = Number(pledge.annual_amount ?? 0);
           </div>
         );
       })}
+
+      {/* ── SMS modal ─────────────────────────────────────────────────────── */}
+      {showSms && selectedMember && (
+        <SmsModal
+          member={selectedMember}
+          campaignId={filterCampaign || null}
+          year={undefined}
+          onClose={() => setShowSms(false)}
+          addToast={addToast}
+          t={t}
+          lang={lang}
+        />
+      )}
 
       {/* ── Subscribe modal ───────────────────────────────────────────────── */}
       {showSubscribe && (

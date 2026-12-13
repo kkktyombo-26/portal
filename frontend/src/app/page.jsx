@@ -128,10 +128,54 @@ const DEFAULT_STAFF = [
 ];
 
 // ── Hero slides builder ────────────────────────────────────────────────────────
+/** Pick the language, falling back to the other rather than printing nothing. */
+const pickLang = (lang, en, sw) =>
+  (lang === 'sw' ? (sw || en) : (en || sw)) ?? '';
+
+/** Title lines, by language, defaulting to [] — the carousel calls .map on
+ *  this, so a slide saved without any took the whole page down. */
+const pickLines = (lang, en, sw) => {
+  const want = lang === 'sw' ? sw : en;
+  if (Array.isArray(want) && want.length) return want;
+  const other = lang === 'sw' ? en : sw;
+  return Array.isArray(other) ? other : [];
+};
+
+/** A stored button → the shape the hero renders. */
+const pickCta = (lang, cta) => {
+  if (!cta || (!cta.label && !cta.labelSw)) return undefined;
+  return {
+    label: pickLang(lang, cta.label, cta.labelSw),
+    href:  cta.href || '#',
+    ...(cta.external ? { external: true } : {}),
+  };
+};
+
 const buildHeroSlides = (lang, countdown, dbSlides) => {
+  // ⚠ Stored slides are BILINGUAL (BSS-KKKT-2026-035).
+  //
+  // This used to spread the stored row straight into the carousel, so a
+  // slide saved from the editor carried one `tag` and one `sub` and the
+  // banner stopped switching language — on the most prominent element of
+  // the page, while every other block (gallery captions, schedule, staff)
+  // kept its En/Sw pair. The stored shape now matches the rest.
+  //
+  // s.tag and s.sub are still read, so rows written before this keep
+  // rendering. titleLines is bilingual too: two of the slides built into
+  // this file differ by language (WATCH US / ONLINE against TAZAMA /
+  // MTANDAONI), and a single list would have shown English on the Swahili
+  // site.
   if (dbSlides && Array.isArray(dbSlides) && dbSlides.length > 0) {
-    return dbSlides.map(s => ({
-      ...s,
+    return dbSlides.map((s, i) => ({
+      id:         s.id || `slide-${i + 1}`,
+      bg:         s.bg,
+      tag:        pickLang(lang, s.tagEn ?? s.tag, s.tagSw),
+      titleLines: pickLines(lang, s.titleLines, s.titleLinesSw),
+      sub:        pickLang(lang, s.subEn ?? s.sub, s.subSw),
+      cta:        pickCta(lang, s.cta),
+      ctaAlt:     pickCta(lang, s.ctaAlt),
+      isEaster:   Boolean(s.isEaster),
+      isDigital:  Boolean(s.isDigital),
       ...(s.isEaster ? { countdown } : {}),
     }));
   }

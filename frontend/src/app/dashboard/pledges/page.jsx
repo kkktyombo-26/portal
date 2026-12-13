@@ -48,7 +48,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
-import { pledgeApi } from '../../../lib/pledgeApi';
+import { pledgeApi } from '../../../lib/api';
 import { fmtMoney, fmtDate, pctBar } from '../../../lib/pledgeUtils';
 import CampaignsTab from '../../../components/pledges/CampaignsTab';
 import PledgesTab   from '../../../components/pledges/PledgesTab';
@@ -273,17 +273,43 @@ export default function PledgesPage() {
     canConfirmPayment: canManage,
     canDeletePayment:  canDelete,
     canDecideClearance,
+
+    /**
+     * May message a member about their own pledges (BSS-KKKT-2026-041).
+     *
+     * uwakili:delete — admin:fedha and super_admin, which is the Mchungaji
+     * and the Katibu. Deliberately NOT sadaka:write: the Treasurer and the
+     * Accountant may edit every figure an SMS would quote and still may not
+     * send one. Same value as canDecideClearance today, named separately
+     * because they are different acts and the parish may separate them.
+     */
+    canSendSms: canDecideClearance,
   }), [grant, scope, canView, canManage, canDelete, canDecideClearance]);
 
   /**
-   * Year filter (BSS-KKKT-2026-023).
+   * The year this page shows (BSS-KKKT-2026-023, narrowed by -039).
    *
-   * Opens on the CURRENT year. Held in state and computed once rather than
-   * read on every render, so a page left open across New Year does not change
-   * the filter under whoever is reading it.
+   * It shows the CURRENT year and nothing else. There is no year picker any
+   * more: the parish asked for the current year only, and a selector that can
+   * be left on 2025 is how a figure from last year ends up quoted as this
+   * year's.
+   *
+   * Computed once into state rather than read on every render, so a page left
+   * open across New Year does not change the figures under whoever is reading
+   * them. They see 2026 until they reload.
    */
   const [thisYear] = useState(() => new Date().getFullYear());
-  const [year, setYear] = useState(null);   // null = not resolved yet
+
+  /**
+   * The one escape hatch, off by default.
+   *
+   * If the current year has no campaigns at all and earlier years do, locking
+   * the view would leave a correct but empty screen — which reads as "the
+   * pledges are gone", not "nothing opened yet". So in that one case a notice
+   * names the years that do have campaigns and offers to show them. It is not
+   * a filter: there is nothing to choose, only this year or everything.
+   */
+  const [showOtherYears, setShowOtherYears] = useState(false);
 
   // Opens on the first tab this caller may see. null means no access.
   const [activeTab, setActiveTab] = useState(null);
@@ -363,36 +389,37 @@ export default function PledgesPage() {
     loadAll();
   }, [authLoading, loadAll]);
 
-  /** Every year the caller can actually see a campaign for, newest first. */
-  const years = useMemo(() => {
-    const set = new Set(
-      campaigns.map(c => Number(c.pledge_year)).filter(Number.isFinite)
-    );
-    return [...set].sort((a, b) => b - a);
-  }, [campaigns]);
+  /** The current year's campaigns — the only ones this page normally shows. */
+  const thisYearCampaigns = useMemo(
+    () => campaigns.filter(c => Number(c.pledge_year) === thisYear),
+    [campaigns, thisYear],
+  );
 
   /**
-   * Settle the filter once the campaigns arrive.
-   *
-   * The current year wins when it has campaigns. When it does not — the
-   * parish has opened 2027 but nothing for this year, say — it falls back to
-   * the newest year that does, because opening on a correct but empty screen
-   * reads as "the pledges are gone" rather than "wrong year selected". The
-   * chosen year is always printed next to the selector, so the fallback is
-   * never silent.
-   *
-   * Guarded on `year !== null`, so this runs once and never fights the user.
+   * Other years the register holds, newest first. Used only to name them in
+   * the notice when the current year is empty.
    */
-  useEffect(() => {
-    if (year !== null) return;
-    if (years.length === 0) return;
-    setYear(years.includes(thisYear) ? thisYear : years[0]);
-  }, [years, year, thisYear]);
+  const otherYears = useMemo(() => {
+    const set = new Set(
+      campaigns
+        .map(c => Number(c.pledge_year))
+        .filter(y => Number.isFinite(y) && y !== thisYear),
+    );
+    return [...set].sort((a, b) => b - a);
+  }, [campaigns, thisYear]);
 
-  const visibleCampaigns = useMemo(() => {
-    if (year === null || year === 'all') return campaigns;
-    return campaigns.filter(c => Number(c.pledge_year) === year);
-  }, [campaigns, year]);
+  /**
+   * ⚠ There is no effect settling a chosen year any more, and that is the
+   *   point. The old one started `year` at null, and visibleCampaigns treated
+   *   null as "every year" — so on first paint, before the effect ran, every
+   *   year's campaigns rendered and the header totalled all of them. One
+   *   frame of 2025 + 2026 + 2027 money, then a correction. Nothing here can
+   *   do that now: both sides of this ternary are already filtered.
+   */
+  const visibleCampaigns = showOtherYears ? campaigns : thisYearCampaigns;
+
+  /** True only when this year is empty and some other year is not. */
+  const nothingThisYear = thisYearCampaigns.length === 0 && otherYears.length > 0;
 
   /**
    * Header figures, for the selected year only.
@@ -455,43 +482,58 @@ export default function PledgesPage() {
 
         <h1 className="page-header-title">{t('pg_title')}</h1>
 
-        {/* ── Year filter ───────────────────────────────────────────────
-            Sits in the header rather than on a tab because it governs every
-            tab: the campaign list, the member pledges behind it, and the
-            figures above. Ref: BSS-KKKT-2026-023. */}
-        {!showSkeleton && years.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginTop: '1rem' }}>
-            <label
-              htmlFor="pledge-year"
+        {/* ── Year ──────────────────────────────────────────────────────
+            A label, not a control. It governs every tab below — the campaign
+            list, the member pledges behind it, and the figures above — and
+            the parish wants that fixed on the current year, so there is
+            nothing here to set wrong. Ref: BSS-KKKT-2026-023 / -039. */}
+        {!showSkeleton && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+            <span
               style={{
                 fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.08em',
                 textTransform: 'uppercase', color: 'rgba(255,255,255,.45)',
               }}
             >
               {t('pg_year')}
-            </label>
-            <select
-              id="pledge-year"
-              value={year === null ? 'all' : String(year)}
-              onChange={e => setYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+            </span>
+            <span
               style={{
                 background: 'rgba(255,255,255,0.08)',
                 border: '1px solid rgba(255,255,255,0.18)',
                 borderRadius: 8, padding: '0.3rem 0.6rem',
                 color: '#FBBF24', fontSize: '0.875rem', fontWeight: 700,
-                fontFamily: 'inherit', cursor: 'pointer',
               }}
             >
-              {years.map(y => (
-                <option key={y} value={String(y)} style={{ color: '#111827' }}>{y}</option>
-              ))}
-              <option value="all" style={{ color: '#111827' }}>{t('pg_all_years')}</option>
-            </select>
-            {/* Say how much of the register is in view, so a year with no
-                campaigns cannot be mistaken for an empty register. */}
+              {showOtherYears ? t('pg_all_years') : thisYear}
+            </span>
+            {/* Say how much of the register is in view, so the year's
+                campaigns cannot be mistaken for the whole register. */}
             <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,.45)' }}>
               {visibleCampaigns.length}/{campaigns.length}
             </span>
+
+            {/* The one case where the lock would leave an unexplained empty
+                screen: nothing opened for this year, but earlier years on
+                record. Name them and offer them, once. */}
+            {nothingThisYear && (
+              <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,.6)', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                {t('pg_no_year_campaigns', { year: thisYear })}
+                <button
+                  type="button"
+                  onClick={() => setShowOtherYears(v => !v)}
+                  style={{
+                    background: 'none', border: 'none', padding: 0,
+                    color: '#FBBF24', fontSize: '0.75rem', fontWeight: 700,
+                    fontFamily: 'inherit', cursor: 'pointer', textDecoration: 'underline',
+                  }}
+                >
+                  {showOtherYears
+                    ? t('pg_show_this_year_only', { year: thisYear })
+                    : t('pg_show_other_years', { years: otherYears.join(', ') })}
+                </button>
+              </span>
+            )}
           </div>
         )}
 
@@ -611,6 +653,29 @@ export default function PledgesPage() {
 }
 
 /**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ⚠ THE YEAR IS FIXED HERE, NOT ON THE SERVER (BSS-KKKT-2026-039)
+ *
+ * getCampaigns still returns every year's campaigns and this page drops the
+ * ones that are not the current year. So the figures the parish reads are
+ * current-year figures, but the response crossing the network is not — and
+ * neither is what any other caller of that endpoint sees.
+ *
+ * Two consequences worth knowing:
+ *
+ *  • The Pledges, Payments and Report tabs are narrowed only because they are
+ *    handed `visibleCampaigns`. PaymentsTab takes a pledge, not a campaign, so
+ *    a payment drilled into from elsewhere is not year-checked by this page.
+ *
+ *  • A campaign whose NAME says one year while its pledge_year says another
+ *    is filed by pledge_year, which is correct and can still surprise. There
+ *    is one in the parish database today: "JENGO 2027" carries pledge_year
+ *    2026, so it appears here among this year's campaigns.
+ *
+ * If the parish would rather the server did the narrowing, pledgeController's
+ * getCampaigns takes a year parameter already — pass it from loadAll and this
+ * file's filtering becomes belt and braces rather than the whole belt.
+ *
  * ─────────────────────────────────────────────────────────────────────────────
  * ⚠ total_pledged IS OVERSTATED, AND NOT BY THIS FILE (BSS-KKKT-2026-024)
  *

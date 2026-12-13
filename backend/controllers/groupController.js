@@ -17,18 +17,71 @@
  *
  * Access
  * ──────
- * pastor        — full CRUD on all groups
+ * super_admin   — full CRUD on all groups
  * elder         — full CRUD on all groups
  * group_leader  — read all; manage members of their own group only
  * member        — read active groups only
+ *
+ * ⚠ EVERY WRITE HERE WAS CLOSED TO THE SUPER ADMIN (BSS-KKKT-2026-032)
+ * ────────────────────────────────────────────────────────────────────
+ * The checks named 'pastor', which migration 003 renamed to 'super_admin'.
+ * The ROUTE gate survived it — authorize() maps a retired name through
+ * LEGACY_ROLES and warns — but these controller checks are plain array
+ * lookups against req.user.role, and nobody has had role 'pastor' since
+ * that migration. So:
+ *
+ *   • create / update / archive a group  → elder only; the Mchungaji refused
+ *   • add / edit / remove a member       → elder and group_leader only
+ *   • delete a group, hard-delete a row  → `role !== 'pastor'` — NOBODY,
+ *                                          the endpoints were unreachable
+ *
+ * Which is why adding a member to a group from the Add Member wizard came
+ * back 403: the route let the Super Admin through and this file turned them
+ * away. The names are now resolved through permissionKeys(), which also
+ * means a SECOND role counts (BSS-KKKT-2026-027) — the Mweka Hazina who is
+ * also a Mzee wa Kanisa manages groups as an elder, which a check against
+ * the primary users.role alone would have missed.
+ *
+ * ⚠ This repairs the rename and nothing else. It deliberately does NOT widen
+ * anyone: the same three roles can do the same three things they were meant
+ * to. Note though that config/permissions.js puts elder and group_leader at
+ * huduma:READ, while this controller lets them write — the matrix and this
+ * file disagree about who manages groups, and only the parish can say which
+ * is right. Left as found rather than silently picked.
  */
 
 const db = require('../config/db');
+const { permissionKeys, isSuperAdmin, ROLES } = require('../config/permissions');
 
-// At the top — add the missing types
-const VALID_TYPES  = ['jumuiya', 'huduma', 'kwaya', 'idara', 'kamati', 'vingine'];
-const MANAGERS     = ['pastor', 'elder'];
-const ALL_MANAGERS = ['pastor', 'elder', 'group_leader'];
+const VALID_TYPES = ['jumuiya', 'huduma', 'kwaya', 'idara', 'kamati', 'vingine'];
+
+/**
+ * Who may do what, by permission key rather than by req.user.role.
+ *
+ * permissionKeys() returns EVERY key the caller holds — their primary role
+ * and any additional ones from user_roles — so a second role counts here the
+ * way it counts everywhere else.
+ */
+const holds = (user, role) => permissionKeys(user).includes(role);
+
+/** Create, rename, archive a group. Was ['pastor', 'elder']. */
+const canManageGroups = (user) => isSuperAdmin(user) || holds(user, ROLES.ELDER);
+
+/** Add, edit and remove members. Was ['pastor', 'elder', 'group_leader'];
+ *  a group_leader is additionally confined to their own group below. */
+const canManageMembers = (user) =>
+  canManageGroups(user) || holds(user, ROLES.GROUP_LEADER);
+
+/** A group_leader is pinned to their own group; everyone else is not. */
+const isOwnGroupOnly = (user) =>
+  !canManageGroups(user) && holds(user, ROLES.GROUP_LEADER);
+
+/** Permanent deletion. Was `role !== 'pastor'`, which admitted nobody. */
+const canDeletePermanently = (user) => isSuperAdmin(user);
+
+/** Said when a write is refused, so the screen can show who to ask. */
+const DENIED_MANAGE =
+  'Only the Mchungaji, a Mzee wa Kanisa or the group leader may change group membership.';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared SELECT fragment — used in getGroups + getGroup
@@ -131,9 +184,11 @@ exports.getGroup = async (req, res, next) => {
 // ── POST /api/groups ──────────────────────────────────────────────────────────
 exports.createGroup = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can create groups.' });
+    if (!canManageGroups(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the Mchungaji or a Mzee wa Kanisa may create groups.',
+      });
     }
 
     const {
@@ -196,9 +251,11 @@ exports.createGroup = async (req, res, next) => {
 // ── PUT /api/groups/:id ───────────────────────────────────────────────────────
 exports.updateGroup = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can update groups.' });
+    if (!canManageGroups(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the Mchungaji or a Mzee wa Kanisa may update groups.',
+      });
     }
 
     const [existing] = await db.execute(
@@ -272,9 +329,11 @@ exports.updateGroup = async (req, res, next) => {
 // Convenience endpoint: archive a group (sets end_date + is_archived=1).
 exports.archiveGroup = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (!MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Only pastor or elder can archive groups.' });
+    if (!canManageGroups(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the Mchungaji or a Mzee wa Kanisa may archive groups.',
+      });
     }
 
     const [existing] = await db.execute(
@@ -319,9 +378,11 @@ exports.archiveGroup = async (req, res, next) => {
 // Hard delete. group_members cascade. Pastor only.
 exports.deleteGroup = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (role !== 'pastor') {
-      return res.status(403).json({ success: false, message: 'Only pastor can permanently delete groups.' });
+    if (!canDeletePermanently(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the Mchungaji may permanently delete a group.',
+      });
     }
 
     const [existing] = await db.execute(
@@ -419,16 +480,16 @@ exports.getGroupMembers = async (req, res, next) => {
 // Add a member to a group. Supports historical entries (year, joined_date).
 exports.addGroupMember = async (req, res, next) => {
   try {
-    const { role, id: callerId, group_id: callerGroupId } = req.user;
+    const { group_id: callerGroupId } = req.user;
 
-    if (!ALL_MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    if (!canManageMembers(req.user)) {
+      return res.status(403).json({ success: false, message: DENIED_MANAGE });
     }
 
     const groupId = parseInt(req.params.id);
 
-    // group_leader can only add to their own group
-    if (role === 'group_leader' && callerGroupId !== groupId) {
+    // A group_leader can only add to their own group.
+    if (isOwnGroupOnly(req.user) && callerGroupId !== groupId) {
       return res.status(403).json({ success: false, message: 'You can only manage your own group.' });
     }
 
@@ -510,15 +571,15 @@ exports.addGroupMember = async (req, res, next) => {
 // Edit a membership record (role, dates, notes).
 exports.updateGroupMember = async (req, res, next) => {
   try {
-    const { role, group_id: callerGroupId } = req.user;
-    if (!ALL_MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    const { group_id: callerGroupId } = req.user;
+    if (!canManageMembers(req.user)) {
+      return res.status(403).json({ success: false, message: DENIED_MANAGE });
     }
 
     const groupId      = parseInt(req.params.id);
     const membershipId = parseInt(req.params.membershipId);
 
-    if (role === 'group_leader' && callerGroupId !== groupId) {
+    if (isOwnGroupOnly(req.user) && callerGroupId !== groupId) {
       return res.status(403).json({ success: false, message: 'You can only manage your own group.' });
     }
 
@@ -571,15 +632,15 @@ exports.updateGroupMember = async (req, res, next) => {
 // Historical records are preserved.
 exports.removeGroupMember = async (req, res, next) => {
   try {
-    const { role, group_id: callerGroupId } = req.user;
-    if (!ALL_MANAGERS.includes(role)) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    const { group_id: callerGroupId } = req.user;
+    if (!canManageMembers(req.user)) {
+      return res.status(403).json({ success: false, message: DENIED_MANAGE });
     }
 
     const groupId      = parseInt(req.params.id);
     const membershipId = parseInt(req.params.membershipId);
 
-    if (role === 'group_leader' && callerGroupId !== groupId) {
+    if (isOwnGroupOnly(req.user) && callerGroupId !== groupId) {
       return res.status(403).json({ success: false, message: 'You can only manage your own group.' });
     }
 
@@ -618,9 +679,11 @@ exports.removeGroupMember = async (req, res, next) => {
 // Hard delete — only use to correct a data-entry mistake. Pastor only.
 exports.hardRemoveGroupMember = async (req, res, next) => {
   try {
-    const { role } = req.user;
-    if (role !== 'pastor') {
-      return res.status(403).json({ success: false, message: 'Only pastor can hard-delete membership records.' });
+    if (!canDeletePermanently(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the Mchungaji may permanently delete a membership record.',
+      });
     }
 
     const [existing] = await db.execute(
@@ -700,11 +763,11 @@ exports.getGroupHistory = async (req, res, next) => {
 // All groups a specific member has ever belonged to (across all years).
 exports.getMemberGroups = async (req, res, next) => {
   try {
-    const { role, id: callerId } = req.user;
+    const { id: callerId } = req.user;
     const targetId = parseInt(req.params.userId);
 
-    // Members can only see their own history; managers see all
-    if (!ALL_MANAGERS.includes(role) && callerId !== targetId) {
+    // Members can only see their own history; managers see all.
+    if (!canManageMembers(req.user) && callerId !== targetId) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -751,10 +814,10 @@ exports.getMemberGroups = async (req, res, next) => {
 //
 exports.syncMemberGroups = async (req, res, next) => {
   try {
-    const { role, id: callerId } = req.user;
+    const { id: callerId } = req.user;
     const targetId = parseInt(req.params.userId);
 
-    if (!ALL_MANAGERS.includes(role) && callerId !== targetId) {
+    if (!canManageMembers(req.user) && callerId !== targetId) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
@@ -879,3 +942,27 @@ exports.syncMemberGroups = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ⚠ THE READS ARE STILL OPEN TO EVERY SIGNED-IN MEMBER (BSS-KKKT-2026-032)
+ *
+ * getGroups, getGroup, getGroupMembers and getGroupHistory check nothing
+ * beyond authenticate. getGroupMembers returns, for every member of any
+ * group a caller cares to name:
+ *
+ *     u.full_name, u.phone, u.avatar, u.profile_photo_url,
+ *     u.role AS system_role, u.gender, u.member_status
+ *
+ * So any member with an account can read the phone number of anyone in any
+ * kwaya, jumuiya or kamati, a row at a time. That sits badly beside the rule
+ * the parish set elsewhere — an elder recording a payment is given the ahadi
+ * number and nothing else, because they are not entitled to a member's
+ * details. The group roster hands over more than that to everyone.
+ *
+ * Not changed here, because narrowing it decides things this file should not
+ * decide alone: whether a member may see their own group's roster (probably
+ * yes), whether phone numbers belong in it at all, and whether washarika
+ * field tiers should shape the columns the way memberColumns() does for
+ * /api/auth/members. Worth a decision, then one change.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
