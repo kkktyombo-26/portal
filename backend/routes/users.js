@@ -16,9 +16,16 @@ const router = require('express').Router();
 const { authenticate } = require('../middleware/auth');
 const {
   requireMemberAccess,
+  requirePermission,
   requireSuperAdmin,
   blockReadOnly,
 } = require('../middleware/permissions');
+
+// ⚠ MODULES comes from config, NOT from the middleware — middleware/
+// permissions.js does not re-export it, and destructuring it from there
+// yields undefined, which turns requirePermission(undefined, 'write') into a
+// gate that refuses everybody.
+const { MODULES } = require('../config/permissions');
 
 const {
   // Users
@@ -35,11 +42,43 @@ const {
   deleteDependant,
 } = require('../controllers/userController');
 
+const memberSms = require('../controllers/memberSmsController');
+
 router.use(authenticate);
 
 // ── Stats ────────────────────────────────────────────────────────────────────
 // Counts only, no personal data. The controller decides which tiles the
 // caller gets and whether they are parish-wide or scoped to one jumuiya.
+// ── Messaging members (BSS-KKKT-2026-046) ───────────────────────────────────
+//
+// ⚠ POST, and NOT idempotent — that is the point. Without confirm:true
+//   nothing is sent and the reply is a preview: every recipient by name, who
+//   among them has no usable number, the exact text each would receive, and
+//   the SMS parts the gateway will bill for the whole run. With confirm:true
+//   it goes, to as many as 300 people, and not one can be recalled. Never
+//   wire the two calls to the same button.
+//
+// ⚠ usajili:write — super_admin, admin:katibu, admin:tehama. The people who
+//   manage the register. Deliberately NOT the pledge gate (uwakili:delete):
+//   these are parish notices, not statements of a member's money, and the two
+//   must not borrow each other's authority.
+//
+// blockReadOnly as well, so an auditor key cannot spend the parish's SMS
+// credit even if it somehow held usajili:write.
+//
+// ⚠ Declared BEFORE '/:id' — Express matches in order, and '/sms' would
+//   otherwise be swallowed by the id route and answered as "member 'sms'".
+router.post('/sms',
+  blockReadOnly,
+  requirePermission(MODULES.USAJILI, 'write'),
+  memberSms.sendMemberSms
+);
+
+router.get('/sms',
+  requirePermission(MODULES.USAJILI, 'write'),
+  memberSms.listMemberSms
+);
+
 router.get('/stats', requireMemberAccess('read'), getStats);
 
 // ── Users ────────────────────────────────────────────────────────────────────

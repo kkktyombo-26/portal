@@ -156,6 +156,67 @@ export const userApi = {
 
   changePassword: (userId, data) =>
     api.put(`/users/${userId}/password`, data),
+
+  // ── Messaging selected members (BSS-KKKT-2026-046) ──────────────────────
+
+  /** The most people one send may reach. The server enforces it too. */
+  SMS_MAX_RECIPIENTS: 300,
+
+  /**
+   * POST /api/users/sms — usajili:write.
+   *
+   * ⚠ CALL IT TWICE, ON PURPOSE.
+   *
+   * previewMemberSms sends nothing. It returns every recipient by name, which
+   * of them have no usable number, the exact text each would receive, and the
+   * SMS parts the gateway will bill for the whole run. Show that. Only when
+   * the user accepts do you call sendMemberSms, which goes to as many as 300
+   * people and cannot be undone.
+   *
+   * Never wire the two to the same button.
+   *
+   * ⚠ WHO MAY: super_admin, admin:katibu, admin:tehama — the people who
+   * manage the register. NOT the pledge gate: these are parish notices, not
+   * statements of a member's money. Gate the button on
+   * access.can('usajili', 'write').
+   *
+   * ⚠ THE TEXT DIFFERS PER RECIPIENT. Each message is composed for its reader
+   * ({jina} becomes their first name), so a body sitting near 160 characters
+   * bills as one part for some people and two for others. `billing.parts` is
+   * the sum over every recipient's own text, not one estimate multiplied —
+   * quote that figure, not characters ÷ 160.
+   *
+   * @param {number[]} memberIds
+   * @param {Object}   [opts]
+   * @param {string}   [opts.templateId]  meeting | blank
+   * @param {Object}   [opts.fields]      the template's own inputs
+   * @param {string}   [opts.message]     the final body, when rewritten
+   */
+  previewMemberSms: (memberIds, { templateId, fields, message } = {}) =>
+    api.post('/users/sms', {
+      member_ids: memberIds,
+      ...(templateId ? { template_id: templateId } : {}),
+      ...(fields     ? { fields }                  : {}),
+      ...(message    ? { message }                 : {}),
+    }),
+
+  /**
+   * The second call. Returns per-recipient `sent` and `failed` lists plus the
+   * batch id — partial success is normal and must be shown, not rounded up to
+   * "message sent".
+   */
+  sendMemberSms: (memberIds, { templateId, fields, message }) =>
+    api.post('/users/sms', {
+      member_ids: memberIds,
+      template_id: templateId,
+      ...(fields  ? { fields }  : {}),
+      ...(message ? { message } : {}),
+      confirm: true,
+    }),
+
+  /** GET — recent sends, grouped by run, newest first. */
+  listMemberSms: ({ limit = 20 } = {}) =>
+    api.get('/users/sms', { params: { limit: Math.min(limit, 100) } }),
 };
 
 export const ministryApi = {

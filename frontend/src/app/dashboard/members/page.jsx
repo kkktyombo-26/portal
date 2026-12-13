@@ -885,8 +885,283 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
   );
 }
 
+// ─── Send-message modal (BSS-KKKT-2026-046) ───────────────────────────────────
+/**
+ * Message the members who have been ticked.
+ *
+ * ⚠ TWO CALLS, AND THEY ARE NOT THE SAME BUTTON.
+ *
+ * Opening this calls previewMemberSms, which sends nothing: it returns every
+ * recipient by name, which of them have no usable number, the exact text each
+ * would receive, and the SMS parts the gateway will bill for the whole run.
+ * Only the Send button calls sendMemberSms. This can reach three hundred
+ * people in one press and not one of those messages can be recalled, so the
+ * user sees the real list and the real cost first.
+ *
+ * ⚠ THE TEXT IS DIFFERENT FOR EVERY RECIPIENT.
+ *
+ * {jina} becomes each person's own first name, so a body sitting near 160
+ * characters bills as one part for some readers and two for others. The total
+ * shown is the server's sum over every recipient's own message, never
+ * characters ÷ 160 × people.
+ */
+function SendMessageModal({ memberIds, onClose, onSent, lang }) {
+  const [loading, setLoading] = useState(true);
+  const [error,   setError]   = useState('');
+  const [sending, setSending] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [result,  setResult]  = useState(null);
+
+  const [templateId, setTemplateId] = useState('meeting');
+  const [fields,     setFields]     = useState({});
+  const [body,       setBody]       = useState('');
+  const [touched,    setTouched]    = useState(false);   // did the sender rewrite it?
+
+  const sw = lang === 'sw';
+
+  // Ask the server what it would send. Debounced, because every keystroke in
+  // the template fields changes the body and we are not firing a request per
+  // character at a route that can also send three hundred messages.
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const r = await userApi.previewMemberSms(memberIds, {
+          templateId,
+          fields,
+          ...(touched ? { message: body } : {}),
+        });
+        if (cancelled) return;
+        setPreview(r.data ?? null);
+        if (!touched) setBody(r.data?.body ?? '');
+        setError('');
+      } catch (e) {
+        if (!cancelled) setError(e?.message ?? (sw ? 'Imeshindwa kuandaa ujumbe.' : 'Could not prepare the message.'));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    const h = setTimeout(run, loading ? 0 : 350);
+    return () => { cancelled = true; clearTimeout(h); };
+  }, [memberIds, templateId, fields, touched, body]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const tpl = preview?.templates?.find(t => t.id === templateId);
+
+  const setField = (k) => (e) => {
+    setTouched(false);                 // the template owns the text again
+    setFields(f => ({ ...f, [k]: e.target.value }));
+  };
+
+  const billing  = preview?.billing;
+  const reach    = preview?.reachable ?? [];
+  const noPhone  = preview?.unreachable ?? [];
+  const maxSeg   = preview?.limits?.max_segments ?? 4;
+  const tooLong  = (billing?.longest ?? 0) > maxSeg;
+  const canSend  = reach.length > 0 && body.trim() && !tooLong && !sending && !loading;
+
+  const handleSend = async () => {
+    setSending(true);
+    setError('');
+    try {
+      const r = await userApi.sendMemberSms(memberIds, { templateId, fields, message: body });
+      setResult(r.data ?? null);
+    } catch (e) {
+      setError(e?.message ?? (sw ? 'Ujumbe haukutumwa.' : 'The message was not sent.'));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640, maxHeight: '92vh' }}>
+
+        <div className="modal-header">
+          <div>
+            <h2 className="modal-title">{sw ? 'Tuma ujumbe' : 'Send a message'}</h2>
+            <p className="card-subtitle" style={{ marginTop: 2 }}>
+              {sw ? `Washarika ${memberIds.length} wamechaguliwa` : `${memberIds.length} members selected`}
+            </p>
+          </div>
+          <button onClick={onClose} className="btn btn-ghost btn-icon btn-sm">×</button>
+        </div>
+
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
+
+          {error && <div className="banner banner-danger"><span className="text-sm">{error}</span></div>}
+
+          {/* ── After sending: what actually happened, per person ───────── */}
+          {result ? (
+            <>
+              <div className="banner banner-success">
+                <span className="text-sm">{result.message}</span>
+              </div>
+              {result.failed?.length > 0 && (
+                <div>
+                  <p className="form-label">{sw ? 'Hawakufikiwa' : 'Did not go through'}</p>
+                  {result.failed.map(f => (
+                    <p key={f.id} className="text-xs" style={{ color: 'var(--danger)', margin: '2px 0' }}>
+                      {f.full_name} — {f.reason}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {result.unreachable?.length > 0 && (
+                <div>
+                  <p className="form-label">{sw ? 'Hawana namba' : 'No usable number'}</p>
+                  <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                    {result.unreachable.map(u => u.full_name).join(', ')}
+                  </p>
+                </div>
+              )}
+            </>
+          ) : loading ? (
+            <div className="skeleton" style={{ height: 180, borderRadius: 10 }} />
+          ) : (
+            <>
+              {/* ── Who it reaches ──────────────────────────────────────── */}
+              <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-page)', border: '1px solid var(--border-subtle)' }}>
+                <p className="text-sm" style={{ margin: 0, color: 'var(--text-primary)' }}>
+                  <strong>{reach.length}</strong> {sw ? 'watapokea ujumbe' : 'will receive it'}
+                  {noPhone.length > 0 && (
+                    <span style={{ color: 'var(--danger)' }}>
+                      {' · '}{noPhone.length} {sw ? 'hawana namba' : 'have no usable number'}
+                    </span>
+                  )}
+                </p>
+                {/* Named, not counted. Somebody who ticked forty people and
+                    reaches thirty-eight should be told which two. */}
+                {noPhone.length > 0 && (
+                  <p className="text-xs" style={{ margin: '4px 0 0', color: 'var(--text-tertiary)' }}>
+                    {noPhone.map(u => u.full_name).join(', ')}
+                  </p>
+                )}
+                {preview?.missing?.length > 0 && (
+                  <p className="text-xs" style={{ margin: '4px 0 0', color: 'var(--text-tertiary)' }}>
+                    {sw ? 'Hawakupatikana: ' : 'Not found: '}{preview.missing.join(', ')}
+                  </p>
+                )}
+              </div>
+
+              {/* ── Template ────────────────────────────────────────────── */}
+              <div className="form-group">
+                <label className="form-label">{sw ? 'Aina ya ujumbe' : 'Message'}</label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(preview?.templates ?? []).map(t => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => { setTemplateId(t.id); setTouched(false); }}
+                      className={`btn btn-sm ${templateId === t.id ? 'btn-primary' : 'btn-secondary'}`}
+                    >
+                      {sw ? t.label_sw : t.label_en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* ── The template's own fields ───────────────────────────── */}
+              {(tpl?.fields ?? []).length > 0 && (
+                <Grid2>
+                  {tpl.fields.map(f => (
+                    <FieldInput
+                      key={f.key}
+                      label={(sw ? f.label_sw : f.label_en) + (f.required ? '' : '')}
+                      value={fields[f.key] ?? ''}
+                      onChange={setField(f.key)}
+                      placeholder={f.placeholder}
+                      required={f.required}
+                    />
+                  ))}
+                </Grid2>
+              )}
+
+              {/* ── The message ─────────────────────────────────────────── */}
+              <div className="form-group">
+                <label className="form-label">{sw ? 'Kitakachotumwa' : 'What will be sent'}</label>
+                <textarea
+                  className="textarea"
+                  rows={6}
+                  style={{ minHeight: 130, fontFamily: 'inherit', lineHeight: 1.5 }}
+                  value={body}
+                  onChange={(e) => { setTouched(true); setBody(e.target.value); }}
+                />
+                <p className="form-hint" style={{ marginTop: 4 }}>
+                  {sw
+                    ? '{jina} inakuwa jina la kwanza la kila mtu.'
+                    : '{jina} becomes each person’s own first name.'}
+                </p>
+              </div>
+
+              {/* ── What it costs ───────────────────────────────────────── */}
+              {billing && (
+                <div style={{
+                  padding: '10px 12px', borderRadius: 8,
+                  background: tooLong ? 'var(--danger-bg, var(--surface-page))' : 'var(--surface-page)',
+                  border: `1px solid ${tooLong ? 'var(--danger)' : 'var(--border-subtle)'}`,
+                }}>
+                  <p className="text-sm" style={{ margin: 0, color: tooLong ? 'var(--danger)' : 'var(--text-primary)' }}>
+                    <strong>{billing.parts}</strong> {sw ? 'SMS kwa jumla' : 'SMS in total'}
+                    {' · '}{billing.longest} {sw ? 'kwa kila mtu' : 'each'}
+                    {' · '}{billing.recipients} {sw ? 'watu' : 'people'}
+                  </p>
+                  {billing.encoding === 'UCS-2' && (
+                    <p className="text-xs" style={{ margin: '4px 0 0', color: 'var(--warning)' }}>
+                      {sw ? 'Gharama imeongezeka kwa sababu ya ' : 'Costs more because of '}
+                      <strong>{(billing.nonGsm ?? []).join(' ')}</strong>
+                      {sw
+                        ? ' — herufi moja nje ya alfabeti ya GSM hupunguza kikomo kutoka 160 hadi 70.'
+                        : ' — one character outside the GSM alphabet drops the limit from 160 to 70.'}
+                    </p>
+                  )}
+                  {tooLong && (
+                    <p className="text-xs" style={{ margin: '4px 0 0', color: 'var(--danger)' }}>
+                      {sw ? `Kikomo ni SMS ${maxSeg} kwa kila mtu.` : `The limit is ${maxSeg} SMS per person.`}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* ── Exactly what one person gets ────────────────────────── */}
+              {reach[0] && (
+                <details>
+                  <summary className="text-xs" style={{ cursor: 'pointer', color: 'var(--text-tertiary)' }}>
+                    {sw ? `Jinsi ${reach[0].full_name} atakavyoupokea` : `How ${reach[0].full_name} receives it`}
+                  </summary>
+                  <pre style={{
+                    margin: '6px 0 0', padding: '8px 10px', borderRadius: 8,
+                    background: 'var(--surface-sunken)', whiteSpace: 'pre-wrap',
+                    fontFamily: 'inherit', fontSize: '0.8125rem', color: 'var(--text-secondary)',
+                  }}>{reach[0].text}</pre>
+                </details>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="modal-footer">
+          {result ? (
+            <button className="btn btn-primary" onClick={onSent}>{sw ? 'Imekamilika' : 'Done'}</button>
+          ) : (
+            <>
+              <button className="btn btn-secondary" onClick={onClose} disabled={sending}>
+                {sw ? 'Ghairi' : 'Cancel'}
+              </button>
+              <button className="btn btn-primary" onClick={handleSend} disabled={!canSend}>
+                {sending
+                  ? (sw ? 'Inatuma…' : 'Sending…')
+                  : (sw ? `Tuma kwa ${reach.length}` : `Send to ${reach.length}`)}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Member Row Card ──────────────────────────────────────────────────────────
-function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete }) {
+function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selectable, selected, onSelect }) {
   const [lightbox, setLightbox] = useState(false);
   const sc = statusColor(m.member_status);
   const canAdminister = access.can('tehama', 'manage') || access.isSuperAdmin;
@@ -900,8 +1175,21 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete }) {
         className="flex items-center justify-between"
         style={{ padding: '12px 0', gap: 12, borderBottom: '1px solid var(--border-subtle)' }}
       >
-        {/* Left: avatar + info */}
+        {/* Left: tick + avatar + info */}
         <div className="flex items-center gap-3" style={{ minWidth: 0 }}>
+          {/* Only drawn for someone who may actually send. A tick box that
+              leads nowhere invites people to select forty members and then
+              find there is no button. */}
+          {selectable && (
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={selected}
+              onChange={(e) => onSelect(m.id, e.target.checked)}
+              aria-label={`${selected ? 'Deselect' : 'Select'} ${m.full_name}`}
+              style={{ flexShrink: 0 }}
+            />
+          )}
           {m.profile_photo_url ? (
             <img
               src={m.profile_photo_url}
@@ -1034,6 +1322,19 @@ export default function MembersPage() {
   const [genderFilter,     setGenderFilter]     = useState('');
   const [occupationFilter, setOccupationFilter] = useState('');
 
+  /**
+   * Members ticked for a message. Ref: BSS-KKKT-2026-046.
+   *
+   * ⚠ Held by id, NOT by position, and deliberately NOT cleared when the
+   *   filters change. "Marked" has to mean marked: someone who ticks four
+   *   people in Jumuiya A, switches to Jumuiya B and ticks two more expects
+   *   six recipients. The selection bar always shows the count and the modal
+   *   names every single one, so an accumulated selection can never be sent
+   *   blind.
+   */
+  const [selected, setSelected]         = useState(() => new Set());
+  const [showSend, setShowSend]         = useState(false);
+
   const [toast, setToast]               = useState(null);
   const [deleteId, setDeleteId]         = useState(null);
   const [showAddMember, setShowAddMember] = useState(false);
@@ -1157,6 +1458,35 @@ export default function MembersPage() {
       
     return matchSearch && matchStatus && matchJumuiya && matchGender && matchOccupation && matchMinistry;
   });
+
+  // ── Selection ─────────────────────────────────────────────────────────────
+  // usajili:write — super_admin, admin:katibu, admin:tehama. The same grant
+  // the server puts on POST /api/users/sms, so a tick box can never lead to
+  // a button the endpoint refuses.
+  const canSend = access.can('usajili', 'write');
+
+  const toggleOne = (id, on) => setSelected(prev => {
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
+
+  const shownIds       = displayed.map(m => m.id);
+  const shownSelected  = shownIds.filter(id => selected.has(id)).length;
+  const allShownPicked = shownIds.length > 0 && shownSelected === shownIds.length;
+
+  // Acts on what is ON SCREEN, not on the register. Someone filtered to one
+  // jumuiya who presses this means that jumuiya.
+  const toggleAllShown = () => setSelected(prev => {
+    const next = new Set(prev);
+    if (allShownPicked) shownIds.forEach(id => next.delete(id));
+    else                shownIds.forEach(id => next.add(id));
+    return next;
+  });
+
+  // How many of the ticked members are not in the current view, so an
+  // accumulated selection is visible rather than a surprise in the modal.
+  const hiddenSelected = selected.size - shownSelected;
 
   // ── screen gate ───────────────────────────────────────────────────────────
   // Deferred until the grant arrives so the page cannot flash content the
@@ -1334,6 +1664,51 @@ export default function MembersPage() {
           ))}
         </div>
 
+        {/* ── Selection bar ──────────────────────────────────────────────
+            Appears only once something is ticked, so the page is unchanged
+            for everyone who is not sending. */}
+        {canSend && selected.size > 0 && (
+          <div
+            className="card"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+              padding: '10px 14px', marginBottom: 12,
+              borderColor: 'var(--navy)',
+              background: 'color-mix(in srgb, var(--navy) 5%, transparent)',
+            }}
+          >
+            <span className="text-sm font-semibold" style={{ color: 'var(--navy)' }}>
+              {selected.size} {lang === 'sw' ? 'wamechaguliwa' : 'selected'}
+            </span>
+            {hiddenSelected > 0 && (
+              <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                {hiddenSelected} {lang === 'sw'
+                  ? 'hawaonekani kwenye vichujio vya sasa'
+                  : 'not shown under the current filters'}
+              </span>
+            )}
+            {selected.size > userApi.SMS_MAX_RECIPIENTS && (
+              <span className="text-xs" style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                {lang === 'sw'
+                  ? `Kikomo ni ${userApi.SMS_MAX_RECIPIENTS} kwa mara moja.`
+                  : `One send reaches at most ${userApi.SMS_MAX_RECIPIENTS}.`}
+              </span>
+            )}
+            <div className="flex gap-2" style={{ marginLeft: 'auto' }}>
+              <button onClick={() => setSelected(new Set())} className="btn btn-ghost btn-sm">
+                {lang === 'sw' ? 'Ondoa chaguo' : 'Clear'}
+              </button>
+              <button
+                onClick={() => setShowSend(true)}
+                className="btn btn-primary btn-sm"
+                disabled={selected.size > userApi.SMS_MAX_RECIPIENTS}
+              >
+                {lang === 'sw' ? 'Tuma ujumbe' : 'Send message'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ── Member List ── */}
         <div className="card" style={{ overflow: 'hidden' }}>
           {loading ? (
@@ -1351,6 +1726,25 @@ export default function MembersPage() {
             </div>
           ) : (
             <div style={{ padding: '0 16px' }}>
+              {canSend && (
+                <label
+                  className="flex items-center gap-3"
+                  style={{ padding: '10px 0', borderBottom: '1px solid var(--border-subtle)', cursor: 'pointer' }}
+                >
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    checked={allShownPicked}
+                    onChange={toggleAllShown}
+                    style={{ flexShrink: 0 }}
+                  />
+                  <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                    {lang === 'sw'
+                      ? `Chagua wote wanaoonekana (${displayed.length})`
+                      : `Select all shown (${displayed.length})`}
+                  </span>
+                </label>
+              )}
               {displayed.map((m) => (
                 <MemberCard
                   key={m.id}
@@ -1358,6 +1752,9 @@ export default function MembersPage() {
                   user={user}
                   access={access}
                   lang={lang}
+                  selectable={canSend}
+                  selected={selected.has(m.id)}
+                  onSelect={toggleOne}
                   onEdit={() => setEditUser({ ...m })}
                   onToggle={() => handleToggle(m)}
                   onDelete={() => setDeleteId(m.id)}
@@ -1395,6 +1792,23 @@ export default function MembersPage() {
             setShowAddMember(false);
             fetchMembers();
             showToast('Member added successfully');
+          }}
+        />
+      )}
+
+      {/* Send Message Modal */}
+      {showSend && selected.size > 0 && (
+        <SendMessageModal
+          memberIds={[...selected]}
+          lang={lang}
+          onClose={() => setShowSend(false)}
+          onSent={() => {
+            setShowSend(false);
+            // Cleared only on a completed send — closing with Ghairi keeps
+            // the selection, because rebuilding forty ticks is a punishment
+            // for changing your mind.
+            setSelected(new Set());
+            showToast(lang === 'sw' ? 'Ujumbe umetumwa' : 'Message sent');
           }}
         />
       )}

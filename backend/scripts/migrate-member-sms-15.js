@@ -39,6 +39,9 @@
  * empty. Deploying this sends nothing and changes nobody's access.
  */
 
+const path = require('path');
+const fs   = require('fs');
+
 // ─── Finding the backend, from wherever this script has been put ─────────────
 //
 // ⚠ DO NOT go back to counting directories. This script has now been run from
@@ -104,6 +107,33 @@ if (envResult.error) {
 }
 
 const pool = require(dbHit.found);
+
+/** Printed before connecting, so a credentials error is traceable at a glance. */
+function reportPaths() {
+  console.log(`   .env     ${envPath}`);
+  console.log(`   config   ${dbHit.found}`);
+  const hasCreds = ['DB_PASSWORD', 'MYSQL_PASSWORD', 'DATABASE_URL', 'DB_PASS']
+    .some(k => process.env[k] !== undefined && process.env[k] !== '');
+  if (!hasCreds) {
+    console.log('   \u26a0  that .env sets no database password. If the next line is');
+    console.log('      "Access denied ... (using password: NO)", this is why.');
+  }
+  console.log('');
+}
+/** Says what an access-denied actually means, rather than leaving it as MySQL put it. */
+function explainDbError(err) {
+  if (err && (err.code === 'ER_TABLE_WITHOUT_PK' || err.errno === 3750)) {
+    console.error('\n    This server has sql_require_primary_key switched on, so a table');
+    console.error('    created from a SELECT is refused. The backups are made with');
+    console.error('    CREATE TABLE ... LIKE, which carries the key over — if you are');
+    console.error('    seeing this, some table in the chain has no primary key of its own.');
+  }
+  if (err && err.code === 'ER_ACCESS_DENIED_ERROR') {
+    console.error(`\n    The credentials came from ${envPath}`);
+    console.error('    "(using password: NO)" means none reached MySQL — check that file');
+    console.error('    has DB_USER and DB_PASSWORD, and that it is the one named above.');
+  }
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 async function run(label, sql, params = []) {
