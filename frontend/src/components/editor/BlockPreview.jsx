@@ -1075,10 +1075,20 @@ const RENDERERS = {
  *     folder, max, full }
  *   Without it this is the read-only preview it has always been.
  */
-export default function BlockPreview({ blockKey, rows = [], map = {}, lang = 'en', edit = null }) {
+export default function BlockPreview({
+  blockKey, rows = [], map = {}, lang = 'en', edit = null, onCopyLang = null,
+}) {
   // The preview has its own language switch. Read-only it chooses which
   // language you are checking; editing, it chooses which one you are writing.
   const [previewLang, setPreviewLang] = useState(lang);
+
+  /**
+   * The editor's Live tab needs to know which copy is being written, so it can
+   * open the public page in that language rather than whichever one the
+   * dashboard happens to be in. Reported rather than lifted: this component
+   * still works on its own with no callback at all.
+   */
+  useEffect(() => { onCopyLang?.(previewLang); }, [previewLang, onCopyLang]);
   const isMap = blockKey === 'translations_en' || blockKey === 'translations_sw';
   const on = Boolean(edit?.on);
 

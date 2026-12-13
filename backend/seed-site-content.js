@@ -130,9 +130,23 @@ const { BLOCK_KEYS, cleanBlock } = require(path.join(BACKEND, 'config', 'siteBlo
 
 // ── Block definitions ────────────────────────────────────────────────────────
 //
-// These mirror the defaults in app/page.jsx. Keep them in step: the page uses
-// its own copy only while a block is empty, so a difference here is a
-// difference a visitor sees the moment this runs.
+// ⚠ THIS IS THE CONTENT NOW, NOT A MIRROR OF IT (BSS-KKKT-2026-055).
+//
+// These used to mirror defaults in app/page.jsx, which the page fell back to
+// while a block was empty. Those defaults have been deleted: the page draws
+// only what site_content holds, and a block with no row is a section the
+// public site does not render.
+//
+// So this file is not a copy of anything — on a fresh parish it IS the
+// homepage, and running it is a step of setting the site up rather than a
+// convenience. Editing a value here changes nothing already in the database;
+// the content editor does that.
+//
+// The label blocks are the one exception: translations_en and translations_sw
+// OVERLAY the T table in app/page.jsx rather than replacing it, and eight of
+// T's keys are deliberately not seeded. smoke/seedcontent.js diffs the shared
+// ones, because a label this file gets wrong is one the page would otherwise
+// have supplied correctly.
 //
 // ⚠ THREE HAD ALREADY DRIFTED (BSS-KKKT-2026-054). The rule above was
 //   written and then not kept, which is why smoke/seedcontent.js now diffs

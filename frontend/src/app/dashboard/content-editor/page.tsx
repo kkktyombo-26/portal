@@ -237,6 +237,7 @@ function BlockEditor({
   const [saving, setSaving]   = useState(false);
   const [dirty, setDirty]     = useState(false);
   const [view, setView]       = useState<'edit' | 'live'>('edit');
+  const [copyLang, setCopy]   = useState<string>(lang);
   const { toast, showToast }  = useToast();
 
   useEffect(() => {
@@ -334,6 +335,65 @@ function BlockEditor({
     return () => window.removeEventListener('keydown', onKey);
   }, [dirty, saving]);
 
+  /**
+   * The URL the Live tab frames.
+   *
+   * ⚠ ?lang=, NOT localStorage (BSS-KKKT-2026-055).
+   *
+   * The frame is same-origin, so it shares localStorage with the dashboard —
+   * and 'church_lang' is the SAME key hooks/useAuth.jsx reads and writes. So
+   * writing it here to steer the frame would silently change the dashboard's
+   * own language on its next load. app/page.jsx takes ?lang= as a read-only
+   * override instead, so steering the frame leaves everything else alone.
+   *
+   * The query has to come before the fragment, so the anchor is split rather
+   * than concatenated — '/#home' becomes '/?lang=sw#home', not '/#home?lang=sw'
+   * which is a fragment containing a question mark and does nothing.
+   */
+  const liveSrc = (() => {
+    const [path, hash] = String(block.anchor || '/').split('#');
+    const q = `${path || '/'}${(path || '/').includes('?') ? '&' : '?'}lang=${copyLang}`;
+    return hash ? `${q}#${hash}` : q;
+  })();
+
+  /**
+   * Put the frame on the section this block belongs to.
+   *
+   * ⚠ A hash in the src is not enough. The landing page renders its sections
+   *   only after /api/site-content answers, so at the moment the frame fires
+   *   `load` the element the hash names usually does not exist yet — and the
+   *   hero is minHeight:100svh, which fills the frame, so what you get is the
+   *   banner whichever block you are editing.
+   *
+   *   Same-origin, so this can wait for the element and scroll to it. Bounded
+   *   at ~3s: if the section never appears the frame simply stays at the top,
+   *   which is what it did before.
+   */
+  const scrollFrameToSection = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
+    const id = String(block.anchor || '').split('#')[1];
+    if (!id) return;
+    const frame = e.currentTarget;
+    let tries = 0;
+    const find = () => {
+      tries += 1;
+      try {
+        const doc = frame.contentDocument;
+        const el  = doc?.getElementById(id);
+        if (el) {
+          // scrollIntoView rather than setting location.hash: it does not add
+          // a history entry inside the frame and does not fight the page's
+          // own scroll-margin-top.
+          el.scrollIntoView({ block: 'start' });
+          return;
+        }
+      } catch {
+        return;   // cross-origin for some reason — leave it at the top
+      }
+      if (tries < 20) setTimeout(find, 150);
+    };
+    setTimeout(find, 150);
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
@@ -385,6 +445,7 @@ function BlockEditor({
             map={map}
             lang={lang}
             edit={edit}
+            onCopyLang={setCopy}
           />
         ) : (
           /* The real public page, which reads these same blocks from the
@@ -398,21 +459,36 @@ function BlockEditor({
               </div>
             )}
             <iframe
-              src={block.anchor}
+              // ⚠ Keyed on the language so switching EN/SW reloads the frame
+              //   rather than leaving the previous one up.
+              key={`${liveSrc}`}
+              src={liveSrc}
               title={tx(lang, 'The public page', 'Ukurasa wa umma')}
+              onLoad={scrollFrameToSection}
               style={{
                 width: '100%', height: '68vh', minHeight: 420, background: '#fff',
                 border: '1px solid var(--border-default)', borderRadius: 12,
               }}
             />
-            <a
-              href={block.anchor}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-ghost btn-sm self-start"
-            >
-              {tx(lang, 'Open in a new tab', 'Fungua kwenye kichupo kipya')}
-            </a>
+            <div className="flex items-center justify-between gap-3">
+              <a
+                href={liveSrc}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-ghost btn-sm self-start"
+              >
+                {tx(lang, 'Open in a new tab', 'Fungua kwenye kichupo kipya')}
+              </a>
+              {/* ⚠ The frame measures its OWN width, so below 768px the public
+                  page renders its phone layout. On a narrow laptop that is
+                  what you are looking at, and it is not what a desktop
+                  visitor sees — so it says so rather than misleading. */}
+              <span className="text-[11px] text-[var(--text-tertiary)]">
+                {tx(lang,
+                  'Shown at this panel\u2019s width, signed in as you.',
+                  'Inaonyeshwa kwa upana wa paneli hii, umeingia kama wewe.')}
+              </span>
+            </div>
           </div>
         )}
       </div>

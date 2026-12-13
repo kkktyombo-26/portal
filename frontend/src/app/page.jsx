@@ -76,56 +76,33 @@ const T = {
   },
 };
 
-// ── Hardcoded defaults ────────────────────────────────────────────────────────
-const DEFAULT_SCHEDULE = [
-  { dayKey: 'sunday',    time: '7:00 AM',  serviceEn: 'Early Morning Service',     serviceSw: 'Ibada ya Asubuhi',         highlight: true  },
-  { dayKey: 'sunday',    time: '10:00 AM', serviceEn: 'Main Sunday Worship',        serviceSw: 'Ibada Kuu ya Jumapili',    highlight: true  },
-  { dayKey: 'sunday',    time: '3:00 PM',  serviceEn: 'Youth & Children Service',   serviceSw: 'Ibada ya Vijana & Watoto', highlight: false },
-  { dayKey: 'wednesday', time: '5:30 PM',  serviceEn: 'Midweek Bible Study',        serviceSw: 'Mafunzo ya Biblia',        highlight: false },
-  { dayKey: 'friday',    time: '6:00 PM',  serviceEn: 'Friday Prayer Night',        serviceSw: 'Usiku wa Sala',            highlight: true  },
-  { dayKey: 'saturday',  time: '9:00 AM',  serviceEn: 'Choir & Ministry Rehearsal', serviceSw: 'Mazoezi ya Kwaya',         highlight: false },
-];
-
-const DEFAULT_PASTOR_HOURS = [
-  { dayKey: 'monday',    timeEn: '9:00 AM – 12:00 PM',  timeSw: '9:00 – 12:00 Asubuhi'  },
-  { dayKey: 'tuesday',   timeEn: '2:00 PM – 5:00 PM',   timeSw: '2:00 – 5:00 Mchana'    },
-  { dayKey: 'wednesday', timeEn: '9:00 AM – 11:00 AM',  timeSw: '9:00 – 11:00 Asubuhi'  },
-  { dayKey: 'thursday',  timeEn: '2:00 PM – 5:00 PM',   timeSw: '2:00 – 5:00 Mchana'    },
-  { dayKey: 'friday',    timeEn: '10:00 AM – 12:00 PM', timeSw: '10:00 – 12:00 Asubuhi' },
-];
-
-const DEFAULT_GALLERY_SLIDES = [
-  { url: '/sunday.jpeg',    captionEn: 'Sunday Worship',         captionSw: 'Ibada ya Jumapili' },
-  { url: '/community.jpeg', captionEn: 'Community & Fellowship', captionSw: 'Ushirika & Umoja' },
-  { url: '/kwaya.jpeg',     captionEn: 'Choir Ministration',     captionSw: 'Huduma ya Kwaya' },
-  { url: '/worship2.jpeg',  captionEn: 'Prayer & Intercession',  captionSw: 'Sala na Uombezi' },
-  { url: '/vijana.jpeg',    captionEn: 'Youth Ministry',         captionSw: 'Huduma ya Vijana' },
-  { url: '/special.jpeg',   captionEn: 'Special Events',         captionSw: 'Matukio Maalum' },
-];
-
-const DEFAULT_STAFF = [
-  {
-    photo: '/pastor.jpeg', altEn: 'Pastor', altSw: 'Mchungaji',
-    name: null,
-    roleEn: 'Senior Pastor', roleSw: 'Mchungaji Mkuu',
-    badgeEn: 'Our Shepherd', badgeSw: 'Kiongozi Wetu',
-    featured: true,
-  },
-  {
-    photo: '/evangelist.jpeg', altEn: 'Evangelist', altSw: 'Mwinjilisti',
-    nameEn: 'Evangelist Amos Mntwambwe', nameSw: 'Mwinjilisti Amos Mntwambwe',
-    roleEn: 'Evangelist', roleSw: 'Mwinjilisti',
-    badgeEn: 'The Word', badgeSw: 'Neno',
-    featured: false,
-  },
-  {
-    photo: '/parish.jpeg', altEn: 'Parish Worker', altSw: 'Parish Worker',
-    nameEn: 'P/W Hilda Chuma', nameSw: 'P/W Hilda Chuma',
-    roleEn: 'Parish Worker', roleSw: 'Parish Worker',
-    badgeEn: 'Community', badgeSw: 'Jamii',
-    featured: false,
-  },
-];
+// ── No hardcoded content (BSS-KKKT-2026-055) ─────────────────────────────────
+//
+// DEFAULT_SCHEDULE, DEFAULT_PASTOR_HOURS, DEFAULT_GALLERY_SLIDES, DEFAULT_STAFF
+// and the four hero slides buildHeroSlides() used to fall back to all lived
+// here. They are gone: site_content is the only source of content now.
+//
+// WHY. They were a second copy of the parish's own content, and the two drifted
+// exactly as a second copy does — the seed had lost a sentence from the
+// pastor's bio in both languages and said "mwanachama" where this file said
+// "msharika" (BSS-KKKT-2026-054). Worse, the duplication was invisible: a block
+// that failed to load looked identical to a block that was simply unedited,
+// because both showed the words below.
+//
+// ⚠ WHAT THIS COSTS. An empty block now renders NOTHING, and its section is
+//   not drawn at all. Before the seed has run, the homepage is a bare banner.
+//   That is the intended trade: a blank section is a visible, fixable problem,
+//   where silently-correct-looking stale content is not.
+//
+//   So run `node backend/seed-site-content.js` on a fresh install. The seed
+//   carries what used to be here.
+//
+// ⚠ The LABELS in T above are NOT content and have NOT been removed. Eight of
+//   them — nav_services, nav_schedule, nav_location, login, go_portal,
+//   hero_title, map_address and days — are deliberately not seeded at all, and
+//   t.days[dayKey] is dereferenced by both the schedule and the office hours,
+//   so dropping T would print "undefined" down the page. The translation
+//   blocks OVERLAY T; they do not replace it.
 
 // ── Hero slides builder ────────────────────────────────────────────────────────
 /** Pick the language, falling back to the other rather than printing nothing. */
@@ -161,72 +138,24 @@ const buildHeroSlides = (lang, countdown, dbSlides) => {
   // kept its En/Sw pair. The stored shape now matches the rest.
   //
   // s.tag and s.sub are still read, so rows written before this keep
-  // rendering. titleLines is bilingual too: two of the slides built into
-  // this file differ by language (WATCH US / ONLINE against TAZAMA /
-  // MTANDAONI), and a single list would have shown English on the Swahili
-  // site.
-  if (dbSlides && Array.isArray(dbSlides) && dbSlides.length > 0) {
-    return dbSlides.map((s, i) => ({
-      id:         s.id || `slide-${i + 1}`,
-      bg:         s.bg,
-      tag:        pickLang(lang, s.tagEn ?? s.tag, s.tagSw),
-      titleLines: pickLines(lang, s.titleLines, s.titleLinesSw),
-      sub:        pickLang(lang, s.subEn ?? s.sub, s.subSw),
-      cta:        pickCta(lang, s.cta),
-      ctaAlt:     pickCta(lang, s.ctaAlt),
-      isEaster:   Boolean(s.isEaster),
-      isDigital:  Boolean(s.isDigital),
-      ...(s.isEaster ? { countdown } : {}),
-    }));
-  }
-  return [
-    {
-      id: 'welcome',
-      bg: '/worship1.jpeg',
-      tag: 'Kanisa La Kiinjili La Kilutheri',
-      titleLines: ['KKKT DMP', 'YOMBO'],
-      sub: lang === 'sw'
-        ? 'Jumuia ya imani, upendo, na ibada huko Dar es Salaam.'
-        : 'A community of faith, love, and worship in Dar es Salaam.',
-      cta:    { label: lang === 'sw' ? 'Jiunge Nasi' : 'Join Our Community', href: '/auth/register' },
-      ctaAlt: { label: lang === 'sw' ? 'Ingia'       : 'Sign In',            href: '/auth/login' },
-    },
-    {
-      id: 'easter',
-      bg: '/pasaka.jpeg',
-      tag: lang === 'sw' ? 'Matukio Maalum' : 'Special Event',
-      titleLines: ['MAVUNO', '2026'],
-      sub: lang === 'sw'
-        ? 'Maadimisho ya Sikukuu ya MAVUNO 2026. Karibuni umtolee BWANA kwa moyo wa shukrani.'
-        : 'Celebrating the MAVUNO Festival. Join us for our special MAVUNO services.',
-      countdown,
-      cta: { label: lang === 'sw' ? 'Angalia Ratiba' : 'View Schedule', href: '#schedule' },
-      isEaster: true,
-    },
-    {
-      id: 'youtube',
-      bg: '/youtube.jpeg',
-      tag: lang === 'sw' ? 'Mpya! Chaneli ya YouTube' : 'New! YouTube Channel',
-      titleLines: lang === 'sw' ? ['TAZAMA', 'MTANDAONI'] : ['WATCH US', 'ONLINE'],
-      sub: lang === 'sw'
-        ? 'Tumefungua chaneli yetu ya YouTube! Tazama mahubiri na ibada zetu wakati wowote.'
-        : "We've launched our YouTube channel! Watch our sermons and worship sessions anytime, anywhere.",
-      cta:    { label: lang === 'sw' ? 'Jiunge YouTube'  : 'Subscribe on YouTube', href: 'https://www.youtube.com/@KKKTDMPYOMBO', external: true },
-      ctaAlt: { label: lang === 'sw' ? 'Fuata Instagram' : 'Follow on Instagram',  href: 'https://www.instagram.com/kkktyombo/',  external: true },
-      isDigital: true,
-    },
-    {
-      id: 'community',
-      bg: '/community.jpeg',
-      tag: lang === 'sw' ? 'Ushirika' : 'Community',
-      titleLines: lang === 'sw' ? ['JIUNGE', 'NASI'] : ['BE PART', 'OF US'],
-      sub: lang === 'sw'
-        ? 'Jiandikishe kwenye mfumo wetu wa kidijitali na upate matangazo, ratiba, na rasilimali maalum.'
-        : 'Register on our digital portal to access announcements, schedules, and exclusive resources.',
-      cta:    { label: lang === 'sw' ? 'Jiandikishe Sasa' : 'Register Now', href: '/auth/register' },
-      ctaAlt: { label: lang === 'sw' ? 'Jifunze Zaidi'    : 'Learn More',   href: '#carousel' },
-    },
-  ];
+  // rendering. titleLines is bilingual too.
+  //
+  // ⚠ AND THERE IS NO LONGER A FALLBACK LIST (BSS-KKKT-2026-055). It returned
+  //   four slides written into this file; an empty block now returns an empty
+  //   array and the hero draws a bare band. See the note above.
+  if (!Array.isArray(dbSlides)) return [];
+  return dbSlides.map((s, i) => ({
+    id:         s.id || `slide-${i + 1}`,
+    bg:         s.bg,
+    tag:        pickLang(lang, s.tagEn ?? s.tag, s.tagSw),
+    titleLines: pickLines(lang, s.titleLines, s.titleLinesSw),
+    sub:        pickLang(lang, s.subEn ?? s.sub, s.subSw),
+    cta:        pickCta(lang, s.cta),
+    ctaAlt:     pickCta(lang, s.ctaAlt),
+    isEaster:   Boolean(s.isEaster),
+    isDigital:  Boolean(s.isDigital),
+    ...(s.isEaster ? { countdown } : {}),
+  }));
 };
 
 // ── SVG atoms (using CSS vars) ────────────────────────────────────────────────
@@ -327,14 +256,42 @@ function useYouTubeVideos() {
   return { videos, loading, error };
 }
 
+/**
+ * The page's content.
+ *
+ * ⚠ IT SAYS SO WHEN IT FAILS (BSS-KKKT-2026-055).
+ *
+ * This used to end in `.catch(() => {})`. While the file carried its own
+ * defaults that was survivable — a failed request looked like an unedited
+ * site. With the defaults gone it looks like a blank one, and three quite
+ * different problems were indistinguishable and all silent:
+ *
+ *   • the site_content table has never been created (run the seed)
+ *   • the API is down or the wrong NEXT_PUBLIC_API_URL is baked in
+ *   • the parish genuinely has not written anything yet
+ *
+ * So the first two now say which they are, in the console, where whoever is
+ * looking at an empty homepage will look second.
+ */
 function useSiteContent() {
-  const [db, setDb] = useState({});
+  const [db, setDb]         = useState({});
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(null);
   useEffect(() => {
     siteContentApi.getAll()
       .then(res => { if (res.data?.success) setDb(res.data.data ?? {}); })
-      .catch(() => {});
+      .catch(err => {
+        setFailed(err?.message || 'unknown error');
+        // eslint-disable-next-line no-console
+        console.warn(
+          '[KKKT] Could not load /api/site-content, so the page has no content ' +
+          'to show. Check the API is up and that site_content exists ' +
+          '(node backend/seed-site-content.js). Reason:', err?.message ?? err,
+        );
+      })
+      .finally(() => setLoaded(true));
   }, []);
-  return db;
+  return { db, loaded, failed };
 }
 
 // ── YouTube helpers ───────────────────────────────────────────────────────────
@@ -505,6 +462,9 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
 
   const resetAuto = useCallback(() => {
     if (autoRef.current) clearInterval(autoRef.current);
+    // ⚠ Guard the modulo. With no slides `(a + 1) % 0` is NaN, and a NaN index
+    //   makes every read off the slide undefined.
+    if (slides.length < 2) return;
     autoRef.current = setInterval(() => {
       setActive(a => (a + 1) % slides.length);
       setAnimKey(k => k + 1);
@@ -526,6 +486,40 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
     if (Math.abs(x - drag) > 40) goTo(active + (x < drag ? 1 : -1));
     setDrag(null);
   };
+
+  /**
+   * ⚠ NOTHING TO SHOW (BSS-KKKT-2026-055).
+   *
+   * With the hardcoded slides gone, an empty hero_slides block means an empty
+   * carousel — and `slides[active].titleLines.map` would take the whole page
+   * down with it.
+   *
+   * It draws a bare band rather than nothing at all, because .topbar sits over
+   * the hero: with no band the nav lands on top of the gallery. No invented
+   * words — the band is structure, and the emptiness is the signal that the
+   * block needs filling.
+   *
+   * Every hook above this line runs first, which is why the return is here and
+   * not beside buildHeroSlides.
+   */
+  if (slides.length === 0) {
+    return (
+      <section
+        id="home"
+        className="hero bg-grid-inv"
+        style={{
+          minHeight: '46svh',
+          background: 'var(--navy-dark)',
+          position: 'relative',
+        }}
+      >
+        <div style={{
+          position: 'absolute', left: 0, top: 0, bottom: 0, width: 4,
+          background: 'linear-gradient(to bottom, var(--gold), var(--gold-dark))',
+        }}/>
+      </section>
+    );
+  }
 
   const s = slides[active];
 
@@ -712,6 +706,9 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
 
 // ── Gallery Carousel ──────────────────────────────────────────────────────────
 function GalleryCarousel({ lang, slides }) {
+  // ⚠ The caption reads slides[active] with no guard, so an empty list threw.
+  //   The section is not drawn at all when the block is empty (see the page
+  //   body), and this is the second line of defence.
   const [active, setActive] = useState(0);
   const [drag,   setDrag]   = useState(null);
   const autoRef = useRef(null);
@@ -719,6 +716,7 @@ function GalleryCarousel({ lang, slides }) {
 
   const resetAuto = useCallback(() => {
     if (autoRef.current) clearInterval(autoRef.current);
+    if (slides.length < 2) return;
     autoRef.current = setInterval(() => setActive(a => (a + 1) % slides.length), 5000);
   }, [slides.length]);
 
@@ -736,6 +734,9 @@ function GalleryCarousel({ lang, slides }) {
     if (Math.abs(x - drag) > 40) goTo(active + (x < drag ? 1 : -1));
     setDrag(null);
   };
+
+  if (slides.length === 0) return null;
+  const shown = slides[Math.min(active, slides.length - 1)];
 
   return (
     <div
@@ -764,7 +765,7 @@ function GalleryCarousel({ lang, slides }) {
             {active + 1} / {slides.length}
           </p>
           <p className="font-display" style={{ color: '#fff', fontSize: isMob ? '1rem' : 'clamp(1.1rem,3vw,1.5rem)', fontWeight: 800, lineHeight: 1.25, textShadow: '0 2px 8px rgba(0,0,0,0.4)' }}>
-            {lang === 'sw' ? slides[active].captionSw : slides[active].captionEn}
+            {lang === 'sw' ? shown.captionSw : shown.captionEn}
           </p>
         </div>
 
@@ -908,31 +909,54 @@ export default function LandingPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const isMob = useIsMobile();
   const { videos, loading: ytLoading, error: ytError } = useYouTubeVideos();
-  const db = useSiteContent();
+  const { db } = useSiteContent();
 
   // Merge translations
   const tBase = T[lang];
   const tDB   = db[lang === 'en' ? 'translations_en' : 'translations_sw'] ?? {};
   const t     = { ...tBase, ...tDB };
 
-  // Live data arrays
-  const schedule      = (db.schedule       && db.schedule.length)       ? db.schedule      : DEFAULT_SCHEDULE;
-  const pastorHours   = (db.pastor_hours   && db.pastor_hours.length)   ? db.pastor_hours  : DEFAULT_PASTOR_HOURS;
-  const gallerySlides = (db.gallery_slides && db.gallery_slides.length) ? db.gallery_slides : DEFAULT_GALLERY_SLIDES;
-  const dbHeroSlides  = db.hero_slides ?? null;
+  // Live data. Every one of these is whatever site_content holds and nothing
+  // else; a section whose list is empty is not drawn (BSS-KKKT-2026-055).
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const schedule      = arr(db.schedule);
+  const pastorHours   = arr(db.pastor_hours);
+  const gallerySlides = arr(db.gallery_slides);
+  const dbHeroSlides  = arr(db.hero_slides);
 
-  const staffCards = (() => {
-    if (db.staff && db.staff.length) return db.staff;
-    return DEFAULT_STAFF.map((m, i) => {
-      if (i === 0) return { ...m, name: t.pastor_name };
-      return { ...m, name: lang === 'sw' ? m.nameSw : m.nameEn };
-    });
-  })();
+  // ⚠ The pastor's card used to have t.pastor_name injected into it here,
+  //   because DEFAULT_STAFF carried `name: null` for row 0. With the defaults
+  //   gone the name comes from the row's own nameEn/nameSw like everybody
+  //   else's — which is also why the editor's Leadership block must have a
+  //   name typed into it.
+  const staffCards = arr(db.staff);
 
   useEffect(() => {
     setAuthed(isAuthenticated());
-    const saved = localStorage.getItem('church_lang');
-    if (saved === 'en' || saved === 'sw') setLang(saved);
+
+    /**
+     * ⚠ ?lang= WINS, AND IS NOT SAVED (BSS-KKKT-2026-055).
+     *
+     * The content editor frames this page to show what a block looks like
+     * live, and needs it in the language being edited. It cannot steer that
+     * through localStorage: the frame is same-origin, so 'church_lang' is the
+     * very key hooks/useAuth.jsx reads — writing it would change the
+     * dashboard's own language behind the user's back.
+     *
+     * So the query parameter is honoured and deliberately NOT written back.
+     * Clicking the EN/SW buttons still saves, because that is a person
+     * choosing.
+     */
+    // ⚠ if/else, not an early return: everything below this — including the
+    //   scroll listener that gives the nav its background — has to run either
+    //   way. A `return` here left /?lang=sw with a permanently transparent nav.
+    const asked = new URLSearchParams(window.location.search).get('lang');
+    if (asked === 'en' || asked === 'sw') {
+      setLang(asked);
+    } else {
+      const saved = localStorage.getItem('church_lang');
+      if (saved === 'en' || saved === 'sw') setLang(saved);
+    }
     const onScroll = () => setNavSolid(window.scrollY > 60);
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -1072,6 +1096,10 @@ export default function LandingPage() {
       <HeroCarousel lang={lang} isMob={isMob} dbSlides={dbHeroSlides}/>
 
       {/* ══ GALLERY ══════════════════════════════════════════════════════════ */}
+      {/* ⚠ Not drawn when the block is empty (BSS-KKKT-2026-055): a heading
+          over an empty frame reads as a broken page, where an absent section
+          reads as one the parish has not filled in yet. */}
+      {gallerySlides.length > 0 && (
       <section id="carousel" style={{ background: 'var(--surface-page)', padding: sectionPad }}>
         <div
           ref={carRef}
@@ -1088,8 +1116,13 @@ export default function LandingPage() {
           <GalleryCarousel lang={lang} slides={gallerySlides}/>
         </div>
       </section>
+      )}
 
       {/* ══ STAFF / LEADERSHIP ═══════════════════════════════════════════════ */}
+      {/* Holds three things: the cards (staff), the bio (a translation key)
+          and the office hours (pastor_hours). Drawn while either block has
+          rows; the bio alone is not a section. */}
+      {(staffCards.length > 0 || pastorHours.length > 0) && (
       <section id="pastor" style={{ background: 'var(--surface-card)', padding: sectionPad }}>
         <div
           ref={pastRef}
@@ -1102,6 +1135,7 @@ export default function LandingPage() {
           <SectionHeader title={t.pastor_title} body={lang === 'sw' ? 'Viongozi wetu wa kiroho walioteuliwa kutumika.' : 'Our dedicated spiritual leaders called to serve.'} center/>
 
           {/* Staff cards grid */}
+          {staffCards.length > 0 && (
           <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(3,1fr)', gap: isMob ? 24 : 28, marginBottom: isMob ? 32 : 52 }}>
             {staffCards.map((member, idx) => (
               <div
@@ -1154,6 +1188,7 @@ export default function LandingPage() {
               </div>
             ))}
           </div>
+          )}
 
           {/* Bio + Office Hours */}
           <div
@@ -1174,6 +1209,7 @@ export default function LandingPage() {
             </div>
 
             {/* Office hours card */}
+            {pastorHours.length > 0 && (
             <div>
               <div className="card" style={{ overflow: 'hidden', boxShadow: 'none', border: '1px solid var(--border-default)' }}>
                 <div className="card-header" style={{ background: 'var(--navy)', padding: '14px 20px' }}>
@@ -1211,6 +1247,7 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
+            )}
           </div>
 
           {/* Social links */}
@@ -1232,8 +1269,10 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      )}
 
       {/* ══ SCHEDULE ═════════════════════════════════════════════════════════ */}
+      {schedule.length > 0 && (
       <section id="schedule" style={{ background: 'var(--surface-page)', padding: sectionPad }}>
         <div
           ref={schRef}
@@ -1296,6 +1335,7 @@ export default function LandingPage() {
           </p>
         </div>
       </section>
+      )}
 
       {/* ══ YOUTUBE ══════════════════════════════════════════════════════════ */}
       <section id="youtube" style={{ background: 'var(--surface-card)', padding: sectionPad }}>
