@@ -16,29 +16,28 @@ import {
 // ─────────────────────────────────────────────────────────────
 // ICONS
 // ─────────────────────────────────────────────────────────────
-const IconCalendar   = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M2 8h16M6 2v4M14 2v4" strokeLinecap="round"/></svg>;
-const IconClock      = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M10 6v4l2.5 2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconMapPin     = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 2a6 6 0 0 1 6 6c0 4-6 10-6 10S4 12 4 8a6 6 0 0 1 6-6z"/><circle cx="10" cy="8" r="2"/></svg>;
-const IconUsers      = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="7" cy="6" r="3"/><path d="M1 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/><circle cx="14" cy="6" r="3"/><path d="M19 17c0-3.314-2.686-6-6-6" strokeLinecap="round"/></svg>;
-const IconCheckCircle= ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M6.5 10l2.5 2.5 4.5-4.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconAlertCircle= ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M10 6v4M10 14h.01" strokeLinecap="round"/></svg>;
-const IconPlus       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2}><path d="M10 4v12M4 10h12" strokeLinecap="round"/></svg>;
-const IconX          = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.75}><path d="M5 5l10 10M15 5L5 15" strokeLinecap="round"/></svg>;
-const IconEdit       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M14.5 3.5a2.121 2.121 0 0 1 3 3L6 18H3v-3L14.5 3.5z" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconTrash      = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M3 6h14M8 6V4h4v2M6 6l1 11h6l1-11" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconFileText   = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M4 2h8l4 4v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1"/><path d="M12 2v4h4M7 9h6M7 12h6M7 15h4" strokeLinecap="round"/></svg>;
-const IconUpload     = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 13V4M6 7l4-4 4 4" strokeLinecap="round" strokeLinejoin="round"/><path d="M3 14v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2" strokeLinecap="round"/></svg>;
-const IconDownload   = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 4v9M6 10l4 4 4-4" strokeLinecap="round" strokeLinejoin="round"/><path d="M3 14v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2" strokeLinecap="round"/></svg>;
-const IconChevronLeft= ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M12.5 4.5l-5 5.5 5 5.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const IconChurch     = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 2v4M8 4h4" strokeLinecap="round"/><path d="M4 18V9l6-4 6 4v9"/><rect x="8" y="13" width="4" height="5"/></svg>;
-const IconSearch     = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="8.5" cy="8.5" r="5.5"/><path d="M14.5 14.5l3 3" strokeLinecap="round"/></svg>;
-const IconSave       = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M4 2h9l4 4v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M7 2v5h6V2M7 13h6" strokeLinecap="round"/></svg>;
-const IconUserCheck  = ({ className = '' }) => <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="8" cy="6" r="3"/><path d="M2 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/><path d="M12 15l2 2 4-4" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconCalendar   = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M2 8h16M6 2v4M14 2v4" strokeLinecap="round"/></svg>;
+const IconClock      = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M10 6v4l2.5 2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconMapPin     = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 2a6 6 0 0 1 6 6c0 4-6 10-6 10S4 12 4 8a6 6 0 0 1 6-6z"/><circle cx="10" cy="8" r="2"/></svg>;
+const IconUsers      = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="7" cy="6" r="3"/><path d="M1 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/><circle cx="14" cy="6" r="3"/><path d="M19 17c0-3.314-2.686-6-6-6" strokeLinecap="round"/></svg>;
+const IconCheckCircle= ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M6.5 10l2.5 2.5 4.5-4.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconAlertCircle= ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="10" cy="10" r="8"/><path d="M10 6v4M10 14h.01" strokeLinecap="round"/></svg>;
+const IconPlus       = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2}><path d="M10 4v12M4 10h12" strokeLinecap="round"/></svg>;
+const IconX          = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.75}><path d="M5 5l10 10M15 5L5 15" strokeLinecap="round"/></svg>;
+const IconEdit       = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M14.5 3.5a2.121 2.121 0 0 1 3 3L6 18H3v-3L14.5 3.5z" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconTrash      = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M3 6h14M8 6V4h4v2M6 6l1 11h6l1-11" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconFileText   = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M4 2h8l4 4v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1"/><path d="M12 2v4h4M7 9h6M7 12h6M7 15h4" strokeLinecap="round"/></svg>;
+const IconUpload     = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 13V4M6 7l4-4 4 4" strokeLinecap="round" strokeLinejoin="round"/><path d="M3 14v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2" strokeLinecap="round"/></svg>;
+const IconDownload   = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 4v9M6 10l4 4 4-4" strokeLinecap="round" strokeLinejoin="round"/><path d="M3 14v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2" strokeLinecap="round"/></svg>;
+const IconChevronLeft= ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M12.5 4.5l-5 5.5 5 5.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const IconChurch     = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M10 2v4M8 4h4" strokeLinecap="round"/><path d="M4 18V9l6-4 6 4v9"/><rect x="8" y="13" width="4" height="5"/></svg>;
+const IconSearch     = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="8.5" cy="8.5" r="5.5"/><path d="M14.5 14.5l3 3" strokeLinecap="round"/></svg>;
+const IconSave       = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="M4 2h9l4 4v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M7 2v5h6V2M7 13h6" strokeLinecap="round"/></svg>;
+const IconUserCheck  = ({ size = 16, style }) => <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}><circle cx="8" cy="6" r="3"/><path d="M2 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/><path d="M12 15l2 2 4-4" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 
 // ─────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────
-const MANAGERS = ['pastor', 'elder'];
 
 function formatDate(d) {
   if (!d) return '—';
@@ -154,13 +153,13 @@ function EditMeetingModal({ meeting, meetingTypes, onClose, onSave, currentUser 
             <h2 className="modal-title">Hariri Kikao</h2>
             <p className="card-subtitle mt-0.5">{meeting.title}</p>
           </div>
-          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX className="w-4 h-4"/></button>
+          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX size={16}/></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display:'flex', flexDirection:'column', gap:'1rem', overflowY:'auto', maxHeight:'calc(100vh - 220px)' }}>
             {error && (
               <div className="banner banner-danger">
-                <IconAlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <IconAlertCircle size={16}/>
                 <span className="text-sm">{error}</span>
               </div>
             )}
@@ -291,13 +290,13 @@ function ResolutionModal({ meetingId, resolution, members, onClose, onSave }) {
             <h2 className="modal-title">{isEdit ? 'Hariri Uamuzi' : 'Uamuzi Mpya'}</h2>
             <p className="card-subtitle mt-0.5">Sajili azimio / uamuzi wa kikao</p>
           </div>
-          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX className="w-4 h-4"/></button>
+          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX size={16}/></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display:'flex', flexDirection:'column', gap:'1rem', overflowY:'auto', maxHeight:'calc(100vh - 220px)' }}>
             {error && (
               <div className="banner banner-danger">
-                <IconAlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <IconAlertCircle size={16}/>
                 <span className="text-sm">{error}</span>
               </div>
             )}
@@ -310,7 +309,7 @@ function ResolutionModal({ meetingId, resolution, members, onClose, onSave }) {
                 <label className="form-label">Anayehusika</label>
                 <div style={{ position:'relative' }}>
                   <div className="search-bar" style={{ marginBottom: '0.25rem' }}>
-                    <IconSearch className="w-3.5 h-3.5" style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
+                    <IconSearch size={14} style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
                     <input placeholder="Tafuta mwanachama…" value={memberSearch} onChange={e => setMemberSearch(e.target.value)}/>
                   </div>
                   <select className="select" value={form.responsible_member_id} onChange={e => set('responsible_member_id', e.target.value)}>
@@ -400,20 +399,20 @@ function AttendeeModal({ meetingId, members, existingIds, onClose, onSave }) {
             <h2 className="modal-title">Ongeza Mhudhuria</h2>
             <p className="card-subtitle mt-0.5">Sajili mwanachama aliyehudhuria</p>
           </div>
-          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX className="w-4 h-4"/></button>
+          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX size={16}/></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display:'flex', flexDirection:'column', gap:'1rem', overflowY:'auto', maxHeight:'calc(100vh - 220px)' }}>
             {error && (
               <div className="banner banner-danger">
-                <IconAlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <IconAlertCircle size={16}/>
                 <span className="text-sm">{error}</span>
               </div>
             )}
             <div className="form-group">
               <label className="form-label">Mwanachama *</label>
               <div className="search-bar" style={{ marginBottom:'0.375rem' }}>
-                <IconSearch className="w-3.5 h-3.5" style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
+                <IconSearch size={14} style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
                 <input placeholder="Tafuta jina…" value={search} onChange={e => setSearch(e.target.value)}/>
               </div>
               <select className="select" value={form.member_id} onChange={e => set('member_id', e.target.value)} required>
@@ -481,13 +480,13 @@ function UploadDocModal({ meetingId, onClose, onSave }) {
             <h2 className="modal-title">Pakia Nyaraka</h2>
             <p className="card-subtitle mt-0.5">Kumbukumbu, ajenda, ripoti au picha</p>
           </div>
-          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX className="w-4 h-4"/></button>
+          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX size={16}/></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display:'flex', flexDirection:'column', gap:'1rem', overflowY:'auto', maxHeight:'calc(100vh - 220px)' }}>
             {error && (
               <div className="banner banner-danger">
-                <IconAlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <IconAlertCircle size={16}/>
                 <span className="text-sm">{error}</span>
               </div>
             )}
@@ -504,7 +503,7 @@ function UploadDocModal({ meetingId, onClose, onSave }) {
               }}
             >
               <input ref={fileRef} type="file" style={{ display:'none' }} onChange={e => setFile(e.target.files[0])}/>
-              <IconUpload className="w-7 h-7" style={{ color:'var(--text-tertiary)', margin:'0 auto 0.5rem' }}/>
+              <IconUpload size={28} style={{ color:'var(--text-tertiary)', margin:'0 auto 0.5rem' }}/>
               {file ? (
                 <div>
                   <p className="text-sm font-medium text-navy-900">{file.name}</p>
@@ -559,7 +558,7 @@ function ConfirmModal({ title, body, confirmLabel = 'Futa', onClose, onConfirm, 
       <div className="modal" style={{ maxWidth: 420 }}>
         <div className="modal-header">
           <h2 className="modal-title">{title}</h2>
-          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX className="w-4 h-4"/></button>
+          <button className="btn btn-ghost btn-icon" onClick={onClose}><IconX size={16}/></button>
         </div>
         <div className="modal-body">
           <p className="text-sm text-navy-700">{body}</p>
@@ -622,10 +621,7 @@ export default function MeetingDetailPage() {
   const params   = useParams();
   const id       = params?.id;
   const router   = useRouter();
-  const { user } = useAuth();
-
-  const canManage = user && MANAGERS.includes(user.role);
-  const canEdit   = user && ['pastor','elder','group_leader'].includes(user.role);
+  const { user, access, loading: authLoading } = useAuth();
 
   // ── Data ─────────────────────────────────────────────────
   const [meeting,      setMeeting]      = useState(null);
@@ -656,6 +652,10 @@ export default function MeetingDetailPage() {
   // ── Fetch ─────────────────────────────────────────────────
   const fetchMeeting = useCallback(async () => {
     if (!id) return;
+    // Firing before the grant lands is a guaranteed 403, which this page
+    // renders as "Kikao Hakipatikani" — a missing meeting rather than a
+    // page that asked too early.
+    if (authLoading) return;
     setLoading(true); setError('');
     try {
       const [mRes, aRes, rRes, dRes, tRes] = await Promise.all([
@@ -679,7 +679,7 @@ export default function MeetingDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, authLoading]);
 
   const fetchMembers = useCallback(async () => {
     if (allMembers.length > 0) return;
@@ -694,7 +694,57 @@ export default function MeetingDetailPage() {
     if (activeTab === 'attendees' || activeTab === 'resolutions') fetchMembers();
   }, [activeTab, fetchMembers]);
 
-  // ── Derived ───────────────────────────────────────────────
+  // ── Who may do what ───────────────────────────────────────
+  /**
+   * ⚠ WHAT WAS HERE, AND WHY IT HANDED DELETE BUTTONS TO THE WRONG PEOPLE
+   * Ref: BSS-KKKT-2026-045
+   *
+   *     const MANAGERS  = ['pastor', 'elder'];
+   *     const canManage = user && MANAGERS.includes(user.role);
+   *     const canEdit   = user && ['pastor','elder','group_leader'].includes(user.role);
+   *
+   * Measured against the real matrix, both lists were wrong, and canManage
+   * was wrong in the dangerous direction:
+   *
+   *   • 'pastor' stopped being a role value at migration 003 and matches
+   *     nobody. The Mchungaji and the Katibu are super_admin.
+   *
+   *   • elder holds vikao:WRITE but NOT vikao:delete. canManage offered an
+   *     elder the Futa button on the meeting, on every resolution and on
+   *     every attendee — all of which the server refuses. A destructive
+   *     control that 403s on click is worse than no control at all.
+   *
+   *   • super_admin and admin:katibu are the ONLY holders of vikao:delete,
+   *     and neither appeared in either list — so the two people who may
+   *     actually delete a meeting were shown a read-only page.
+   *
+   * Asked of the grant now, action by action, the same way the resolutions
+   * page does it. No role name appears in this file.
+   */
+  const vikaoScope = access?.scopeFor ? access.scopeFor('vikao') : 'own';
+  const myGroupId  = user?.group_id ?? user?.groupId ?? null;
+
+  /**
+   * A group-scoped writer may work on their own jumuiya's meetings and not on
+   * church-level ones. The backend enforces exactly that, so offering a
+   * control it will refuse is the thing to avoid.
+   */
+  const inScope = (m) => {
+    if (!m) return false;
+    if (vikaoScope === 'all')   return true;
+    if (vikaoScope === 'group') return m.group_id != null && String(m.group_id) === String(myGroupId);
+    return false;
+  };
+
+  const canRead   = Boolean(access?.can?.('vikao', 'read'));
+  const canEdit   = Boolean(access?.can?.('vikao', 'write'))  && inScope(meeting);
+  const canManage = Boolean(access?.can?.('vikao', 'delete')) && inScope(meeting);
+
+  // ⚠ canEdit and canManage read `meeting`, so they must be declared AFTER
+  //   the state that holds it — which is why they are here rather than at the
+  //   top with the other derivations.
+
+  // ── Derived ─────────────────────────────────────────────
   const existingAttendeeIds = new Set(attendees.map(a => a.member_id));
 
   const filteredAttendees = attendees.filter(a =>
@@ -741,7 +791,7 @@ export default function MeetingDetailPage() {
   // ─────────────────────────────────────────────────────────
   // LOADING
   // ─────────────────────────────────────────────────────────
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <div>
         <div className="page-header">
@@ -763,13 +813,13 @@ export default function MeetingDetailPage() {
       <div>
         <div className="page-header">
           <button className="btn btn-ghost btn-sm" onClick={() => router.push('/dashboard/meetings')} style={{ marginBottom:'0.5rem' }}>
-            <IconChevronLeft className="w-4 h-4"/> Rudi kwenye Vikao
+            <IconChevronLeft size={16}/> Rudi kwenye Vikao
           </button>
           <h1 className="page-header-title">Kikao Hakipatikani</h1>
         </div>
         <div className="px-8 py-8 max-w-content">
           <div className="banner banner-danger">
-            <IconAlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+            <IconAlertCircle size={16}/>
             <span className="text-sm">{error || 'Kikao hakikupatikana au huna ruhusa ya kukiangalia.'}</span>
           </div>
         </div>
@@ -804,7 +854,7 @@ export default function MeetingDetailPage() {
       {/* ── Page Header ───────────────────────────────────── */}
       <div className="page-header">
         <button className="btn btn-ghost btn-sm" style={{ marginBottom:'0.5rem', paddingLeft:0 }} onClick={() => router.push('/dashboard/meetings')}>
-          <IconChevronLeft className="w-4 h-4"/> Vikao vyote
+          <IconChevronLeft size={16}/> Vikao vyote
         </button>
         <div style={{ display:'flex', alignItems:'flex-start', justifyContent:'space-between', flexWrap:'wrap', gap:'1rem' }}>
           <div>
@@ -812,7 +862,7 @@ export default function MeetingDetailPage() {
               <span className={`badge ${statusCls}`}>{statusLabel}</span>
               {!meeting.group_id && (
                 <span className="badge badge-navy" style={{ display:'flex', alignItems:'center', gap:3 }}>
-                  <IconChurch className="w-2.5 h-2.5"/> Kanisa Lote
+                  <IconChurch size={10}/> Kanisa Lote
                 </span>
               )}
               {meeting.group_name && (
@@ -825,19 +875,19 @@ export default function MeetingDetailPage() {
             <h1 className="page-header-title" style={{ marginBottom:'0.25rem' }}>{meeting.title}</h1>
             <div style={{ display:'flex', alignItems:'center', gap:'1rem', flexWrap:'wrap' }} className="page-header-subtitle">
               <span style={{ display:'flex', alignItems:'center', gap:4 }}>
-                <IconCalendar className="w-3.5 h-3.5"/>
+                <IconCalendar size={14}/>
                 {formatDate(meeting.meeting_date)}
               </span>
               {meeting.start_time && (
                 <span style={{ display:'flex', alignItems:'center', gap:4 }}>
-                  <IconClock className="w-3.5 h-3.5"/>
+                  <IconClock size={14}/>
                   {formatTime(meeting.start_time)}
                   {meeting.end_time && ` – ${formatTime(meeting.end_time)}`}
                 </span>
               )}
               {meeting.venue && (
                 <span style={{ display:'flex', alignItems:'center', gap:4 }}>
-                  <IconMapPin className="w-3.5 h-3.5"/>
+                  <IconMapPin size={14}/>
                   {meeting.venue}
                 </span>
               )}
@@ -846,7 +896,7 @@ export default function MeetingDetailPage() {
           {canEdit && (
             <div className="page-header-actions">
               <button className="btn btn-secondary" onClick={() => setShowEdit(true)}>
-                <IconEdit className="w-4 h-4"/> Hariri
+                <IconEdit size={16}/> Hariri
               </button>
               {canManage && (
                 <button
@@ -854,7 +904,7 @@ export default function MeetingDetailPage() {
                   style={{ color:'var(--danger)' }}
                   onClick={() => setConfirmDelete({ type:'meeting', id: meeting.id, label: meeting.title })}
                 >
-                  <IconTrash className="w-4 h-4"/> Futa
+                  <IconTrash size={16}/> Futa
                 </button>
               )}
             </div>
@@ -935,7 +985,7 @@ export default function MeetingDetailPage() {
                   <h3 className="card-title">Muhtasari wa Kikao</h3>
                   {canEdit && (
                     <button className="btn btn-ghost btn-sm" onClick={() => setShowEdit(true)}>
-                      <IconEdit className="w-3.5 h-3.5"/> Hariri
+                      <IconEdit size={14}/> Hariri
                     </button>
                   )}
                 </div>
@@ -949,7 +999,7 @@ export default function MeetingDetailPage() {
               </div>
               {meeting.cancellation_reason && (
                 <div className="banner banner-warning">
-                  <IconAlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                  <IconAlertCircle size={16}/>
                   <div>
                     <p className="text-sm font-medium">
                       {meeting.status === 'cancelled' ? 'Sababu ya Kufutwa' : 'Sababu ya Kuahirishwa'}
@@ -1033,9 +1083,9 @@ export default function MeetingDetailPage() {
             {/* Toolbar */}
             <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'0.75rem', flexWrap:'wrap', marginBottom:'0.875rem' }}>
               <div className="search-bar" style={{ minWidth:220 }}>
-                <IconSearch className="w-4 h-4" style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
+                <IconSearch size={16} style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
                 <input placeholder="Tafuta mhudhuria…" value={attSearch} onChange={e => setAttSearch(e.target.value)}/>
-                {attSearch && <button onClick={() => setAttSearch('')}><IconX className="w-3.5 h-3.5" style={{ color:'var(--text-tertiary)' }}/></button>}
+                {attSearch && <button onClick={() => setAttSearch('')}><IconX size={14} style={{ color:'var(--text-tertiary)' }}/></button>}
               </div>
               <div style={{ display:'flex', gap:'0.5rem', flexWrap:'wrap' }}>
                 {/* Step 7: Confirm All button */}
@@ -1049,12 +1099,12 @@ export default function MeetingDetailPage() {
                 {/* Step 4: Send Invites button */}
                 {canEdit && (
                   <button className="btn btn-secondary btn-sm" onClick={() => setShowSendInvite(true)}>
-                    <IconSend className="w-3.5 h-3.5"/> Tuma Mialiko
+                    <IconSend size={14}/> Tuma Mialiko
                   </button>
                 )}
                 {canEdit && (
                   <button className="btn btn-primary btn-sm" onClick={() => setShowAddAtt(true)}>
-                    <IconPlus className="w-3.5 h-3.5"/> Ongeza Mhudhuria
+                    <IconPlus size={14}/> Ongeza Mhudhuria
                   </button>
                 )}
               </div>
@@ -1071,7 +1121,7 @@ export default function MeetingDetailPage() {
                   {canEdit && !attSearch && (
                     <div className="empty-state-actions">
                       <button className="btn btn-primary btn-sm" onClick={() => setShowAddAtt(true)}>
-                        <IconPlus className="w-3.5 h-3.5"/> Ongeza Mhudhuria
+                        <IconPlus size={14}/> Ongeza Mhudhuria
                       </button>
                     </div>
                   )}
@@ -1153,16 +1203,16 @@ export default function MeetingDetailPage() {
           <div>
             {resSummary.overdue > 0 && (
               <div className="banner banner-danger" style={{ marginBottom:'1rem' }}>
-                <IconAlertCircle className="w-4 h-4 flex-shrink-0"/>
+                <IconAlertCircle size={16}/>
                 <span className="text-sm">{resSummary.overdue} uamuzi umepita tarehe ya mwisho bila kukamilika.</span>
               </div>
             )}
             <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'0.75rem', flexWrap:'wrap', marginBottom:'0.875rem' }}>
               <div style={{ display:'flex', gap:'0.625rem', flexWrap:'wrap', flex:1 }}>
                 <div className="search-bar" style={{ minWidth:200 }}>
-                  <IconSearch className="w-4 h-4" style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
+                  <IconSearch size={16} style={{ color:'var(--text-tertiary)', flexShrink:0 }}/>
                   <input placeholder="Tafuta uamuzi…" value={resSearch} onChange={e => setResSearch(e.target.value)}/>
-                  {resSearch && <button onClick={() => setResSearch('')}><IconX className="w-3.5 h-3.5" style={{ color:'var(--text-tertiary)' }}/></button>}
+                  {resSearch && <button onClick={() => setResSearch('')}><IconX size={14} style={{ color:'var(--text-tertiary)' }}/></button>}
                 </div>
                 <select className="select" style={{ maxWidth:180 }} value={resFilter} onChange={e => setResFilter(e.target.value)}>
                   <option value="">Hali zote</option>
@@ -1175,7 +1225,7 @@ export default function MeetingDetailPage() {
               </div>
               {canEdit && (
                 <button className="btn btn-primary btn-sm" onClick={() => setShowAddRes(true)}>
-                  <IconPlus className="w-3.5 h-3.5"/> Ongeza Uamuzi
+                  <IconPlus size={14}/> Ongeza Uamuzi
                 </button>
               )}
             </div>
@@ -1191,7 +1241,7 @@ export default function MeetingDetailPage() {
                   {canEdit && !resSearch && !resFilter && (
                     <div className="empty-state-actions">
                       <button className="btn btn-primary btn-sm" onClick={() => setShowAddRes(true)}>
-                        <IconPlus className="w-3.5 h-3.5"/> Ongeza Uamuzi
+                        <IconPlus size={14}/> Ongeza Uamuzi
                       </button>
                     </div>
                   )}
@@ -1230,7 +1280,7 @@ export default function MeetingDetailPage() {
                           <div style={{ display:'flex', gap:'1rem', flexWrap:'wrap', marginTop:'0.375rem' }}>
                             {r.responsible_name && (
                               <span className="text-xs text-navy-500" style={{ display:'flex', alignItems:'center', gap:4 }}>
-                                <IconUsers className="w-3 h-3"/>
+                                <IconUsers size={12}/>
                                 {r.responsible_name}
                               </span>
                             )}
@@ -1239,13 +1289,13 @@ export default function MeetingDetailPage() {
                             )}
                             {r.deadline && (
                               <span className="text-xs" style={{ display:'flex', alignItems:'center', gap:4, color: dot === 'danger' ? 'var(--danger)' : dot === 'pending' ? 'var(--warning)' : 'var(--text-tertiary)' }}>
-                                <IconClock className="w-3 h-3"/>
+                                <IconClock size={12}/>
                                 {formatDate(r.deadline)}
                               </span>
                             )}
                             {r.completion_date && (
                               <span className="text-xs text-success" style={{ display:'flex', alignItems:'center', gap:4 }}>
-                                <IconCheckCircle className="w-3 h-3"/>
+                                <IconCheckCircle size={12}/>
                                 Ilikamilika {formatDate(r.completion_date)}
                               </span>
                             )}
@@ -1257,11 +1307,11 @@ export default function MeetingDetailPage() {
                         {canEdit && (
                           <div style={{ display:'flex', gap:'0.25rem', flexShrink:0 }}>
                             <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setEditResolution(r)}>
-                              <IconEdit className="w-3.5 h-3.5"/>
+                              <IconEdit size={14}/>
                             </button>
                             {canManage && (
                               <button className="btn btn-ghost btn-icon btn-sm" style={{ color:'var(--danger)' }} onClick={() => setConfirmDelete({ type:'resolution', id: r.id, label: `Uamuzi #${r.resolution_number}` })}>
-                                <IconTrash className="w-3.5 h-3.5"/>
+                                <IconTrash size={14}/>
                               </button>
                             )}
                           </div>
@@ -1281,7 +1331,7 @@ export default function MeetingDetailPage() {
                 </span>
                 {canEdit && (
                   <button className="btn btn-ghost btn-sm" onClick={() => setShowAddRes(true)}>
-                    <IconPlus className="w-3.5 h-3.5"/> Ongeza Uamuzi
+                    <IconPlus size={14}/> Ongeza Uamuzi
                   </button>
                 )}
               </div>
@@ -1297,7 +1347,7 @@ export default function MeetingDetailPage() {
             {canEdit && (
               <div style={{ display:'flex', justifyContent:'flex-end', marginBottom:'0.875rem' }}>
                 <button className="btn btn-primary btn-sm" onClick={() => setShowUploadDoc(true)}>
-                  <IconUpload className="w-3.5 h-3.5"/> Pakia Nyaraka
+                  <IconUpload size={14}/> Pakia Nyaraka
                 </button>
               </div>
             )}
@@ -1310,7 +1360,7 @@ export default function MeetingDetailPage() {
                   {canEdit && (
                     <div className="empty-state-actions">
                       <button className="btn btn-primary btn-sm" onClick={() => setShowUploadDoc(true)}>
-                        <IconUpload className="w-3.5 h-3.5"/> Pakia Nyaraka
+                        <IconUpload size={14}/> Pakia Nyaraka
                       </button>
                     </div>
                   )}
@@ -1332,7 +1382,7 @@ export default function MeetingDetailPage() {
                             display:'flex', alignItems:'center', justifyContent:'center',
                           }}
                         >
-                          <IconFileText className="w-5 h-5" style={{ color:'var(--gold-dark)' }}/>
+                          <IconFileText size={20} style={{ color:'var(--gold-dark)' }}/>
                         </div>
                         <div style={{ flex:1, minWidth:0 }}>
                           <p className="text-sm font-medium text-navy-900 truncate">{doc.title}</p>
@@ -1357,7 +1407,7 @@ export default function MeetingDetailPage() {
                             }
                           }}
                         >
-                          <IconDownload className="w-3.5 h-3.5"/>
+                          <IconDownload size={14}/>
                           {isPdf ? 'Angalia PDF' : isImg ? 'Angalia Picha' : 'Pakua'}
                         </button>
                         {canEdit && (
@@ -1366,7 +1416,7 @@ export default function MeetingDetailPage() {
                             style={{ color:'var(--danger)' }}
                             onClick={() => setConfirmDelete({ type:'document', id: doc.id, label: doc.title })}
                           >
-                            <IconTrash className="w-3.5 h-3.5"/>
+                            <IconTrash size={14}/>
                           </button>
                         )}
                       </div>

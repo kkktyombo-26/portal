@@ -23,7 +23,7 @@
  * 4. In the Attendees tab toolbar, add:
  *      {canEdit && (
  *        <button className="btn btn-secondary btn-sm" onClick={() => setShowSendInvite(true)}>
- *          <IconSend className="w-3.5 h-3.5"/> Tuma Mialiko
+ *          <IconSend size={14}/> Tuma Mialiko
  *        </button>
  *      )}
  *
@@ -47,33 +47,50 @@
 import { useState } from 'react';
 import { meetingApi } from '../../lib/api';
 
-// ── Extra Icon ────────────────────────────────────────────────────────────────
-export const IconSend = ({ className = '' }) => (
-  <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
+// ── Icons ─────────────────────────────────────────────────────────────────────
+/**
+ * ⚠ THE SIZE GOES ON THE <svg>, NOT IN A CLASS NAME. Ref: BSS-KKKT-2026-045
+ *
+ * These were written as ({ className = '' }) => <svg className={className}
+ * viewBox="0 0 20 20"> and used with className="w-4 h-4". An <svg> with a
+ * viewBox and no width or height has no intrinsic size — it fills whatever
+ * box it is in — and the Tailwind sizing utilities are not reaching these
+ * files, so each icon grew to hundreds of pixels.
+ *
+ * The signature also destructured className alone, so every style passed to
+ * an icon was silently discarded.
+ *
+ * ⚠ IconSend is EXPORTED and used by app/dashboard/meetings/[id]/page.jsx.
+ *   Changing its props means changing that call site too — both were done
+ *   together, and smoke/meetingdetail.js renders the pair to keep them
+ *   in step.
+ */
+export const IconSend = ({ size = 16, style }) => (
+  <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
     <path d="M17.5 2.5L2.5 8.5l5.5 2 2 5.5 7.5-13.5z" strokeLinecap="round" strokeLinejoin="round"/>
     <path d="M8 10.5l3.5-3.5" strokeLinecap="round"/>
   </svg>
 );
 
-const IconX = ({ className = '' }) => (
-  <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.75}>
+const IconX = ({ size = 16, style }) => (
+  <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.75}>
     <path d="M5 5l10 10M15 5L5 15" strokeLinecap="round"/>
   </svg>
 );
-const IconAlertCircle = ({ className = '' }) => (
-  <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
+const IconAlertCircle = ({ size = 16, style }) => (
+  <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
     <circle cx="10" cy="10" r="8"/>
     <path d="M10 6v4M10 14h.01" strokeLinecap="round"/>
   </svg>
 );
-const IconCheckCircle = ({ className = '' }) => (
-  <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
+const IconCheckCircle = ({ size = 16, style }) => (
+  <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
     <circle cx="10" cy="10" r="8"/>
     <path d="M6.5 10l2.5 2.5 4.5-4.5" strokeLinecap="round" strokeLinejoin="round"/>
   </svg>
 );
-const IconUserCheck = ({ className = '' }) => (
-  <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
+const IconUserCheck = ({ size = 16, style }) => (
+  <svg width={size} height={size} style={{ flexShrink: 0, display: 'block', ...style }} aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5}>
     <circle cx="8" cy="6" r="3"/>
     <path d="M2 17c0-3.314 2.686-6 6-6" strokeLinecap="round"/>
     <path d="M12 15l2 2 4-4" strokeLinecap="round" strokeLinejoin="round"/>
@@ -125,7 +142,7 @@ export function SendInviteModal({ meeting, onClose, onSent }) {
             </p>
           </div>
           <button className="btn btn-ghost btn-icon" onClick={onClose}>
-            <IconX className="w-4 h-4"/>
+            <IconX size={16}/>
           </button>
         </div>
 
@@ -134,7 +151,7 @@ export function SendInviteModal({ meeting, onClose, onSent }) {
           {/* Success result */}
           {result && (
             <div className="banner banner-success">
-              <IconCheckCircle className="w-4 h-4 flex-shrink-0"/>
+              <IconCheckCircle size={16}/>
               <div>
                 <p className="text-sm font-medium">{result.message}</p>
                 <div style={{ display:'flex', gap:'1.5rem', marginTop:'0.375rem', flexWrap:'wrap' }}>
@@ -160,7 +177,7 @@ export function SendInviteModal({ meeting, onClose, onSent }) {
 
           {error && (
             <div className="banner banner-danger">
-              <IconAlertCircle className="w-4 h-4 flex-shrink-0"/>
+              <IconAlertCircle size={16}/>
               <span className="text-sm">{error}</span>
             </div>
           )}
@@ -254,7 +271,7 @@ export function SendInviteModal({ meeting, onClose, onSent }) {
             <>
               <button className="btn btn-secondary" onClick={onClose} disabled={sending}>Ghairi</button>
               <button className="btn btn-primary" onClick={handleSend} disabled={sending}>
-                <IconSend className="w-4 h-4"/>
+                <IconSend size={16}/>
                 {sending ? 'Inatuma…' : 'Tuma Mialiko'}
               </button>
             </>
@@ -356,7 +373,7 @@ export function ConfirmAllButton({ meetingId, attendees, onDone }) {
 
   return (
     <button className="btn btn-secondary btn-sm" onClick={handleConfirmAll} disabled={loading}>
-      <IconUserCheck className="w-3.5 h-3.5"/>
+      <IconUserCheck size={14}/>
       {loading ? 'Inathibitisha…' : `Thibitisha Wote (${rsvpYesCount})`}
     </button>
   );
@@ -400,7 +417,7 @@ export function AttendeeActions({ meetingId, attendee, canEdit, canManage, onCon
                 style={{ color:'var(--success)' }}
                 onClick={() => handleConfirm('present')}
               >
-                <IconUserCheck className="w-3.5 h-3.5"/>
+                <IconUserCheck size={14}/>
               </button>
             </div>
           )}
@@ -413,7 +430,7 @@ export function AttendeeActions({ meetingId, attendee, canEdit, canManage, onCon
           style={{ color:'var(--danger)' }}
           onClick={onDelete}
         >
-          <IconX className="w-3.5 h-3.5"/>
+          <IconX size={14}/>
         </button>
       )}
     </div>
@@ -446,7 +463,7 @@ export function AttendanceTypeBadge({ attendee }) {
       </span>
       {confirmed && (
         <span style={{ fontSize:'0.6875rem', color:'var(--success)', display:'flex', alignItems:'center', gap:3 }}>
-          <IconCheckCircle className="w-2.5 h-2.5"/> Imethibitishwa
+          <IconCheckCircle size={10}/> Imethibitishwa
         </span>
       )}
     </div>
