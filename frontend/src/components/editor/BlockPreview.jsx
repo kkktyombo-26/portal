@@ -1065,16 +1065,40 @@ const RENDERERS = {
 };
 
 /**
- * @param {object}   p
- * @param {string}   p.blockKey
- * @param {object[]} p.rows      list blocks
- * @param {object}   p.map       translation blocks
- * @param {string}   p.lang      the dashboard's language
- * @param {object}  [p.edit]     supply to make it editable:
+ * ⚠ THIS JSDOC IS THE COMPONENT'S TYPE SIGNATURE (BSS-KKKT-2026-056).
+ *
+ * app/dashboard/content-editor/page.tsx is TypeScript and imports this .jsx
+ * file. With allowJs, tsc types a JS component from its JSDoc parameter tags
+ * in preference to the destructured parameter — so a prop that is destructured
+ * below but missing from the list is a prop that does not exist as far as the
+ * build is concerned, and `next build` stops with
+ *
+ *     Property 'onCopyLang' does not exist on type 'IntrinsicAttributes & …'
+ *
+ * which is how onCopyLang was caught. Add a tag whenever you add a prop.
+ *
+ * ⚠ AND DO NOT WRITE A BARE AT-SIGN TAG NAME IN THIS PROSE. The first draft of
+ *   this very comment named that tag with its at-sign, which the JSDoc parser
+ *   read as a tag named `tags`. That corrupted the list, tsc fell back to
+ *   inferring from the destructuring, and the comment silently switched off
+ *   the mechanism it is describing — the build went quiet while being no
+ *   safer. smoke/typecheck.js now proves the list is live by removing a tag
+ *   and checking that the compiler objects.
+ *
+ * @param {object}    p
+ * @param {string}    p.blockKey
+ * @param {object[]} [p.rows]       list blocks
+ * @param {object}   [p.map]        translation blocks
+ * @param {string}   [p.lang]       the dashboard's language — buttons and hints
+ * @param {(lang: string) => void} [p.onCopyLang]
+ *   Called with 'en' or 'sw' whenever the EN/SW switch moves — which copy is
+ *   being written, not which language the dashboard is in. The editor's Live
+ *   tab uses it to frame the public page in the language being edited.
+ * @param {object}   [p.edit]       supply to make it editable:
  *   { set(i,key,val), setMap(obj), add(), remove(i), move(i,dir),
  *     folder, max, full }
  *   Without it this is the read-only preview it has always been.
- */
+*/
 export default function BlockPreview({
   blockKey, rows = [], map = {}, lang = 'en', edit = null, onCopyLang = null,
 }) {
