@@ -17,6 +17,44 @@ import { roleLabel }      from '../../lib/permissions';
  * If a colour is needed in JS (an SVG stroke, a conditional fill), reference
  * the variable — never a hex literal. A hex literal in this file is a bug: it
  * means the palette now has two sources of truth and they will drift.
+ *
+ * rgba(255,255,255,…) is the one exception, and it is not a palette colour: it
+ * is ink or a veil laid over a dark ground, where the figure has to be a ratio
+ * against whatever is behind it rather than a named token. Scrim gradients over
+ * photographs are the same case. Any OTHER literal is the bug this note means.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+/* ─── Visual language (BSS-KKKT-2026-060) ─────────────────────────────────────
+ * This dashboard now speaks the landing page's language. Four rules carried
+ * across, each of them a correction to something that was here:
+ *
+ *   1. PHOTOGRAPHS RUN AT FULL STRENGTH. An image dropped to opacity .22
+ *      behind text is neither a picture nor a texture — it reads as a printing
+ *      fault. Images now run at full strength under a scrim that earns the
+ *      contrast, which is what the landing hero does.
+ *
+ *   2. BANDS GO EDGE TO EDGE. Content sat in a 2.5rem gutter inside cards that
+ *      had their own border, so every panel was framed twice and the screen
+ *      was mostly margin. Bands now reach both edges and are separated by a
+ *      hairline instead of by air.
+ *
+ *   3. ONE BAND IS ONE COLOUR. The KPI strip painted a single cell navy and
+ *      left its neighbours white, which reads as a cell that failed to load
+ *      rather than as emphasis. The strip is one dark band; emphasis is weight
+ *      and gold, not a lone dark tile.
+ *
+ *   4. SECTIONS ARE NUMBERED, AND THE NUMBERS COME FROM WHAT IS DRAWN. Panels
+ *      are gated on the grant, so a fixed number would skip — 01, 03, 04 for
+ *      an auditor. The numbers are computed from the panels this person is
+ *      actually shown. Same approach as the landing page's section numbers.
+ *
+ * ⚠ What did NOT carry across: the landing page is dark throughout. This page
+ *   is one of sixteen under /dashboard that share globals.css, so a dark body
+ *   here would mean a jarring step every time someone opens Members or
+ *   Pledges. The dark is spent on the chrome — header, KPI band, the
+ *   announcement rail — and the working surfaces people read figures off stay
+ *   on the light ground. Going dark everywhere is a whole-app change, not a
+ *   change to this file.
  * ──────────────────────────────────────────────────────────────────────────── */
 
 /* ─── Which dashboard, and which panels ───────────────────────────────────────
@@ -166,6 +204,26 @@ function fmtViews(n) {
   return n.toLocaleString();
 }
 
+/**
+ * The veil that makes text legible over a photograph.
+ *
+ * Opaque at the bottom where the words sit, clear at the top where the picture
+ * is worth seeing. `floor` raises the whole thing for busy images.
+ *
+ * ⚠ This REPLACES dimming the photograph itself. A picture at opacity .22 is
+ *   not subtle, it is broken-looking, and it buys contrast by throwing away
+ *   the only thing the image was there for.
+ */
+const scrim = (floor = 0) => ({
+  position: 'absolute', inset: 0, pointerEvents: 'none',
+  background:
+    `linear-gradient(to top,
+       rgba(36,19,48,${Math.min(1, 0.95 + floor).toFixed(2)}) 0%,
+       rgba(36,19,48,${Math.min(1, 0.72 + floor).toFixed(2)}) 34%,
+       rgba(36,19,48,${Math.min(1, 0.34 + floor).toFixed(2)}) 68%,
+       rgba(36,19,48,${Math.min(1, 0.12 + floor).toFixed(2)}) 100%)`,
+});
+
 const MONTHS_ABBR = {
   en: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],
   sw: ['Jan','Feb','Mac','Apr','Mei','Jun','Jul','Ago','Sep','Okt','Nov','Des'],
@@ -200,12 +258,68 @@ function Panel({ children, className = '', style }) {
   return <div className={`card prose-full ${className}`.trim()} style={style}>{children}</div>;
 }
 
-function PanelHead({ title, subtitle, action, onAction, actionHref }) {
+/**
+ * A full-bleed band: the same content a Panel would hold, but reaching both
+ * edges of the screen and separated from its neighbours by a hairline rather
+ * than by a gap and a second border.
+ *
+ * Panel is kept for anything sitting inside a column, where a frame is still
+ * the right answer — a band only makes sense at full width.
+ */
+function Band({ children, className = '', style, last = false }) {
+  return (
+    <div className={`prose-full ${className}`.trim()} style={{
+      background: 'var(--surface-card)',
+      borderBottom: last ? 'none' : '1px solid var(--border-default)',
+      ...style,
+    }}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Numbers the sections a given person actually sees.
+ *
+ * ⚠ Hand it the list AFTER gating, never before. Panels here are gated on the
+ *   grant, so numbering a fixed list leaves gaps in the sequence — an auditor
+ *   would read 01, 03, 04 and reasonably wonder what 02 was and why they are
+ *   not allowed to see it. Same reasoning as the landing page, where the
+ *   section numbers are computed from the blocks that have content.
+ */
+function numberer(keys) {
+  const order = keys.filter(Boolean);
+  return (key) => {
+    const i = order.indexOf(key);
+    return i < 0 ? null : String(i + 1).padStart(2, '0');
+  };
+}
+
+/**
+ * @param {object}  p
+ * @param {string}  p.title
+ * @param {string} [p.subtitle]
+ * @param {string} [p.action]
+ * @param {() => void} [p.onAction]
+ * @param {string} [p.actionHref]
+ * @param {string} [p.num]   two-digit section number, from numberer() below
+ */
+function PanelHead({ title, subtitle, action, onAction, actionHref, num }) {
   return (
     <div className="card-header">
-      <div style={{ minWidth: 0 }}>
-        <div className="card-title">{title}</div>
-        {subtitle && <div className="card-subtitle">{subtitle}</div>}
+      <div style={{ minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 12 }}>
+        {num && (
+          <span className="font-mono" style={{
+            fontSize: 10, fontWeight: 700, letterSpacing: '0.1em',
+            color: 'var(--gold)', fontVariantNumeric: 'tabular-nums', flexShrink: 0,
+          }}>
+            {num}
+          </span>
+        )}
+        <div style={{ minWidth: 0 }}>
+          <div className="card-title">{title}</div>
+          {subtitle && <div className="card-subtitle">{subtitle}</div>}
+        </div>
       </div>
       {action && (
         actionHref
@@ -270,39 +384,63 @@ function EmptyState({ text }) {
 }
 
 // ─── KPI strip ────────────────────────────────────────────────────────────────
+/**
+ * One dark band, edge to edge.
+ *
+ * ⚠ WHAT THIS REPLACES. Cells were white except one, which was painted
+ *   --navy-dark when `primary` was set. A single dark tile in a row of white
+ *   ones does not read as emphasis; it reads as a cell that failed to load, or
+ *   as a theme applied halfway. And which cell got it depended on the grant —
+ *   `primary: !seesMembers` — so the dark tile moved around the strip
+ *   depending on who was looking.
+ *
+ *   The band is now one ground. Emphasis is carried by the figure itself: the
+ *   `primary` cell is set in gold at a larger size, which is emphasis that
+ *   survives being moved from one end of the strip to the other.
+ */
 function KpiStrip({ cells }) {
   return (
-    <div style={{
+    <div className="kpi-band" style={{
       display: 'grid',
       gridTemplateColumns: `repeat(${cells.length}, 1fr)`,
-      background: 'var(--surface-card)',
-      borderBottom: '1px solid var(--border-default)',
+      background: 'var(--navy-dark)',
+      borderBottom: '1px solid var(--border-nav, var(--navy-mid))',
     }}>
       {cells.map((c, i) => (
         <div key={i} style={{
-          padding: '1.25rem 1.5rem',
-          borderRight: i < cells.length - 1 ? '1px solid var(--border-default)' : 'none',
-          background: c.primary ? 'var(--navy-dark)' : 'var(--surface-card)',
+          padding: '1.5rem 1.5rem 1.375rem',
+          borderRight: i < cells.length - 1 ? '1px solid rgba(255,255,255,.08)' : 'none',
           position: 'relative',
+          minWidth: 0,
         }}>
-          <div className="stat-label" style={c.primary ? { color: 'rgba(255,255,255,.5)' } : undefined}>
+          <div className="stat-label" style={{ color: 'rgba(255,255,255,.42)' }}>
             {c.label}
           </div>
-          <div className="stat-value font-display" style={{
-            fontSize: 28, marginTop: 6, fontVariantNumeric: 'tabular-nums',
-            ...(c.primary ? { color: 'var(--text-inverse)' } : null),
+          <div className="font-display" style={{
+            fontSize: c.primary ? 36 : 30,
+            fontWeight: 700,
+            letterSpacing: '-0.02em',
+            lineHeight: 1,
+            marginTop: 10,
+            fontVariantNumeric: 'tabular-nums',
+            color: c.primary ? 'var(--gold)' : 'var(--text-inverse)',
+            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}>
             {c.value}
           </div>
           {c.sub && (
-            <div className="stat-delta" style={{
-              color: c.primary ? 'var(--gold-light)' : (c.subColor ?? 'var(--text-tertiary)'),
+            <div style={{
+              fontSize: 11, marginTop: 6, lineHeight: 1.4,
+              // subColor is a semantic token from the call site (success /
+              // danger / warning). Over navy those stay legible, so they are
+              // honoured as given rather than flattened to white.
+              color: c.subColor ?? 'rgba(255,255,255,.4)',
             }}>
               {c.sub}
             </div>
           )}
           {c.pct != null && (
-            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, background: 'var(--border-subtle)' }}>
+            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, background: 'rgba(255,255,255,.1)' }}>
               <div style={{ height: '100%', width: `${c.pct}%`, background: 'var(--gold)' }} />
             </div>
           )}
@@ -331,7 +469,22 @@ function PageHeader({ eyebrow, title, subtitle, children }) {
 }
 
 // ─── Announcement banner ──────────────────────────────────────────────────────
-function AnnouncementsBanner({ announcements, lang }) {
+/**
+ * The hero of this page: a photograph with the parish's news over it.
+ *
+ * `greeting` is rendered at the TOP of the band, over the same image. On the
+ * member dashboard the welcome used to sit in a white strip of its own above
+ * this one — two bands stacked, the first of them text on white with nothing
+ * else in it, which is exactly the emptiness that got called out on the
+ * landing page. One band, one image, the greeting and the news sharing it.
+ *
+ * @param {object}    p
+ * @param {object[]}  p.announcements
+ * @param {string}    p.lang
+ * @param {import('react').ReactNode} [p.greeting]
+ * @param {number}   [p.minHeight]
+ */
+function AnnouncementsBanner({ announcements, lang, greeting, minHeight = 240 }) {
   const [active, setActive] = useState(0);
   useEffect(() => {
     if (announcements.length < 2) return;
@@ -339,55 +492,80 @@ function AnnouncementsBanner({ announcements, lang }) {
     return () => clearInterval(id);
   }, [announcements.length]);
 
-  if (!announcements.length) {
+  // ⚠ A rotating index outliving a shorter list would read past its end. The
+  //   list is refetched on grant change, so this is reachable.
+  const ev = announcements.length ? announcements[active % announcements.length] : null;
+
+  if (!ev) {
     return (
-      <div style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--navy-dark)' }}>
-        <span style={{ fontSize: 12, color: 'rgba(255,255,255,.3)' }}>{lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'}</span>
+      <div style={{
+        minHeight, display: 'flex', flexDirection: 'column',
+        alignItems: 'flex-start', justifyContent: greeting ? 'space-between' : 'center',
+        background: 'linear-gradient(135deg, var(--navy-dark) 0%, var(--navy-mid) 100%)',
+        padding: greeting ? '26px 2.5rem 24px' : 0,
+      }}>
+        {greeting}
+        <span style={{ fontSize: 12, color: 'rgba(255,255,255,.3)', alignSelf: greeting ? 'flex-start' : 'center' }}>
+          {lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'}
+        </span>
       </div>
     );
   }
 
-  const ev    = announcements[active];
   const title = lang === 'sw' ? ev.title_sw : ev.title_en;
   const body  = lang === 'sw' ? ev.body_sw  : ev.body_en;
 
   return (
-    <div className="prose-full" style={{ position: 'relative', background: 'var(--navy-dark)', overflow: 'hidden', minHeight: 240, userSelect: 'none' }}>
-      {ev.image_url && <div style={{ position: 'absolute', inset: 0, backgroundImage: `url(${ev.image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }} />}
-      <div style={{
-        position: 'absolute', inset: 0,
-        background: ev.image_url
-          ? 'linear-gradient(to top, rgba(36,19,48,.97) 0%, rgba(36,19,48,.55) 50%, rgba(36,19,48,.18) 100%)'
-          : 'linear-gradient(135deg, var(--navy-dark) 0%, var(--navy-mid) 100%)',
-      }} />
+    <div className="prose-full" style={{ position: 'relative', background: 'var(--navy-dark)', overflow: 'hidden', minHeight, userSelect: 'none' }}>
+      {ev.image_url && (
+        <div style={{
+          position: 'absolute', inset: 0,
+          backgroundImage: `url(${ev.image_url})`,
+          backgroundSize: 'cover', backgroundPosition: 'center',
+        }} />
+      )}
+      <div style={ev.image_url
+        ? scrim()
+        : { position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(135deg, var(--navy-dark) 0%, var(--navy-mid) 100%)' }
+      } />
       <div className="gold-bar-h" style={{ position: 'absolute', top: 0, left: 0, right: 0, borderRadius: 0 }} />
-      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', minHeight: 240, padding: '0 28px 24px' }}>
-        <div>
-          <span className="hero-tag">
-            <span className="status-dot pending" style={{ width: 4, height: 4 }} />
-            {lang === 'sw' ? 'Tangazo' : 'Announcement'}
-          </span>
-        </div>
-        <p className="font-display" style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-inverse)', lineHeight: 1.25, letterSpacing: '-0.01em', marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{title}</p>
-        <p style={{ fontSize: 12, color: 'rgba(255,255,255,.5)', lineHeight: 1.65, marginBottom: 16, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</p>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,.3)', fontVariantNumeric: 'tabular-nums' }}>
-              {new Date(ev.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+
+      <div style={{
+        position: 'relative', display: 'flex', flexDirection: 'column',
+        justifyContent: 'space-between', minHeight,
+        padding: '26px 2.5rem 24px',
+      }}>
+        {greeting ?? <span />}
+
+        <div style={{ maxWidth: '52ch' }}>
+          <div>
+            <span className="hero-tag">
+              <span className="status-dot pending" style={{ width: 4, height: 4 }} />
+              {lang === 'sw' ? 'Tangazo' : 'Announcement'}
             </span>
-            {ev.author_name && <><span style={{ color: 'rgba(255,255,255,.15)' }}>·</span><span style={{ fontSize: 10, color: 'rgba(255,255,255,.3)' }}>{ev.author_name}</span></>}
           </div>
-          {announcements.length > 1 && (
-            <div style={{ display: 'flex', gap: 5 }}>
-              {announcements.map((_, i) => (
-                <button key={i} onClick={() => setActive(i)} aria-label={`${i + 1}`} style={{
-                  width: i === active ? 20 : 4, height: 4, borderRadius: 99, border: 'none', cursor: 'pointer', padding: 0,
-                  background: i === active ? 'var(--gold)' : 'rgba(255,255,255,.25)',
-                  transition: 'width .3s ease, background .3s ease',
-                }} />
-              ))}
+          <p className="font-display" style={{ fontSize: 'clamp(22px, 2.6vw, 30px)', fontWeight: 700, color: 'var(--text-inverse)', lineHeight: 1.2, letterSpacing: '-0.02em', marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{title}</p>
+          <p style={{ fontSize: 13, color: 'rgba(255,255,255,.6)', lineHeight: 1.65, marginBottom: 16, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</p>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 10, color: 'rgba(255,255,255,.4)', fontVariantNumeric: 'tabular-nums' }}>
+                {new Date(ev.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+              </span>
+              {ev.author_name && <><span style={{ color: 'rgba(255,255,255,.2)' }}>·</span><span style={{ fontSize: 10, color: 'rgba(255,255,255,.4)' }}>{ev.author_name}</span></>}
             </div>
-          )}
+            {announcements.length > 1 && (
+              <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                {announcements.map((_, i) => (
+                  <button key={i} onClick={() => setActive(i)} aria-label={`${i + 1}`} style={{
+                    width: i === active ? 20 : 4, height: 4, borderRadius: 99, border: 'none', cursor: 'pointer',
+                    paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0,
+                    background: i === active ? 'var(--gold)' : 'rgba(255,255,255,.3)',
+                    transition: 'width .3s ease, background .3s ease',
+                  }} />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -395,28 +573,58 @@ function AnnouncementsBanner({ announcements, lang }) {
 }
 
 // ─── Announcement card ────────────────────────────────────────────────────────
-// .card-navy is the dark card variant; the scope rail is the only extra.
+/**
+ * ⚠ THE WASHED PHOTOGRAPH (BSS-KKKT-2026-060).
+ *
+ *   {a.image_url && <div style={{ …, opacity: 0.22 }} />}
+ *
+ * The card carried its image at 22% over a dark ground, which is the one thing
+ * that went wrong on the landing page too: not a picture, not a texture, just
+ * a grey smear that made the card look like it had failed to paint. A parish
+ * posting a photograph of a baptism to the noticeboard gets a grey rectangle.
+ *
+ * The image now runs at full strength with a scrim over it, and the card grows
+ * a minimum height so there is room for the picture to be a picture. Cards
+ * WITHOUT an image are unchanged — they stay compact, so a text notice does
+ * not pretend to be a photograph by reserving space for one.
+ */
 function AnnouncementCard({ a, lang, t }) {
   const title    = lang === 'sw' ? a.title_sw : a.title_en;
   const body     = lang === 'sw' ? a.body_sw  : a.body_en;
   const isChurch = a.scope === 'church';
   const rail     = isChurch ? 'var(--gold)' : 'var(--navy-light)';
+  const hasImage = !!a.image_url;
+
   return (
-    <div className="card card-navy prose-full" style={{ position: 'relative' }}>
-      {a.image_url && <div style={{ position: 'absolute', inset: 0, backgroundImage: `url(${a.image_url})`, backgroundSize: 'cover', backgroundPosition: 'center', opacity: 0.22, pointerEvents: 'none' }} />}
-      <div style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: 2, background: rail }} />
+    <div className="card card-navy prose-full" style={{
+      position: 'relative',
+      overflow: 'hidden',
+      minHeight: hasImage ? 164 : undefined,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'flex-end',
+    }}>
+      {hasImage && (
+        <div style={{
+          position: 'absolute', inset: 0,
+          backgroundImage: `url(${a.image_url})`,
+          backgroundSize: 'cover', backgroundPosition: 'center',
+        }} />
+      )}
+      {hasImage && <div style={scrim()} />}
+      <div style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: 2, background: rail, zIndex: 1 }} />
       <div style={{ padding: '14px 16px 14px 20px', position: 'relative' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
           <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: rail }}>
             {isChurch ? (lang === 'sw' ? 'Kanisa Lote' : 'Church-wide') : (a.group_name || (lang === 'sw' ? 'Kikundi' : 'Group'))}
           </span>
-          <span style={{ fontSize: 9, color: 'rgba(255,255,255,.3)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+          <span style={{ fontSize: 9, color: 'rgba(255,255,255,.4)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
             {new Date(a.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' })}
           </span>
         </div>
-        <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-inverse)', lineHeight: 1.35, marginBottom: 4 }}>{title}</p>
-        <p style={{ fontSize: 11, color: 'rgba(255,255,255,.45)', lineHeight: 1.6, marginBottom: a.author_name ? 8 : 0, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</p>
-        {a.author_name && <span style={{ fontSize: 10, color: 'rgba(255,255,255,.25)' }}>{t('posted_by')} {a.author_name}</span>}
+        <p className="font-display" style={{ fontSize: hasImage ? 16 : 13, fontWeight: 600, color: 'var(--text-inverse)', lineHeight: 1.3, letterSpacing: hasImage ? '-0.01em' : undefined, marginBottom: 4 }}>{title}</p>
+        <p style={{ fontSize: 11, color: 'rgba(255,255,255,.55)', lineHeight: 1.6, marginBottom: a.author_name ? 8 : 0, display: '-webkit-box', WebkitLineClamp: hasImage ? 2 : 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</p>
+        {a.author_name && <span style={{ fontSize: 10, color: 'rgba(255,255,255,.35)' }}>{t('posted_by')} {a.author_name}</span>}
       </div>
     </div>
   );
@@ -569,7 +777,11 @@ function VideoThumb({ v, lang, style }) {
             </div>
         }
         <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '65%', background: 'linear-gradient(to top, rgba(36,19,48,.95) 0%, transparent 100%)', pointerEvents: 'none' }} />
-        {v.duration && <span className="font-mono" style={{ position: 'absolute', bottom: 28, right: 6, background: 'rgba(28,25,23,.78)', color: 'var(--text-inverse)', fontSize: 8, fontWeight: 700, borderRadius: 3, padding: '1px 4px', fontVariantNumeric: 'tabular-nums' }}>{parseDuration(v.duration)}</span>}
+        {/* ⚠ was rgba(28,25,23,.78) — a warm grey, and the only one on a page
+            whose every other dark surface is the navy. A third colour nobody
+            named, which is what the styling policy at the head of this file is
+            about. Now the scrim's navy. */}
+        {v.duration && <span className="font-mono" style={{ position: 'absolute', bottom: 28, right: 6, background: 'rgba(36,19,48,.82)', color: 'var(--text-inverse)', fontSize: 8, fontWeight: 700, borderRadius: 3, padding: '1px 4px', fontVariantNumeric: 'tabular-nums' }}>{parseDuration(v.duration)}</span>}
         <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, padding: '0 8px 7px' }}>
           <p style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-inverse)', lineHeight: 1.3, margin: '0 0 2px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{v.title}</p>
           {v.viewCount != null && <span style={{ fontSize: 8, color: 'rgba(255,255,255,.5)', fontVariantNumeric: 'tabular-nums' }}>{fmtViews(v.viewCount)} {lang === 'sw' ? 'maoni' : 'views'}</span>}
@@ -730,6 +942,31 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
     .filter(p => p.pledge_status !== 'rejected');
   const videoCount    = Math.min(videos.length, 6);
 
+  /**
+   * The welcome, rendered over the banner photograph rather than in a white
+   * strip of its own above it. The jumuiya moves up here too — it was a grey
+   * 11px note floating at the right-hand end of that strip, which is a strange
+   * place for the one fact that tells a member which announcements are theirs.
+   *
+   * ⚠ Also passed to the LOADING placeholder, so the name is on screen from
+   *   the first paint. Greeting someone by name a second after the page
+   *   appears makes the page look like it is still deciding who they are.
+   */
+  const greeting = (
+    <div style={{ minWidth: 0 }}>
+      <p className="stat-label" style={{ color: 'rgba(255,255,255,.42)', marginBottom: 5 }}>
+        {lang === 'sw' ? 'Dashibodi' : 'Dashboard'}
+        {user.group_name ? ` · ${user.group_name}` : ''}
+      </p>
+      <h2 className="font-display" style={{
+        fontSize: 'clamp(22px, 2.4vw, 28px)', fontWeight: 700,
+        letterSpacing: '-0.02em', lineHeight: 1.15, color: 'var(--text-inverse)',
+      }}>
+        {lang === 'sw' ? `Karibu, ${firstName}` : `Welcome, ${firstName}`}
+      </h2>
+    </div>
+  );
+
   return (
     <div style={{ background: 'var(--surface-page)', minHeight: '100%' }}>
       {/* Layout-only rules. No colours, no type — those live in globals.css. */}
@@ -739,42 +976,41 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
         .vid-grid       { display: grid; grid-template-columns: 1fr; }
         .desktop-banner { display: none; }
         .video-thumb:hover { opacity: .85; }
+
+        /* Edge to edge: a column of bands, separated by a hairline instead of
+           by a gap and a second border. The cards keep their internals and
+           lose only the frame — see rule 2 at the head of this file. */
+        .flush-col              { display: flex; flex-direction: column; min-width: 0; }
+        .flush-col > .card      { border-radius: 0; border-left: none; border-right: none; border-top: none; }
+        .flush-col > .card:last-child { border-bottom: none; }
+
         @media (min-width: 900px) {
           .member-mobile  { display: none !important; }
-          .member-desktop { display: grid !important; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr); gap: 24px; padding: 24px 2.5rem 2.5rem; }
+          .member-desktop { display: grid !important; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr); gap: 0; padding: 0; }
+          .member-desktop > .flush-col + .flush-col { border-left: 1px solid var(--border-default); }
           .vid-grid       { grid-template-columns: 1fr 1fr; }
           .desktop-banner { display: block; }
         }
       `}</style>
 
-      {/* Greeting bar */}
-      <div style={{ background: 'var(--surface-card)', borderBottom: '1px solid var(--border-default)', padding: '20px 2.5rem 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <div>
-          <p className="stat-label" style={{ marginBottom: 4 }}>
-            {lang === 'sw' ? 'Dashibodi' : 'Dashboard'}
-          </p>
-          <h2 className="font-display" style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2, color: 'var(--text-primary)' }}>
-            {lang === 'sw' ? `Karibu, ${firstName}` : `Welcome, ${firstName}`}
-          </h2>
-        </div>
-        {user.group_name && <span style={{ fontSize: 11, color: 'var(--text-tertiary)', flexShrink: 0 }}>{user.group_name}</span>}
-      </div>
-
       {/* ── MOBILE layout ── */}
       <div className="member-mobile">
         {loading
-          ? <div style={{ height: 240, background: 'var(--navy-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spinner /></div>
-          : <AnnouncementsBanner announcements={announcements} lang={lang} />
+          ? <div style={{ minHeight: 240, background: 'var(--navy-dark)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '26px 2.5rem 24px' }}>
+              {greeting}
+              <Spinner />
+            </div>
+          : <AnnouncementsBanner announcements={announcements} lang={lang} greeting={greeting} />
         }
         <MobileTabs tab={tab} setTab={setTab} tabs={mobileTabs} />
-        <div style={{ padding: '16px' }}>
+        <div className="flush-col">
 
           {tab === 'announcements' && (
             loading
               ? <Loading pad={40} />
               : !announcements.length
                 ? <EmptyState text={lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'} />
-                : <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                : <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
                     {announcements.map(a => <AnnouncementCard key={a.id} a={a} lang={lang} t={t} />)}
                   </div>
           )}
@@ -803,7 +1039,7 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
           )}
 
           {tab === 'groups' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="flush-col">
               <Panel><PanelHead title={lang === 'sw' ? 'Vikundi' : 'Groups'} /><GroupsList groups={groups} lang={lang} /></Panel>
               <Panel><SocialLinks lang={lang} /></Panel>
             </div>
@@ -821,8 +1057,11 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
       {/* ── DESKTOP banner (above grid) ── */}
       <div className="desktop-banner">
         {loading
-          ? <div style={{ height: 260, background: 'var(--navy-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spinner /></div>
-          : <AnnouncementsBanner announcements={announcements} lang={lang} />
+          ? <div style={{ minHeight: 300, background: 'var(--navy-dark)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '26px 2.5rem 24px' }}>
+              {greeting}
+              <Spinner />
+            </div>
+          : <AnnouncementsBanner announcements={announcements} lang={lang} greeting={greeting} minHeight={300} />
         }
       </div>
 
@@ -830,7 +1069,7 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
       <div className="member-desktop" style={{ display: 'none' }}>
 
         {/* Left: videos + events */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="flush-col">
           <Panel>
             <PanelHead title={lang === 'sw' ? 'Hivi Karibuni' : 'Latest Videos'} action={lang === 'sw' ? 'Zote →' : 'See all →'} />
             <div className="vid-grid">
@@ -855,7 +1094,7 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
         </div>
 
         {/* Right: pledges + announcements + groups + social */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="flush-col">
 
           {seesPledges && (
             <Panel>
@@ -970,6 +1209,17 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
     ] : []),
   ].filter(Boolean);
 
+  /**
+   * The section numbers, computed from the panels this person is shown.
+   * Built AFTER the gates above — see numberer().
+   */
+  const sectionNo = numberer([
+    'work',
+    seesPledges && 'status',
+    'glance',
+    'links',
+  ]);
+
   const tabs = [
     seesProjects && { key: 'projects',    label: lang === 'sw' ? 'Miradi' : 'Projects' },
     seesVikao    && { key: 'resolutions', label: lang === 'sw' ? 'Maamuzi' : 'Resolutions' },
@@ -982,12 +1232,21 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
     <div style={{ background: 'var(--surface-page)', minHeight: '100%' }}>
       {/* Layout-only rules. */}
       <style>{`
-        .elevated-grid { display: flex; flex-direction: column; gap: 24px; }
+        .elevated-grid { display: flex; flex-direction: column; }
         @media (min-width: 1024px) {
-          .elevated-grid { display: grid; grid-template-columns: minmax(0,1.6fr) 320px; gap: 24px; }
+          .elevated-grid { display: grid; grid-template-columns: minmax(0,1.6fr) 340px; gap: 0; align-items: start; }
+          .elevated-grid > .flush-col + .flush-col { border-left: 1px solid var(--border-default); }
         }
+        /* Edge to edge: see rule 2 at the head of this file. */
+        .flush-col              { display: flex; flex-direction: column; min-width: 0; }
+        .flush-col > .card      { border-radius: 0; border-left: none; border-right: none; border-top: none; }
+        .flush-col > .card:last-child { border-bottom: none; }
         @media (max-width: 900px) {
           .kpi-responsive { grid-template-columns: repeat(2,1fr) !important; }
+          .kpi-band       { grid-template-columns: repeat(2,1fr) !important; }
+        }
+        @media (max-width: 560px) {
+          .kpi-band       { grid-template-columns: 1fr !important; }
         }
       `}</style>
 
@@ -1001,7 +1260,7 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
 
       {/* Member breakdown sub-strip (admin only) */}
       {seesMembers && stats && (
-        <div className="kpi-responsive" style={{ background: 'var(--surface-card)', borderBottom: '1px solid var(--border-default)', display: 'grid', gridTemplateColumns: 'repeat(6,1fr)' }}>
+        <div className="kpi-responsive" style={{ background: 'var(--navy-mid)', borderBottom: '1px solid var(--border-default)', display: 'grid', gridTemplateColumns: 'repeat(6,1fr)' }}>
           {[
             { label: lang === 'sw' ? 'Wanaume'  : 'Men',       value: stats.men      ?? '—' },
             { label: lang === 'sw' ? 'Wanawake' : 'Women',     value: stats.women    ?? '—' },
@@ -1013,20 +1272,26 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
             ...(seesContracts
               ? [{ label: lang === 'sw' ? 'Mikataba' : 'Contracts', value: stats.activeContracts ?? '—' }]
               : []),
-          ].filter(Boolean).map((c, i) => (
-            <div key={i} style={{ padding: '0.875rem 1.25rem', borderRight: i < 5 ? '1px solid var(--border-default)' : 'none' }}>
-              <div className="stat-label" style={{ marginBottom: 4 }}>{c.label}</div>
-              <div className="stat-value font-display" style={{ fontSize: 22, marginTop: 0, fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
+          ].filter(Boolean).map((c, i, arr) => (
+            // ⚠ was `i < 5`, a hardcoded count. Without a mikataba grant the
+            //   row holds five cells, so the last one drew a right border too
+            //   — a hairline hanging off the end of the strip.
+            <div key={i} style={{ padding: '1rem 1.25rem', borderRight: i < arr.length - 1 ? '1px solid rgba(255,255,255,.08)' : 'none' }}>
+              <div className="stat-label" style={{ marginBottom: 5, color: 'rgba(255,255,255,.4)' }}>{c.label}</div>
+              <div className="font-display" style={{ fontSize: 22, fontWeight: 700, lineHeight: 1, color: 'var(--text-inverse)', fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
             </div>
           ))}
         </div>
       )}
 
-      <div style={{ padding: '1.5rem 2.5rem' }}>
+      <div>
 
-        {/* Pending payments alert — .banner is the system's inline alert */}
+        {/* Pending payments alert — .banner is the system's inline alert.
+            Full-bleed now, with no margin under it: it sits directly on the
+            band below, which is what makes it read as part of this screen
+            rather than as a floating notification. */}
         {managesPledges && pledgeTotals.pendingCount > 0 && (
-          <div className="banner banner-warning" style={{ marginBottom: '1.25rem', alignItems: 'center' }}>
+          <div className="banner banner-warning" style={{ borderRadius: 0, borderLeft: 'none', borderRight: 'none', borderTop: 'none', alignItems: 'center', padding: '0.875rem 2.5rem' }}>
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" style={{ flexShrink: 0 }}>
               <circle cx="7.5" cy="7.5" r="6"/><path d="M7.5 4.5v3.5"/><circle cx="7.5" cy="10.5" r="0.5" fill="currentColor" stroke="none"/>
             </svg>
@@ -1043,9 +1308,20 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
         <div className="elevated-grid">
 
           {/* ── Left: tabbed panel ── */}
+          <div className="flush-col">
           <Panel>
+            {/* Numbered eyebrow — the tab bar is this section's heading, so the
+                number goes above it rather than into a PanelHead that is not
+                there. */}
+            <div style={{ padding: '1rem 1.5rem 0', display: 'flex', alignItems: 'baseline', gap: 12 }}>
+              <span className="font-mono" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--gold)', fontVariantNumeric: 'tabular-nums' }}>
+                {sectionNo('work')}
+              </span>
+              <span className="stat-label">{lang === 'sw' ? 'Kazi' : 'Workspace'}</span>
+            </div>
+
             {/* Tab bar — .tabs / .tab / .tab.active */}
-            <div className="tabs" style={{ padding: '0.75rem 1.25rem 0', overflowX: 'auto' }}>
+            <div className="tabs" style={{ padding: '0.625rem 1.5rem 0', overflowX: 'auto' }}>
               {tabs.map(({ key, label, badge }) => (
                 <button key={key} onClick={() => setActiveTab(key)}
                   className={`tab ${activeTab === key ? 'active' : ''}`.trim()}
@@ -1159,14 +1435,15 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
               </div>
             )}
           </Panel>
+          </div>
 
           {/* ── Right: pledge campaigns + glance + quick links ── */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div className="flush-col">
 
             {/* Active campaigns sidebar (finance roles) */}
             {seesPledges && (
               <Panel>
-                <PanelHead title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} subtitle={String(year)} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
+                <PanelHead num={sectionNo('status')} title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} subtitle={String(year)} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
                 {loading
                   ? <Loading />
                   : !yearCampaigns.length
@@ -1180,7 +1457,7 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
 
             {/* At a glance */}
             <Panel>
-              <PanelHead title={lang === 'sw' ? 'Hali ya Jumla' : 'At a Glance'} />
+              <PanelHead num={sectionNo('glance')} title={lang === 'sw' ? 'Hali ya Jumla' : 'At a Glance'} />
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
                 {[
                   { label: lang === 'sw' ? 'Matangazo' : 'Announcements', value: announcements.length },
@@ -1202,7 +1479,7 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
 
             {/* Quick links — .menu-item brings its own hover */}
             <Panel>
-              <PanelHead title={lang === 'sw' ? 'Viungo vya Haraka' : 'Quick Links'} />
+              <PanelHead num={sectionNo('links')} title={lang === 'sw' ? 'Viungo vya Haraka' : 'Quick Links'} />
               <div style={{ padding: '0.375rem' }}>
                 {[
                   // Gated for the same reason the sidebar is: an auditor
