@@ -36,6 +36,10 @@
  * across its three columns and AHADI / UMELIPA / BAKI underneath. Anything
  * not matched automatically is left for a human.
  *
+ * VISUAL LANGUAGE
+ * Chrome is dark, content is not: a dark page header with a gold rule, light
+ * cards for the form and tables, numbered steps because this IS a sequence.
+ *
  * Styling: globals.css classes and CSS variables. Inline styles are LAYOUT
  * ONLY. A hex literal in this file is a bug.
  */
@@ -44,7 +48,6 @@ import { useState, useCallback, useMemo, useRef, useEffect, Fragment } from 'rea
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../../../../hooks/useAuth';
-import { useTranslation } from '../../../../lib/i18n';
 import { pledgeImportApi, IMPORT_ROWS_MAX } from '../../../../lib/api';
 
 const money = (n) =>
@@ -114,11 +117,23 @@ function parseMoney(value) {
   return Number.isFinite(n) ? n : NaN;
 }
 
+const PAGE_CSS = `
+  .ca-head { background: var(--navy-dark); border-left: 4px solid var(--gold); color: var(--text-inverse); }
+  .ca-eyebrow { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--gold); }
+  .ca-head .ca-title { color: var(--text-inverse); font-size: clamp(1.5rem, 3vw, 2.25rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; }
+  .ca-rule { width: 48px; height: 3px; border-radius: 2px; background: var(--gold); }
+  .ca-head .ca-sub { color: rgba(255,255,255,.62); font-size: 0.875rem; line-height: 1.7; }
+  .ca-head .ca-label { color: rgba(255,255,255,.45); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+  .ca-figure { font-size: 1.5rem; font-weight: 700; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ca-step { color: var(--gold); font-size: 0.75rem; font-weight: 700; margin-inline-end: 0.625rem; }
+  .ca-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ca-strong { font-weight: 700; }
+`;
+
 export default function PledgeImportPage() {
   const { lang, access } = useAuth();
-  const { t } = useTranslation(lang);
   const sw = lang !== 'en';
-  const roleLabel = (r) => ROLE_LABELS[r][sw ? 'sw' : 'en'];
+  const roleLabel = useCallback((r) => ROLE_LABELS[r][sw ? 'sw' : 'en'], [sw]);
 
   const thisYear = new Date().getFullYear();
   const [year, setYear] = useState(thisYear);
@@ -158,10 +173,18 @@ export default function PledgeImportPage() {
     return hits[0].role;
   }, [roleWords]);
 
+  // Column mappings hold campaign ids, which belong to one year. Anything read
+  // under the previous campaign list has to go with it.
+  const resetSheet = useCallback(() => {
+    setFileName(null); setHeaders([]); setSheetRows([]); setMap({});
+    setReport(null); setParseError('');
+  }, []);
+
   // ── load the year's campaigns ───────────────────────────────────────────
   const loadTemplate = useCallback(async (y) => {
     setLoadingTpl(true);
     setCampaigns(null);
+    resetSheet();
     try {
       const res = await pledgeImportApi.template(y);
       setCampaigns(res.data?.campaigns ?? []);
@@ -171,7 +194,7 @@ export default function PledgeImportPage() {
     } finally {
       setLoadingTpl(false);
     }
-  }, []);
+  }, [resetSheet]);
 
   // ── download a blank sheet in the shape we read ─────────────────────────
   function downloadTemplate() {
@@ -206,7 +229,7 @@ export default function PledgeImportPage() {
 
   // ── read an uploaded workbook ───────────────────────────────────────────
   const readFile = useCallback(async (file) => {
-    setParseError(''); setReport(null); setHeaders([]); setSheetRows([]); setMap({});
+    setParseError(''); setReport(null); setFileName(null); setHeaders([]); setSheetRows([]); setMap({});
     if (!file) return;
     const ext = file.name.split('.').pop().toLowerCase();
     if (!['xlsx', 'xls', 'csv'].includes(ext)) {
@@ -371,6 +394,13 @@ export default function PledgeImportPage() {
 
   const hasPledgedColumn = mappedCampaigns.some(c => c.roles.includes('pledged'));
 
+  // Two columns mapped to the same thing: one would silently overwrite the
+  // other, so staging waits until the operator picks one.
+  const hasDuplicateMap = useMemo(() => {
+    const used = Object.values(map).filter(Boolean);
+    return new Set(used).size !== used.length;
+  }, [map]);
+
   const prepared = useMemo(() => {
     if (ahadiCol === undefined || !moneyCols.length) return [];
 
@@ -461,7 +491,7 @@ export default function PledgeImportPage() {
   useEffect(() => { setReport(null); }, [map]);
 
   async function stage() {
-    if (!sendable.length) return;
+    if (!sendable.length || hasDuplicateMap || report?.ok) return;
     setStaging(true);
     setReport(null);
     try {
@@ -495,14 +525,43 @@ export default function PledgeImportPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
 
-      <div>
-        <h1 className="page-title">{sw ? 'Kuingiza Ahadi za Mwaka' : 'Import a Year of Pledges'}</h1>
-        <p className="page-subtitle">
-          {sw
-            ? 'Safu moja kwa kila msharika. Kwa kila ahadi: aliyoahidi, aliyolipa, na kilichobaki.'
-            : 'One row per member. For each campaign: what they pledged, what they have paid, and what is left.'}
-        </p>
-      </div>
+      <style>{PAGE_CSS}</style>
+
+      {/* ── header ──────────────────────────────────────────────────────── */}
+      <header
+        className="ca-head"
+        style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end',
+          flexWrap: 'wrap', gap: '1.5rem', padding: '1.75rem 1.5rem',
+        }}
+      >
+        <div style={{ flex: '1 1 20rem' }}>
+          <p className="ca-eyebrow font-mono">{sw ? 'Fedha na Mipango' : 'Finance and Planning'}</p>
+          <h1 className="ca-title font-display" style={{ marginTop: '0.5rem' }}>
+            {sw ? 'Kuingiza Ahadi za Mwaka' : 'Import a Year of Pledges'}
+          </h1>
+          <div className="ca-rule" style={{ margin: '0.875rem 0' }} />
+          <p className="ca-sub" style={{ maxWidth: '52ch' }}>
+            {sw
+              ? 'Safu moja kwa kila msharika. Kwa kila ahadi: aliyoahidi, aliyolipa, na kilichobaki.'
+              : 'One row per member. For each campaign: what they pledged, what they have paid, and what is left.'}
+          </p>
+        </div>
+
+        {/* Shown only once a sheet has been read — no zeros before that. */}
+        {prepared.length > 0 && (
+          <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap' }}>
+            <div>
+              <p className="ca-label font-mono">{sw ? 'Tayari' : 'Ready'}</p>
+              <p className="ca-figure font-mono">{sendable.length} / {prepared.length}</p>
+            </div>
+            <div>
+              <p className="ca-label font-mono">{sw ? 'Ahadi (TZS)' : 'Pledged (TZS)'}</p>
+              <p className="ca-figure font-mono">{money(grandTotal)}</p>
+            </div>
+          </div>
+        )}
+      </header>
 
       {/* ⚠ The most important sentence on the page. */}
       <div className="banner banner-info">
@@ -513,7 +572,7 @@ export default function PledgeImportPage() {
 
       {/* ── 1. the year ─────────────────────────────────────────────────── */}
       <div className="card">
-        <div className="card-header"><div className="card-title">1 · {sw ? 'Mwaka' : 'Year'}</div></div>
+        <div className="card-header"><div className="card-title"><span className="ca-step font-mono">01</span>{sw ? 'Mwaka' : 'Year'}</div></div>
         <div className="card-body" style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <div>
             <label className="form-label" htmlFor="yr">{sw ? 'Mwaka wa ahadi' : 'Pledge year'}</label>
@@ -521,11 +580,12 @@ export default function PledgeImportPage() {
               id="yr" className="form-input" type="number" min="2000" max="2100"
               style={{ width: '8rem' }}
               value={year}
-              onChange={(e) => { setYear(Number(e.target.value)); setCampaigns(null); }}
+              disabled={loadingTpl || staging}
+              onChange={(e) => { setYear(Number(e.target.value)); setCampaigns(null); resetSheet(); }}
             />
           </div>
           <button type="button" className="btn btn-primary"
-            onClick={() => loadTemplate(year)} disabled={loadingTpl}>
+            onClick={() => loadTemplate(year)} disabled={loadingTpl || staging}>
             {loadingTpl ? (sw ? 'Inapakia…' : 'Loading…') : (sw ? 'Pata kampeni' : 'Load campaigns')}
           </button>
           {campaigns?.length > 0 && (
@@ -534,6 +594,10 @@ export default function PledgeImportPage() {
             </button>
           )}
         </div>
+
+        {parseError && !campaigns?.length && (
+          <div className="card-footer"><span className="form-error">{parseError}</span></div>
+        )}
 
         {campaigns && (
           <div className="card-footer">
@@ -555,7 +619,7 @@ export default function PledgeImportPage() {
       {/* ── 2. the file ─────────────────────────────────────────────────── */}
       {campaigns?.length > 0 && (
         <div className="card">
-          <div className="card-header"><div className="card-title">2 · {sw ? 'Faili' : 'The sheet'}</div></div>
+          <div className="card-header"><div className="card-title"><span className="ca-step font-mono">02</span>{sw ? 'Faili' : 'The sheet'}</div></div>
           <div className="card-body">
             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv"
               style={{ display: 'none' }}
@@ -578,7 +642,7 @@ export default function PledgeImportPage() {
       {headers.length > 0 && (
         <div className="card">
           <div className="card-header">
-            <div className="card-title">3 · {sw ? 'Unganisha safu wima' : 'Map the columns'}</div>
+            <div className="card-title"><span className="ca-step font-mono">03</span>{sw ? 'Unganisha safu wima' : 'Map the columns'}</div>
             <span className="text-muted">
               {sheetRows.length} {sw ? 'safu' : 'rows'} ·{' '}
               {headerRows === 2
@@ -628,6 +692,13 @@ export default function PledgeImportPage() {
             </table>
           </div>
           <div className="card-footer" style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-start' }}>
+            {hasDuplicateMap && (
+              <span className="text-danger">
+                {sw
+                  ? 'Safu wima mbili zimeunganishwa na kitu kimoja. Puuza mojawapo.'
+                  : 'Two columns are mapped to the same thing. Set one of them to Ignore.'}
+              </span>
+            )}
             {ahadiCol === undefined && (
               <span className="text-danger">
                 {sw ? 'Chagua safu wima ya namba ya ahadi.' : 'One column must be the ahadi number.'}
@@ -663,7 +734,7 @@ export default function PledgeImportPage() {
       {prepared.length > 0 && (
         <div className="card">
           <div className="card-header">
-            <div className="card-title">4 · {sw ? 'Hakiki' : 'Check it'}</div>
+            <div className="card-title"><span className="ca-step font-mono">04</span>{sw ? 'Hakiki' : 'Check it'}</div>
             <span className="text-muted">
               {sendable.length} / {prepared.length} {sw ? 'tayari' : 'ready'}
             </span>
@@ -726,7 +797,7 @@ export default function PledgeImportPage() {
                 {prepared.slice(0, 200).map(p => (
                   <tr key={p.line}>
                     <td className="text-muted">{p.line}</td>
-                    <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                    <td className="ca-num ca-strong font-mono">
                       {p.ahadi_number || '—'}
                     </td>
                     {mappedCampaigns.map(c => {
@@ -739,13 +810,13 @@ export default function PledgeImportPage() {
                       const off = cell.balance !== undefined && cell.balance !== bal;
                       return (
                         <Fragment key={c.id}>
-                          <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          <td className="ca-num font-mono" style={{ textAlign: 'right' }}>
                             {pledged ? money(pledged) : <span className="text-muted">—</span>}
                           </td>
-                          <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          <td className="ca-num font-mono" style={{ textAlign: 'right' }}>
                             {paid ? money(paid) : <span className="text-muted">—</span>}
                           </td>
-                          <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          <td className="ca-num font-mono" style={{ textAlign: 'right' }}>
                             {bal === undefined
                               ? <span className="text-muted">—</span>
                               : off
@@ -757,9 +828,9 @@ export default function PledgeImportPage() {
                         </Fragment>
                       );
                     })}
-                    <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{money(p.total)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{money(p.totalPaid)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{money(p.balance)}</td>
+                    <td className="ca-num ca-strong font-mono" style={{ textAlign: 'right' }}>{money(p.total)}</td>
+                    <td className="ca-num ca-strong font-mono" style={{ textAlign: 'right' }}>{money(p.totalPaid)}</td>
+                    <td className="ca-num ca-strong font-mono" style={{ textAlign: 'right' }}>{money(p.balance)}</td>
                     <td>
                       {p.problem
                         ? <span className="badge badge-danger" title={p.problem}>{sw ? 'Imerukwa' : 'Skipped'}</span>
@@ -784,7 +855,7 @@ export default function PledgeImportPage() {
           <div className="card-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
             <div>
               <div className="text-muted">{sw ? 'Zitatumwa kusubiri idhini' : 'To stage for authorisation'}</div>
-              <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <div className="ca-figure font-mono">
                 {sendable.length}
               </div>
               <div className="text-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -801,7 +872,7 @@ export default function PledgeImportPage() {
               )}
               <button type="button" className="btn btn-primary"
                 onClick={stage}
-                disabled={staging || !sendable.length || sendable.length > IMPORT_ROWS_MAX}>
+                disabled={staging || !sendable.length || sendable.length > IMPORT_ROWS_MAX || hasDuplicateMap || report?.ok}>
                 {staging
                   ? (sw ? 'Inatuma…' : 'Staging…')
                   : (sw ? `Tuma ${sendable.length} kusubiri idhini` : `Stage ${sendable.length} for authorisation`)}

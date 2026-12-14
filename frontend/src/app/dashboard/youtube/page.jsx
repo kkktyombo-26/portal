@@ -111,56 +111,58 @@ function SkeletonCard() {
   );
 }
 
-// Live banner
-function LiveBanner({ live }) {
-  if (!live?.isLive) return null;
+// Live player — the stream plays in the page.
+function LivePlayer({ live, lang }) {
+  if (!live?.isLive || !live.videoId) return null;
+  const sw = lang === 'sw';
+
+  // Browsers only allow autoplay when muted; the viewer unmutes in the player.
+  const src = `https://www.youtube.com/embed/${encodeURIComponent(live.videoId)}`
+    + '?autoplay=1&mute=1&playsinline=1&rel=0';
+
   return (
-    <a
-      href={live.url} target="_blank" rel="noopener noreferrer"
-      className="block mb-6 rounded-xl overflow-hidden border border-neutral-200 no-underline"
-      style={{
-        boxShadow: '0 4px 16px rgba(15,31,61,.10)',
-        transition: 'box-shadow var(--dur-base)',
-      }}
+    <section
+      className="mb-6 rounded-xl overflow-hidden"
+      style={{ background: 'var(--navy-dark)' }}
     >
-      <div
-        className="flex items-center gap-4 p-4 flex-wrap"
-        style={{ background: 'var(--navy-dark)' }}
-      >
-        {live.thumbnail && (
-          <img
-            src={live.thumbnail} alt=""
-            className="w-28 h-16 object-cover rounded-lg flex-shrink-0"
-          />
-        )}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1 flex-wrap">
-            {/* Live badge */}
-            <span
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-2xs font-bold tracking-wider uppercase"
-              style={{ background: 'var(--danger)', color: '#fff' }}
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-pill bg-white animate-pulse"
-                style={{ flexShrink: 0 }}
-              />
-              LIVE NOW
-            </span>
-            {live.viewerCount > 0 && (
-              <span className="text-2xs font-mono" style={{ color: 'rgba(255,255,255,0.5)' }}>
-                {fmt(live.viewerCount)} watching
-              </span>
-            )}
-          </div>
-          <p className="text-sm font-semibold text-white leading-snug truncate">
-            {live.title}
-          </p>
-          <p className="text-2xs mt-0.5" style={{ color: 'rgba(255,255,255,0.4)' }}>
-            Tap to join the live stream →
-          </p>
-        </div>
+      <div style={{ position: 'relative', aspectRatio: '16/9' }}>
+        <iframe
+          key={live.videoId}
+          src={src}
+          title={live.title}
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+          // YouTube refuses to play embeds that send no referrer.
+          referrerPolicy="strict-origin-when-cross-origin"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+        />
       </div>
-    </a>
+
+      <div className="p-4">
+        <div className="flex items-center gap-2 mb-1 flex-wrap">
+          <span
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-2xs font-bold tracking-wider uppercase"
+            style={{ background: 'var(--danger)', color: 'var(--text-inverse)' }}
+          >
+            <span className="w-1.5 h-1.5 rounded-pill bg-white" style={{ flexShrink: 0 }} />
+            {sw ? 'Mubashara' : 'Live now'}
+          </span>
+          {live.viewerCount > 0 && (
+            <span className="text-2xs font-mono" style={{ color: 'rgba(255,255,255,0.5)' }}>
+              {fmt(live.viewerCount)} {sw ? 'wanaangalia' : 'watching'}
+            </span>
+          )}
+        </div>
+        <p className="text-sm font-semibold text-white leading-snug">{live.title}</p>
+        <a
+          href={live.url} target="_blank" rel="noopener noreferrer"
+          className="text-2xs no-underline"
+          style={{ color: 'var(--gold)' }}
+        >
+          {sw ? 'Fungua YouTube (kutoa maoni) →' : 'Open on YouTube (to chat) →'}
+        </a>
+      </div>
+    </section>
   );
 }
 
@@ -360,8 +362,8 @@ export default function YouTubeDashboardPage() {
         </div>
       )}
 
-      {/* ── Live banner ── */}
-      <LiveBanner live={live} />
+      {/* ── Live player ── */}
+      <LivePlayer live={live} lang={lang} />
 
       {/* ── Stats row — uses .stat-card from globals.css ── */}
       <div className="grid grid-cols-3 gap-3 mb-6">

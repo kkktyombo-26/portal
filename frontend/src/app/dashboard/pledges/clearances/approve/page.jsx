@@ -22,13 +22,21 @@
  * Approval is what makes the money count. Until a row is confirmed here,
  * member_pledges.is_fulfilled and every total ignore it.
  *
+ * ONLY WHAT IS ON SCREEN IS DECIDED
+ * A row ticked and then hidden by the elder filter is NOT approved or refused.
+ * It stays ticked and is counted again when the filter shows it.
+ *
+ * VISUAL LANGUAGE
+ * Chrome is dark, content is not: the page header is a dark band with a gold
+ * rule; the queue stays light because people read figures off it. A gold rail
+ * marks a selected row.
+ *
  * Styling policy: globals.css classes and CSS variables. Inline styles are
  * LAYOUT ONLY. A hex literal in this file is a bug.
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../../../../hooks/useAuth';
-import { useTranslation } from '../../../../../lib/i18n';
 import { clearanceApi, CLEARANCE_DECIDE_MAX } from '../../../../../lib/api';
 
 const money = (n) =>
@@ -40,6 +48,8 @@ const dateFmt = (d) => {
   return Number.isNaN(dt.getTime()) ? String(d).slice(0, 10) : dt.toISOString().slice(0, 10);
 };
 
+const sumAmount = (list) => list.reduce((s, r) => s + Number(r.amount || 0), 0);
+
 const METHOD_LABEL = {
   cash:          { sw: 'Taslimu', en: 'Cash' },
   mobile_money:  { sw: 'Simu',    en: 'Mobile' },
@@ -47,9 +57,53 @@ const METHOD_LABEL = {
   cheque:        { sw: 'Hundi',   en: 'Cheque' },
 };
 
+// Scoped under .ca- so nothing leaks into other screens.
+const PAGE_CSS = `
+  .ca-head {
+    background: var(--navy-dark);
+    border-left: 4px solid var(--gold);
+    color: var(--text-inverse);
+  }
+  .ca-eyebrow {
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--gold);
+  }
+  .ca-head .ca-title {
+    color: var(--text-inverse);
+    font-size: clamp(1.5rem, 3vw, 2.25rem);
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+  }
+  .ca-rule { width: 48px; height: 3px; border-radius: 2px; background: var(--gold); }
+  .ca-head .ca-sub  { color: rgba(255,255,255,.62); font-size: 0.875rem; line-height: 1.7; }
+  .ca-head .ca-label {
+    color: rgba(255,255,255,.45);
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .ca-figure {
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .ca-num    { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ca-strong { font-weight: 700; }
+
+  .ca-table tbody tr { transition: background 150ms ease; }
+  .ca-table tbody tr.row-selected td:first-child { box-shadow: inset 2px 0 0 var(--gold); }
+  .ca-table input[type="checkbox"] { accent-color: var(--gold); }
+`;
+
 export default function ClearanceApprovalPage() {
   const { lang, access } = useAuth();
-  const { t } = useTranslation(lang);
   const sw = lang !== 'en';
 
   const [rows, setRows]       = useState([]);
@@ -102,8 +156,7 @@ export default function ClearanceApprovalPage() {
   );
 
   // Selection is tracked by id, not by index, so filtering cannot shift what
-  // is selected — the bug where a hidden row gets approved because a visible
-  // one at the same index was ticked.
+  // is selected.
   const visibleIds = useMemo(() => visible.map((r) => r.id), [visible]);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
 
@@ -124,15 +177,17 @@ export default function ClearanceApprovalPage() {
     });
   }
 
+  // ⚠ Built from `visible`, not `rows`: a hidden row must never be decided.
   const selectedRows = useMemo(
-    () => rows.filter((r) => selected.has(r.id)),
-    [rows, selected]
+    () => visible.filter((r) => selected.has(r.id)),
+    [visible, selected]
   );
-  const selectedTotal = selectedRows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  const queueTotal    = visible.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const hiddenCount   = selected.size - selectedRows.length;
+  const selectedTotal = sumAmount(selectedRows);
+  const queueTotal    = sumAmount(visible);
 
   async function decide(kind) {
-    const ids = [...selected];
+    const ids = selectedRows.map((r) => r.id);
     if (!ids.length) return;
     setBusy(true);
     setNotice(null);
@@ -186,15 +241,40 @@ export default function ClearanceApprovalPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <style>{PAGE_CSS}</style>
 
-      <div>
-        <h1 className="page-title">{sw ? 'Idhini ya Malipo ya Ahadi' : 'Authorise Pledge Clearances'}</h1>
-        <p className="page-subtitle">
-          {sw
-            ? 'Malipo yaliyoingizwa na wazee. Hayahesabiki kwenye salio hadi uthibitishe hapa.'
-            : 'Clearances recorded by elders. Nothing counts toward a pledge until you confirm it here.'}
-        </p>
-      </div>
+      {/* ── header ──────────────────────────────────────────────────────── */}
+      <header
+        className="ca-head"
+        style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end',
+          flexWrap: 'wrap', gap: '1.5rem', padding: '1.75rem 1.5rem',
+        }}
+      >
+        <div style={{ flex: '1 1 20rem' }}>
+          <p className="ca-eyebrow font-mono">{sw ? 'Fedha na Mipango' : 'Finance and Planning'}</p>
+          <h1 className="ca-title font-display" style={{ marginTop: '0.5rem' }}>
+            {sw ? 'Idhini ya Malipo ya Ahadi' : 'Authorise Pledge Clearances'}
+          </h1>
+          <div className="ca-rule" style={{ margin: '0.875rem 0' }} />
+          <p className="ca-sub" style={{ maxWidth: '52ch' }}>
+            {sw
+              ? 'Malipo yaliyoingizwa na wazee. Hayahesabiki kwenye salio hadi uthibitishe hapa.'
+              : 'Clearances recorded by elders. Nothing counts toward a pledge until you confirm it here.'}
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap' }}>
+          <div>
+            <p className="ca-label font-mono">{sw ? 'Yanasubiri' : 'Awaiting'}</p>
+            <p className="ca-figure font-mono">{loading || error ? '—' : visible.length}</p>
+          </div>
+          <div>
+            <p className="ca-label font-mono">{sw ? 'Jumla (TZS)' : 'Total (TZS)'}</p>
+            <p className="ca-figure font-mono">{loading || error ? '—' : money(queueTotal)}</p>
+          </div>
+        </div>
+      </header>
 
       {notice && (
         <div className={`banner ${notice.ok ? 'banner-success' : 'banner-danger'}`} role="status">
@@ -203,57 +283,46 @@ export default function ClearanceApprovalPage() {
       )}
       {error && <div className="banner banner-danger">{error}</div>}
 
-      {/* ── toolbar ─────────────────────────────────────────────────────── */}
-      <div className="card">
-        <div
-          className="card-body"
-          style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap', justifyContent: 'space-between' }}
-        >
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-            <div>
-              <label className="form-label" htmlFor="elder-filter">{sw ? 'Mzee' : 'Elder'}</label>
-              <select
-                id="elder-filter"
-                className="form-select"
-                value={filterElder}
-                onChange={(e) => setFilterElder(e.target.value)}
-              >
-                <option value="">{sw ? 'Wote' : 'All'}</option>
-                {elders.map(([id, name]) => (
-                  <option key={id} value={String(id)}>{name}</option>
-                ))}
-              </select>
-            </div>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={loading || busy}>
-              {sw ? 'Pakia upya' : 'Refresh'}
-            </button>
-          </div>
-
-          <div style={{ textAlign: 'right' }}>
-            <div className="text-muted">{sw ? 'Yanasubiri' : 'Awaiting decision'}</div>
-            <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {visible.length} <span className="text-muted">· {money(queueTotal)} TZS</span>
-            </div>
-          </div>
+      {/* ── toolbar — spacing separates it, not a box ───────────────────── */}
+      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <div>
+          <label className="form-label" htmlFor="elder-filter">{sw ? 'Mzee' : 'Elder'}</label>
+          <select
+            id="elder-filter"
+            className="form-select"
+            value={filterElder}
+            onChange={(e) => setFilterElder(e.target.value)}
+          >
+            <option value="">{sw ? 'Wote' : 'All'}</option>
+            {elders.map(([id, name]) => (
+              <option key={id} value={String(id)}>{name}</option>
+            ))}
+          </select>
         </div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={loading || busy}>
+          {sw ? 'Pakia upya' : 'Refresh'}
+        </button>
       </div>
 
       {/* ── queue ───────────────────────────────────────────────────────── */}
       {loading ? (
         <div className="card"><div className="card-body">{sw ? 'Inapakia…' : 'Loading…'}</div></div>
       ) : visible.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-state-title">{sw ? 'Hakuna linalosubiri idhini' : 'Nothing awaiting approval'}</div>
-          <div className="empty-state-body">
-            {sw
-              ? 'Malipo yote yaliyoingizwa na wazee yameshughulikiwa.'
-              : 'Every elder-recorded clearance has been decided.'}
+        // A failed load is not an empty queue; the error banner speaks alone.
+        !error && (
+          <div className="empty-state">
+            <div className="empty-state-title">{sw ? 'Hakuna linalosubiri idhini' : 'Nothing awaiting approval'}</div>
+            <div className="empty-state-body">
+              {sw
+                ? 'Malipo yote yaliyoingizwa na wazee yameshughulikiwa.'
+                : 'Every elder-recorded clearance has been decided.'}
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <div className="card">
           <div className="table-wrap" style={{ overflowX: 'auto' }}>
-            <table className="data-table">
+            <table className="data-table ca-table">
               <thead>
                 <tr>
                   <th style={{ width: '2.5rem' }}>
@@ -261,6 +330,7 @@ export default function ClearanceApprovalPage() {
                       type="checkbox"
                       checked={allVisibleSelected}
                       onChange={toggleAllVisible}
+                      disabled={busy}
                       aria-label={sw ? 'Chagua yote' : 'Select all'}
                     />
                   </th>
@@ -288,10 +358,11 @@ export default function ClearanceApprovalPage() {
                           type="checkbox"
                           checked={isSel}
                           onChange={() => toggle(r.id)}
-                          aria-label={`${sw ? 'Chagua' : 'Select'} ${r.ahadi_number}`}
+                          disabled={busy}
+                          aria-label={`${sw ? 'Chagua' : 'Select'} ${r.ahadi_number || r.member_name || r.id}`}
                         />
                       </td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{r.ahadi_number || '—'}</td>
+                      <td className="ca-num ca-strong font-mono">{r.ahadi_number || '—'}</td>
                       <td>
                         {r.member_name || '—'}
                         {r.jumuiya && <div className="text-muted">{r.jumuiya}</div>}
@@ -300,7 +371,7 @@ export default function ClearanceApprovalPage() {
                         {r.campaign_name || '—'}
                         <span className="text-muted"> · {r.pledge_year}</span>
                       </td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                      <td className="ca-num ca-strong font-mono" style={{ textAlign: 'right' }}>
                         {money(r.amount)}
                         {/* Worth a look before confirming, not a blocker: a
                             member may legitimately give more than pledged. */}
@@ -312,7 +383,7 @@ export default function ClearanceApprovalPage() {
                           </div>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      <td className="ca-num font-mono" style={{ textAlign: 'right' }}>
                         {money(r.confirmed_to_date)}
                         {/* "45,000 / 0" reads as a broken record. Since
                             BSS-KKKT-2026-010 a member can be subscribed to a
@@ -323,7 +394,7 @@ export default function ClearanceApprovalPage() {
                           : <span className="text-muted"> · {sw ? 'hakuna ahadi' : 'no pledge set'}</span>}
                       </td>
                       <td>{(METHOD_LABEL[r.payment_method] || {})[sw ? 'sw' : 'en'] || r.payment_method || '—'}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{dateFmt(r.payment_date)}</td>
+                      <td className="ca-num font-mono">{dateFmt(r.payment_date)}</td>
                       <td>{r.receipt_number || <span className="text-muted">—</span>}</td>
                       <td>{r.recorded_by_name || '—'}</td>
                     </tr>
@@ -342,9 +413,16 @@ export default function ClearanceApprovalPage() {
               <div className="text-muted">
                 {sw ? 'Yaliyochaguliwa' : 'Selected'}: {selectedRows.length}
               </div>
-              <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <div className="ca-figure font-mono">
                 {money(selectedTotal)} <span className="text-muted">TZS</span>
               </div>
+              {hiddenCount > 0 && (
+                <div className="text-muted">
+                  {sw
+                    ? `Yaliyofichwa na kichujio: ${hiddenCount} (hayatashughulikiwa)`
+                    : `${hiddenCount} hidden by the filter will not be decided`}
+                </div>
+              )}
             </div>
 
             {rejecting ? (
@@ -365,7 +443,7 @@ export default function ClearanceApprovalPage() {
                 <button type="button" className="btn btn-ghost" onClick={() => { setRejecting(false); setReason(''); }} disabled={busy}>
                   {sw ? 'Acha' : 'Cancel'}
                 </button>
-                <button type="button" className="btn btn-danger" onClick={() => decide('reject')} disabled={busy}>
+                <button type="button" className="btn btn-danger" onClick={() => decide('reject')} disabled={busy || !selectedRows.length}>
                   {busy ? (sw ? 'Inatuma…' : 'Working…') : (sw ? `Kataa ${selectedRows.length}` : `Refuse ${selectedRows.length}`)}
                 </button>
               </div>

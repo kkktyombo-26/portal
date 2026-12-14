@@ -504,6 +504,56 @@ function ChannelTab({ ytData, ytLoading, ytError, watchData, watchLoading, watch
   );
 }
 
+// ── Live player ───────────────────────────────────────────────────
+// Starts muted: browsers only allow muted autoplay, and sound from this
+// page on the streaming computer could feed back into the broadcast.
+function LivePlayer({ live, t }) {
+  const src = `https://www.youtube.com/embed/${encodeURIComponent(live.videoId)}`
+    + '?autoplay=1&mute=1&playsinline=1&rel=0';
+
+  return (
+    <section className="mb-6 rounded-lg overflow-hidden" style={{ background: 'var(--navy-dark)' }}>
+      <div style={{ position: 'relative', aspectRatio: '16/9' }}>
+        <iframe
+          key={live.videoId}
+          src={src}
+          title={live.title}
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+          // YouTube refuses to play embeds that send no referrer.
+          referrerPolicy="strict-origin-when-cross-origin"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+        />
+      </div>
+
+      <div className="flex items-center gap-4 px-4 py-3 flex-wrap">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <span
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-2xs font-bold tracking-wider uppercase text-white"
+              style={{ background: 'var(--danger)' }}
+            >
+              <span className="w-1.5 h-1.5 rounded-pill animate-pulse flex-shrink-0" />
+              {t('live_now')}
+            </span>
+            <span className="text-2xs font-mono" style={{ color: 'rgba(255,255,255,0.45)' }}>
+              {fmt(live.viewerCount)} {t('watching')}
+            </span>
+          </div>
+          <p className="text-sm font-semibold text-white">{live.title}</p>
+        </div>
+        <a
+          href={live.url} target="_blank" rel="noopener noreferrer"
+          className="text-sm flex-shrink-0 no-underline"
+          style={{ color: 'var(--gold)' }}
+        >
+          {t('open')} ↗
+        </a>
+      </div>
+    </section>
+  );
+}
+
 // ── Page ──────────────────────────────────────────────────────────
 export default function ITDashboardPage() {
   const { lang, switchLang } = useAuth();
@@ -604,41 +654,8 @@ export default function ITDashboardPage() {
         </div>
       </div>
 
-      {/* ── Live stream banner ── */}
-      {live?.isLive && (
-        <a
-          href={live.url} target="_blank" rel="noopener noreferrer"
-          className="block mb-6 rounded-lg overflow-hidden border border-neutral-200 no-underline"
-          style={{ boxShadow: '0 4px 16px rgba(15,31,61,.10)' }}
-        >
-          <div
-            className="flex items-center gap-4 px-4 py-3 flex-wrap"
-            style={{ background: 'var(--navy-dark)' }}
-          >
-            {live.thumbnail && (
-              <img src={live.thumbnail} alt="" className="w-24 h-14 object-cover rounded-lg flex-shrink-0" />
-            )}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-1">
-                <span
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-2xs font-bold tracking-wider uppercase text-white"
-                  style={{ background: 'var(--danger)' }}
-                >
-                  <span className="w-1.5 h-1.5 rounded-pill animate-pulse flex-shrink-0" />
-                  {t('live_now')}
-                </span>
-                <span className="text-2xs font-mono" style={{ color: 'rgba(255,255,255,0.45)' }}>
-                  {fmt(live.viewerCount)} {t('watching')}
-                </span>
-              </div>
-              <p className="text-sm font-semibold text-white truncate">{live.title}</p>
-            </div>
-            <span className="text-sm flex-shrink-0" style={{ color: 'rgba(255,255,255,0.4)' }}>
-              {t('open')} ↗
-            </span>
-          </div>
-        </a>
-      )}
+      {/* ── Live player ── */}
+      {live?.isLive && live.videoId && <LivePlayer live={live} t={t} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-[200px_1fr] gap-5">
 
