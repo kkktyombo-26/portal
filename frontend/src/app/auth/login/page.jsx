@@ -42,9 +42,33 @@
  * could pass it and let the server narrow to one column; that is a change to
  * the login path, so it is flagged rather than made.
  *
- * Styling note: this page is a standalone auth card outside the dashboard
- * shell and keeps its own inline palette, deliberately — it loads before the
- * app chrome and must not depend on it.
+ * ── Visual language: same as the landing page ──────────────────────────────
+ * The note that used to be here said this page "keeps its own inline palette,
+ * deliberately — it loads before the app chrome and must not depend on it".
+ * That was not true of the file: it already used the globals.css classes
+ * field-input and btn-primary, so it depended on globals.css like everything
+ * else, and the landing page — which is also outside the dashboard shell —
+ * runs on the same variables. A login screen on a different palette from the
+ * site that links to it reads as a different product.
+ *
+ *   • DARK GROUND, LIGHT FORM. The page is --navy-dark, like the landing page.
+ *     The form itself is a working surface — somebody is typing a password into
+ *     it — so it is a light card, with the gold rail along its top edge.
+ *   • NO DECORATION. The cross watermark is gone; the Luther rose in a gold
+ *     ring (the nav's mark) carries the identity.
+ *   • NO HEX LITERALS, NO IMPERATIVE STYLE WRITES. Colour is a variable or a
+ *     mix of one, and hover / focus / active live in LG_CSS (lg- prefix).
+ *
+ * ⚠ THE DEMO ACCOUNTS PANEL STILL SHIPS WITH THIS PAGE, PASSWORDS INCLUDED.
+ *   It is restyled and otherwise untouched, because removing or gating it is
+ *   not a styling decision — but a sign-in screen that prints working
+ *   credentials for the Mchungaji and an elder should not reach production.
+ *   The usual fix is to render it only when
+ *   process.env.NODE_ENV !== 'production'.
+ *
+ * ⚠ THE LOGO WAS HOTLINKED FROM CLOUDINARY. The rest of the site serves
+ *   /luther.webp from its own origin, and so does this file now: one fewer
+ *   third party on the one page that handles passwords.
  */
 
 import { useState } from 'react';
@@ -81,6 +105,100 @@ const MODES = [
   { key: 'ahadi', tabSw: 'Ahadi',  tabEn: 'Pledge' },
   { key: 'email', tabSw: 'Email',  tabEn: 'Email'  },
 ];
+
+// Variables only. Hover, focus and active live here, not in onMouse* handlers.
+const LG_CSS = `
+  .lg-page {
+    min-height: 100vh; background: var(--navy-dark);
+    display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  }
+  .lg-card {
+    position: relative; overflow: hidden; width: 100%; max-width: 420px;
+    background: var(--surface-card); color: var(--text-primary);
+    border-radius: 12px; padding: 40px 32px 32px;
+    box-shadow: 0 24px 60px -12px rgba(0,0,0,.55);
+  }
+  .lg-card::before {                       /* the gold rail, along the top edge */
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px;
+    background: linear-gradient(to right, var(--gold-dark), var(--gold), var(--gold-dark));
+  }
+
+  .lg-label { display: block; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); }
+
+  /* Mode selector */
+  .lg-seg {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; margin-bottom: 14px;
+    background: var(--surface-page); border: 1px solid var(--border-default); border-radius: 10px;
+  }
+  .lg-seg button {
+    appearance: none; border: none; cursor: pointer; padding: 8px 4px; border-radius: 7px;
+    font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em;
+    background: transparent; color: var(--text-secondary);
+    transition: background var(--dur-fast) var(--ease-default), color var(--dur-fast) var(--ease-default);
+  }
+  .lg-seg button:hover { color: var(--navy); }
+  .lg-seg button[aria-checked='true'] { background: var(--navy); color: var(--text-inverse); }
+
+  /* Identifier field */
+  .lg-field {
+    display: flex; align-items: center; height: 46px; overflow: hidden;
+    background: var(--surface-card); border: 1px solid var(--border-strong); border-radius: 8px;
+    transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .lg-field:focus-within { border-color: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 30%, transparent); }
+  .lg-field input {
+    flex: 1; height: 100%; border: none; background: transparent; outline: none;
+    padding: 0 14px 0 10px; font-size: 0.9375rem; font-weight: 600; letter-spacing: 0.03em; color: var(--text-primary);
+  }
+  .lg-badge { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; flex-shrink: 0; color: var(--text-tertiary); }
+  .lg-code  { font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.02em; color: var(--navy); }
+  .lg-divider { width: 1px; height: 22px; background: var(--border-default); flex-shrink: 0; }
+  .lg-dot { width: 7px; height: 7px; border-radius: 50%; margin-right: 14px; flex-shrink: 0; background: var(--border-strong); transition: background var(--dur-base); }
+  .lg-dot[data-complete='true'] { background: var(--success); }
+
+  .lg-text-btn {
+    background: none; border: none; padding: 0; cursor: pointer;
+    font-size: 0.75rem; font-weight: 700; color: var(--gold-dark);
+    transition: color var(--dur-fast);
+  }
+  .lg-text-btn:hover { color: var(--navy); }
+  .lg-eye {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    background: none; border: none; cursor: pointer; padding: 4px; line-height: 1;
+    display: flex; align-items: center; color: var(--text-tertiary);
+    transition: color var(--dur-fast);
+  }
+  .lg-eye:hover { color: var(--navy); }
+
+  .lg-error {
+    padding: 10px 14px; border-radius: 8px; font-size: 0.8125rem; line-height: 1.5;
+    color: var(--danger); background: var(--danger-bg);
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  }
+
+  .lg-register { font-weight: 800; color: var(--navy); text-decoration: none; border-bottom: 2px solid var(--gold); padding-bottom: 1px; transition: color var(--dur-fast); }
+  .lg-register:hover { color: var(--gold-dark); }
+
+  /* Demo accounts */
+  .lg-demo-row {
+    display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; width: 100%;
+    background: none; border: none; cursor: pointer; padding: 6px 6px; border-radius: 6px; text-align: left;
+    font-size: 0.6875rem; color: var(--text-secondary); transition: background var(--dur-fast);
+  }
+  .lg-demo-row:hover { background: var(--border-subtle); }
+  .lg-demo-role {
+    font-size: 0.5625rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--navy-dark); background: var(--gold); border-radius: 2px; padding: 2px 7px;
+  }
+
+  .lg-page :is(button, a, input, summary):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .lg-field input:focus-visible { outline: none; }          /* the wrapper shows the ring */
+  .lg-page summary::-webkit-details-marker { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lg-page *, .lg-page *::before, .lg-page *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+  }
+`;
 
 export default function LoginPage() {
   const { login, lang } = useAuth();
@@ -163,356 +281,242 @@ export default function LoginPage() {
   const idInputMode    = idMode === 'phone' ? 'numeric' : idMode === 'email' ? 'email' : 'text';
   const idAutoComplete = idMode === 'phone' ? 'tel-national' : idMode === 'email' ? 'email' : 'off';
 
-  // Green dot: complete / grey dot: in-progress
-  const dotColor = isIdComplete
-    ? '#16A34A'
-    : (inputVal.length > 0 ? '#E5E7EB' : null);
-
-  // ── Cross watermark ────────────────────────────────────────────────────────
-  const CrossWatermark = () => (
-    <div aria-hidden style={{
-      position: 'absolute', top: 0, right: 0,
-      width: 220, height: 220, overflow: 'hidden',
-      pointerEvents: 'none', opacity: 0.04,
-    }}>
-      <div style={{ position: 'absolute', top: 16, right: 80, width: 12, height: 120, background: '#1B3A6B', borderRadius: 3 }} />
-      <div style={{ position: 'absolute', top: 58, right: 30, width: 100, height: 12, background: '#1B3A6B', borderRadius: 3 }} />
-    </div>
-  );
+  // Success dot: complete / neutral dot: in-progress / none: empty
+  const showDot = inputVal.length > 0;
 
   return (
-    <PageShell>
-      <CrossWatermark />
-      <LogoBlock sw={sw} />
+    <div className="lg-page">
+      <style>{LG_CSS}</style>
 
-      <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {error && <ErrorBanner msg={error} />}
+      <div className="lg-card animate-slide-up">
+        <LogoBlock sw={sw} />
 
-        {/* ── Identifier — phone / pledge number / email ── */}
-        <div>
-          {/* Static selector. Three buttons, one chosen; nothing is inferred
-              from what gets typed. role=radiogroup rather than three pressed
-              buttons, because the choice is mutually exclusive. */}
-          <div
-            role="radiogroup"
-            aria-label={sw ? 'Ingia kwa kutumia' : 'Sign in using'}
-            style={styles.segmented}
-          >
-            {MODES.map((m) => {
-              const active = idMode === m.key;
-              return (
-                <button
-                  key={m.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => handleModeChange(m.key)}
-                  style={{
-                    ...styles.segment,
-                    ...(active ? styles.segmentActive : null),
-                  }}
-                >
-                  {sw ? m.tabSw : m.tabEn}
-                </button>
-              );
-            })}
-          </div>
+        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {error && <div className="lg-error" role="alert">{error}</div>}
 
-          <label style={{ ...styles.label, margin: '0 0 6px' }} htmlFor="login-identifier">
-            {idLabel}
-          </label>
-
-          <div style={styles.phoneWrap}>
-            {/* ── Left badge — follows the chosen mode ── */}
-            <div style={styles.countryBadge}>
-              {idMode === 'phone' ? (
-                <>
-                  <span style={{ fontSize: 15, lineHeight: 1 }}>🇹🇿</span>
-                  <span style={styles.countryCode}>+255</span>
-                </>
-              ) : idMode === 'email' ? (
-                // Envelope icon
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                  stroke="#6B7280" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="2" y="4" width="20" height="16" rx="2" />
-                  <path d="M2 7l10 7L22 7" />
-                </svg>
-              ) : (
-                // Hash / ID icon
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                  stroke="#6B7280" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="4" y1="9"  x2="20" y2="9"  />
-                  <line x1="4" y1="15" x2="20" y2="15" />
-                  <line x1="10" y1="3" x2="8"  y2="21" />
-                  <line x1="16" y1="3" x2="14" y2="21" />
-                </svg>
-              )}
+          {/* ── Identifier — phone / pledge number / email ── */}
+          <div>
+            {/* Static selector. Three buttons, one chosen; nothing is inferred
+                from what gets typed. role=radiogroup rather than three pressed
+                buttons, because the choice is mutually exclusive. */}
+            <div
+              role="radiogroup"
+              aria-label={sw ? 'Ingia kwa kutumia' : 'Sign in using'}
+              className="lg-seg"
+            >
+              {MODES.map((m) => {
+                const active = idMode === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => handleModeChange(m.key)}
+                  >
+                    {sw ? m.tabSw : m.tabEn}
+                  </button>
+                );
+              })}
             </div>
 
-            <div style={styles.phoneDivider} />
+            <label className="lg-label" style={{ marginBottom: 7 }} htmlFor="login-identifier">
+              {idLabel}
+            </label>
 
-            <input
-              id="login-identifier"
-              // Remounts on a mode change, so the browser does not offer
-              // phone autofill into the pledge-number box.
-              key={idMode}
-              type={idInputType}
-              inputMode={idInputMode}
-              value={inputVal}
-              onChange={e => handleIdChange(e.target.value)}
-              placeholder={idPlaceholder}
-              autoFocus
-              autoComplete={idAutoComplete}
-              required
-              style={{
-                border: 'none', background: 'transparent', flex: 1,
-                padding: '0 14px 0 10px', fontSize: 15, fontWeight: 500,
-                color: '#111827', outline: 'none', letterSpacing: '0.03em', height: '100%',
-              }}
-            />
+            <div className="lg-field">
+              {/* ── Left badge — follows the chosen mode ── */}
+              <div className="lg-badge">
+                {idMode === 'phone' ? (
+                  <>
+                    <span style={{ fontSize: 15, lineHeight: 1 }} aria-hidden="true">🇹🇿</span>
+                    <span className="lg-code font-mono">+255</span>
+                  </>
+                ) : idMode === 'email' ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="16" rx="2" />
+                    <path d="M2 7l10 7L22 7" />
+                  </svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <line x1="4" y1="9"  x2="20" y2="9"  />
+                    <line x1="4" y1="15" x2="20" y2="15" />
+                    <line x1="10" y1="3" x2="8"  y2="21" />
+                    <line x1="16" y1="3" x2="14" y2="21" />
+                  </svg>
+                )}
+              </div>
 
-            {/* Completion dot */}
-            {dotColor && (
-              <div style={{
-                width: 7, height: 7, borderRadius: '50%', marginRight: 14, flexShrink: 0,
-                background: dotColor,
-                transition: 'background 200ms ease',
-              }} />
+              <div className="lg-divider" />
+
+              <input
+                id="login-identifier"
+                // Remounts on a mode change, so the browser does not offer
+                // phone autofill into the pledge-number box.
+                key={idMode}
+                className={idMode === 'email' ? undefined : 'font-mono'}
+                type={idInputType}
+                inputMode={idInputMode}
+                value={inputVal}
+                onChange={e => handleIdChange(e.target.value)}
+                placeholder={idPlaceholder}
+                autoFocus
+                autoComplete={idAutoComplete}
+                required
+              />
+
+              {/* Completion dot */}
+              {showDot && <div className="lg-dot" data-complete={isIdComplete} aria-hidden="true" />}
+            </div>
+
+            {/* Phone-mode digit countdown. Phone only: a pledge number has no
+                expected length, so counting down to one would be a lie. */}
+            {idMode === 'phone' && localDigits.length > 0 && localDigits.length < 9 && (
+              <p className="font-mono" style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--text-tertiary)' }}>
+                {sw
+                  ? `Tarakimu ${9 - localDigits.length} zaidi zinahitajika`
+                  : `${9 - localDigits.length} more digit${9 - localDigits.length !== 1 ? 's' : ''} needed`}
+              </p>
             )}
           </div>
 
-          {/* Phone-mode digit countdown. Phone only: a pledge number has no
-              expected length, so counting down to one would be a lie. */}
-          {idMode === 'phone' && localDigits.length > 0 && localDigits.length < 9 && (
-            <p style={{ margin: '4px 0 0', fontSize: 11, color: '#9CA3AF' }}>
-              {sw
-                ? `Tarakimu ${9 - localDigits.length} zaidi zinahitajika`
-                : `${9 - localDigits.length} more digit${9 - localDigits.length !== 1 ? 's' : ''} needed`}
-            </p>
-          )}
-        </div>
-
-        {/* ── Password ── */}
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <label style={{ ...styles.label, margin: 0 }} htmlFor="login-password">
-              {sw ? 'Nenosiri' : 'Password'}
-            </label>
-            <button
-              type="button"
-              onClick={() => router.push('/pata-akaunti')}
-              style={styles.textBtn}
-            >
-              {sw ? 'Umesahau?' : 'Forgot?'}
-            </button>
-          </div>
-          <div style={{ position: 'relative' }}>
-            <input
-              id="login-password"
-              className="field-input"
-              type={showPass ? 'text' : 'password'}
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-              autoComplete="current-password"
-              style={{ paddingRight: 44 }}
-            />
-            <EyeToggle show={showPass} onToggle={() => setShowPass(p => !p)} />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading || !isIdComplete || !password}
-          className="btn-primary w-full justify-center"
-          style={{ marginTop: 2 }}
-        >
-          {loading
-            ? <Spinner label={sw ? 'Inaingia...' : 'Signing in…'} />
-            : (sw ? 'Ingia' : 'Sign In')}
-        </button>
-      </form>
-
-      <div style={{ height: 1, background: '#E5E7EB', margin: '20px 0' }} />
-
-      <p style={{ textAlign: 'center', fontSize: 13, color: '#6B7280', margin: 0 }}>
-        {sw ? 'Huna akaunti?' : "Don't have an account?"}{' '}
-        <Link
-          href="/auth/register"
-          style={{ fontWeight: 700, color: '#1B3A6B', textDecoration: 'underline', textUnderlineOffset: 2 }}
-        >
-          {sw ? 'Jisajili' : 'Register'}
-        </Link>
-      </p>
-
-      <details style={{ marginTop: 20 }}>
-        <summary style={{
-          fontSize: 11, fontWeight: 700, color: '#9CA3AF',
-          textTransform: 'uppercase', letterSpacing: '0.06em',
-          cursor: 'pointer', userSelect: 'none', listStyle: 'none', textAlign: 'center',
-        }}>
-          {sw ? '▾ Akaunti za Majaribio' : '▾ Demo Accounts'}
-        </summary>
-        <div style={{
-          marginTop: 12, padding: '14px 16px',
-          background: '#F5F0E8', borderRadius: 8, border: '1px solid #E8DFC8',
-        }}>
-          <div style={{ display: 'grid', gap: 4, fontFamily: 'monospace', fontSize: 11, color: '#6B7280' }}>
-            {[
-              ['711000001', 'pastor123', 'Mchungaji'],
-              ['722000002', 'elder123',  'Mzee'],
-              ['711000003', 'choir123',  'Kwaya'],
-              ['733000004', 'member123', 'Mwanakamati'],
-            ].map(([digits, pass, role]) => (
+          {/* ── Password ── */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
+              <label className="lg-label" htmlFor="login-password">
+                {sw ? 'Nenosiri' : 'Password'}
+              </label>
               <button
-                key={digits}
                 type="button"
-                onClick={() => {
-                  // These are phone numbers, so switch the selector too —
-                  // filling the box while Pledge is ticked would submit a
-                  // 9-digit phone number as a pledge number and fail.
-                  setIdMode('phone');
-                  setInputVal(formatLocal(digits));
-                  setPassword(pass);
-                  setError(null);
-                }}
-                style={{
-                  display: 'grid', gridTemplateColumns: '1fr auto auto',
-                  gap: 8, alignItems: 'center',
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  padding: '6px 4px', borderRadius: 4, textAlign: 'left',
-                  color: '#6B7280', fontFamily: 'monospace', fontSize: 11,
-                  transition: 'background 0.1s',
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = '#EDE8D8'}
-                onMouseLeave={e => e.currentTarget.style.background = 'none'}
+                onClick={() => router.push('/pata-akaunti')}
+                className="lg-text-btn"
               >
-                <span style={{ color: '#374151', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span>🇹🇿</span>
-                  <span>+255 {formatLocal(digits)}</span>
-                </span>
-                <span>{pass}</span>
-                <span style={{
-                  fontSize: 10, fontWeight: 700, color: '#1B3A6B',
-                  background: '#D1DCF0', borderRadius: 4, padding: '1px 6px',
-                  textTransform: 'uppercase', letterSpacing: '0.04em',
-                }}>
-                  {role}
-                </span>
+                {sw ? 'Umesahau?' : 'Forgot?'}
               </button>
-            ))}
+            </div>
+            <div style={{ position: 'relative' }}>
+              <input
+                id="login-password"
+                className="field-input"
+                type={showPass ? 'text' : 'password'}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder="••••••••"
+                required
+                autoComplete="current-password"
+                style={{ paddingRight: 44 }}
+              />
+              <EyeToggle show={showPass} onToggle={() => setShowPass(p => !p)} sw={sw} />
+            </div>
           </div>
-          <p style={{ margin: '8px 0 0', fontSize: 10, color: '#9CA3AF', textAlign: 'center' }}>
-            {sw ? 'Bonyeza mstari ili ujaze fomu otomatiki' : 'Click a row to auto-fill'}
-          </p>
-        </div>
-      </details>
-    </PageShell>
-  );
-}
 
-// ─── shared styles ────────────────────────────────────────────────────────────
-const styles = {
-  label: {
-    display: 'block', fontSize: 12, fontWeight: 600,
-    color: '#374151', marginBottom: 6, letterSpacing: '0.02em',
-  },
-  textBtn: {
-    background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-    fontSize: 12, color: '#1B3A6B', fontWeight: 600,
-    textDecoration: 'underline', textUnderlineOffset: 2,
-  },
-  segmented: {
-    display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)',
-    gap: 3, padding: 3, marginBottom: 12,
-    background: '#F3EFE6', border: '1px solid #DDD8CE', borderRadius: 9,
-  },
-  segment: {
-    appearance: 'none', border: 'none', cursor: 'pointer',
-    padding: '8px 4px', borderRadius: 6,
-    fontSize: 12, fontWeight: 600, letterSpacing: '0.01em',
-    background: 'transparent', color: '#6B7280',
-    transition: 'background 140ms ease, color 140ms ease',
-  },
-  segmentActive: {
-    background: '#1B3A6B', color: '#FDFCF9',
-    boxShadow: '0 1px 2px rgba(27,58,107,0.25)',
-  },
-  phoneWrap: {
-    display: 'flex', alignItems: 'center', height: 44,
-    border: '1.5px solid #DDD8CE', borderRadius: 8,
-    background: '#FDFCF9', overflow: 'hidden',
-    transition: 'border-color 150ms ease',
-  },
-  countryBadge: {
-    display: 'flex', alignItems: 'center', gap: 5,
-    padding: '0 10px 0 12px', flexShrink: 0,
-  },
-  countryCode: {
-    fontSize: 13, fontWeight: 700, color: '#1B3A6B', letterSpacing: '0.01em',
-  },
-  phoneDivider: {
-    width: 1, height: 22, background: '#DDD8CE', flexShrink: 0,
-  },
-};
+          <button
+            type="submit"
+            disabled={loading || !isIdComplete || !password}
+            className="btn-primary w-full justify-center"
+            style={{ marginTop: 2, borderRadius: 99 }}
+          >
+            {loading
+              ? <Spinner label={sw ? 'Inaingia...' : 'Signing in…'} />
+              : (sw ? 'Ingia' : 'Sign In')}
+          </button>
+        </form>
 
-// ─── sub-components ───────────────────────────────────────────────────────────
+        <div style={{ height: 1, background: 'var(--border-default)', margin: '22px 0' }} />
 
-function PageShell({ children }) {
-  return (
-    <div style={{
-      minHeight: '100vh', background: '#EEE9DF',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      padding: '24px 16px',
-    }}>
-      <div style={{
-        width: '100%', maxWidth: 400,
-        background: '#FDFCF9', borderRadius: 16,
-        border: '1px solid #DDD8CE',
-        boxShadow: '0 2px 16px rgba(27,58,107,0.07), 0 1px 3px rgba(27,58,107,0.04)',
-        padding: '36px 32px', position: 'relative', overflow: 'hidden',
-        animation: 'slideUp 0.35s cubic-bezier(0.16,1,0.3,1) both',
-      }}>
-        <style>{`
-          @keyframes slideUp {
-            from { opacity: 0; transform: translateY(18px); }
-            to   { opacity: 1; transform: translateY(0); }
-          }
-        `}</style>
-        {children}
+        <p style={{ textAlign: 'center', fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
+          {sw ? 'Huna akaunti?' : "Don't have an account?"}{' '}
+          <Link href="/auth/register" className="lg-register">
+            {sw ? 'Jisajili' : 'Register'}
+          </Link>
+        </p>
+
+        <details style={{ marginTop: 22 }}>
+          <summary
+            className="font-mono"
+            style={{
+              fontSize: 10, fontWeight: 700, color: 'var(--text-tertiary)',
+              textTransform: 'uppercase', letterSpacing: '0.14em',
+              cursor: 'pointer', userSelect: 'none', listStyle: 'none', textAlign: 'center',
+            }}
+          >
+            {sw ? '▾ Akaunti za Majaribio' : '▾ Demo Accounts'}
+          </summary>
+          <div style={{
+            marginTop: 12, padding: '12px 10px',
+            background: 'var(--surface-page)', borderRadius: 8, border: '1px solid var(--border-default)',
+          }}>
+            <div className="font-mono" style={{ display: 'grid', gap: 2 }}>
+              {[
+                ['711000001', 'pastor123', 'Mchungaji'],
+                ['722000002', 'elder123',  'Mzee'],
+                ['711000003', 'choir123',  'Kwaya'],
+                ['733000004', 'member123', 'Mwanakamati'],
+              ].map(([digits, pass, role]) => (
+                <button
+                  key={digits}
+                  type="button"
+                  className="lg-demo-row"
+                  onClick={() => {
+                    // These are phone numbers, so switch the selector too —
+                    // filling the box while Pledge is ticked would submit a
+                    // 9-digit phone number as a pledge number and fail.
+                    setIdMode('phone');
+                    setInputVal(formatLocal(digits));
+                    setPassword(pass);
+                    setError(null);
+                  }}
+                >
+                  <span style={{ color: 'var(--navy)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <span aria-hidden="true">🇹🇿</span>
+                    <span>+255 {formatLocal(digits)}</span>
+                  </span>
+                  <span>{pass}</span>
+                  <span className="lg-demo-role">{role}</span>
+                </button>
+              ))}
+            </div>
+            <p style={{ margin: '8px 0 0', fontSize: 10, color: 'var(--text-tertiary)', textAlign: 'center' }}>
+              {sw ? 'Bonyeza mstari ili ujaze fomu otomatiki' : 'Click a row to auto-fill'}
+            </p>
+          </div>
+        </details>
       </div>
     </div>
   );
 }
 
+// ─── sub-components ───────────────────────────────────────────────────────────
+
 function LogoBlock({ sw }) {
   return (
     <div style={{ textAlign: 'center', marginBottom: 28 }}>
-      <img
-        src="https://res.cloudinary.com/dcka18xuw/image/upload/v1775397623/luther_rb1fbu.webp"
-        alt="KKKT Yombo DMP"
-        style={{ width: 72, height: 72, objectFit: 'contain', marginBottom: 14 }}
-      />
-      <h1 style={{ margin: '0 0 4px', fontSize: 17, fontWeight: 800, color: '#1B3A6B', letterSpacing: '0.01em' }}>
-        KKKT Yombo DMP
+      <div style={{
+        width: 64, height: 64, borderRadius: '50%', overflow: 'hidden', margin: '0 auto 16px',
+        border: '1.5px solid var(--gold)', background: 'var(--navy-dark)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>
+        <img
+          src="/luther.webp"
+          alt="Luther Rose"
+          width={64}
+          height={64}
+          style={{ objectFit: 'contain', display: 'block' }}
+        />
+      </div>
+      <h1
+        className="font-display"
+        style={{ margin: '0 0 10px', fontSize: '1.5rem', fontWeight: 800, color: 'var(--navy)', letterSpacing: '-0.03em', lineHeight: 1.1 }}
+      >
+        KKKT DMP Yombo
       </h1>
-      <p style={{ margin: 0, fontSize: 11, color: '#9CA3AF', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-        {sw ? 'KKKT DMP YOMBO' : 'KKKT YOMBO DMP'}
+      <div style={{ width: 40, height: 3, background: 'var(--gold)', borderRadius: 2, margin: '0 auto 10px' }} />
+      <p style={{ margin: 0, fontSize: 10, fontWeight: 800, color: 'var(--text-tertiary)', letterSpacing: '0.18em', textTransform: 'uppercase' }}>
+        {sw ? 'Ingia kwenye Portal' : 'Sign in to the Portal'}
       </p>
-    </div>
-  );
-}
-
-function ErrorBanner({ msg }) {
-  return (
-    <div style={{
-      padding: '10px 14px', borderRadius: 8,
-      border: '1px solid #FECACA', background: '#FEF2F2',
-      color: '#991B1B', fontSize: 13, lineHeight: 1.5,
-    }}>
-      {msg}
     </div>
   );
 }
@@ -520,34 +524,35 @@ function ErrorBanner({ msg }) {
 function Spinner({ label }) {
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <span style={{
-        width: 14, height: 14,
-        border: '2px solid rgba(255,255,255,0.35)',
-        borderTopColor: '#fff', borderRadius: '50%',
-        display: 'inline-block',
-        animation: 'spin 0.7s linear infinite',
-      }} />
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      {/* ⚠ was `animation: 'spin 0.7s linear infinite'` with the keyframes
+          declared in an inline <style>. The config already restores
+          animate-spin for exactly this. */}
+      <span
+        className="animate-spin"
+        style={{
+          width: 14, height: 14,
+          border: '2px solid rgba(255,255,255,0.35)',
+          borderTopColor: 'var(--text-inverse)', borderRadius: '50%',
+          display: 'inline-block',
+        }}
+      />
       {label}
     </span>
   );
 }
 
-function EyeToggle({ show, onToggle }) {
+function EyeToggle({ show, onToggle, sw }) {
   return (
     <button
       type="button"
       onClick={onToggle}
-      aria-label={show ? 'Hide password' : 'Show password'}
-      style={{
-        position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
-        background: 'none', border: 'none', cursor: 'pointer', padding: 4,
-        color: '#9CA3AF', lineHeight: 1, display: 'flex', alignItems: 'center',
-      }}
+      className="lg-eye"
+      aria-label={show ? (sw ? 'Ficha nenosiri' : 'Hide password') : (sw ? 'Onyesha nenosiri' : 'Show password')}
+      aria-pressed={show}
     >
       {show ? (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
           <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
           <path d="M14.12 14.12A3 3 0 1 1 9.88 9.88" />
@@ -555,7 +560,7 @@ function EyeToggle({ show, onToggle }) {
         </svg>
       ) : (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
           <circle cx="12" cy="12" r="3" />
         </svg>
