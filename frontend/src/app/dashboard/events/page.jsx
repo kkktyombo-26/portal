@@ -6,7 +6,7 @@ import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
 import Toast from '../../../components/ui/Toast';
 
-const DAYS = { en: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], sw: ['Jum','Jzt','Jnn','Jtn','Alh','Ijm','Jmm'] };
+const DAYS = { en: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], sw: ['Jpl','Jtt','Jnn','Jtn','Alh','Ijm','Jmo'] };
 const MONTHS = {
   en: ['January','February','March','April','May','June','July','August','September','October','November','December'],
   sw: ['Januari','Februari','Machi','Aprili','Mei','Juni','Julai','Agosti','Septemba','Oktoba','Novemba','Desemba'],
@@ -19,149 +19,72 @@ function formatTime(t) {
   return `${hour % 12 || 12}:${m} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
+const dayOf = (e) => e.event_date?.split('T')[0] || e.event_date;
+const sortKey = (e) => `${dayOf(e)} ${e.start_time || ''}`;
+
 function isUpcoming(dateStr) {
   const today = new Date(); today.setHours(0,0,0,0);
   return new Date(dateStr + 'T00:00:00') >= today;
 }
 
-// ── Decorative SVG motifs (same system as announcements page) ──────
-function ArcMotif({ opacity = 0.07 }) {
-  return (
-    <svg width="160" height="160" viewBox="0 0 160 160" fill="none" style={{ opacity, pointerEvents: 'none' }}>
-      <circle cx="80" cy="80" r="74" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="80" cy="80" r="54" stroke="currentColor" strokeWidth="1" />
-      <circle cx="80" cy="80" r="30" stroke="currentColor" strokeWidth="0.75" />
-    </svg>
-  );
-}
-
-function DotGrid({ cols = 6, rows = 3, gap = 13, opacity = 0.22, color = 'var(--gold)' }) {
-  return (
-    <svg width={cols * gap} height={rows * gap} style={{ opacity, pointerEvents: 'none' }}>
-      {Array.from({ length: rows }).map((_, r) =>
-        Array.from({ length: cols }).map((_, c) => (
-          <circle key={`${r}-${c}`} cx={c * gap + gap / 2} cy={r * gap + gap / 2} r="1.5" fill={color} />
-        ))
-      )}
-    </svg>
-  );
-}
+// ── Visual language ───────────────────────────────────────────────
+// Chrome is dark, content is not: the next event is the one dark band, with a
+// gold rail. Date blocks are nearly square, figures are mono, titles are serif.
+const PAGE_CSS = `
+  .ev-hero { background: var(--navy-dark); color: var(--text-inverse); border-left: 4px solid var(--gold); border-radius: 4px; padding: 1.75rem 1.5rem; margin-bottom: 2rem; }
+  .ev-eyebrow { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--gold); }
+  .ev-rule { width: 48px; height: 3px; border-radius: 2px; background: var(--gold); margin: 0.875rem 0; }
+  .ev-hero .ev-title { color: var(--text-inverse); font-size: clamp(1.375rem, 2.8vw, 2rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+  .ev-hero-btn { padding: 0.3125rem 0.875rem; border-radius: 9999px; font-size: 0.6875rem; font-weight: 600; cursor: pointer; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.18); color: rgba(255,255,255,.8); transition: background 150ms ease; }
+  .ev-hero-btn:hover { background: rgba(255,255,255,.14); }
+  .ev-hero-btn:focus-visible, .ev-tab:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .ev-date { flex-shrink: 0; width: 52px; padding: 0.5rem 0; border-radius: 4px; text-align: center; background: var(--surface-card); border-top: 3px solid var(--gold); }
+  .ev-date.is-past { border-top-color: var(--border-default); }
+  .ev-tab { padding: 10px 20px; font-size: 13px; font-weight: 600; background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -0.5px; cursor: pointer; transition: color 150ms ease, border-color 150ms ease; }
+  .ev-tab.active { border-bottom-color: var(--gold); color: var(--navy); }
+`;
 
 // ── Hero card — shown for the first upcoming event only ───────────
-//
-// This card is a deliberately dark navy surface, so the text on it is
-// white-on-dark rather than a theme text token. The brand colours it sits on
-// (--navy, --gold) and the destructive action (--danger) all come from the
-// theme, so re-skinning the palette re-skins this card too.
 function HeroEventCard({ event, lang, canManage, onEdit, onDelete }) {
-  const dateStr = event.event_date?.split('T')[0] || event.event_date;
+  const dateStr = dayOf(event);
   const d       = new Date(dateStr + 'T00:00:00');
   const title   = lang === 'sw' ? event.title_sw : event.title_en;
   const desc    = lang === 'sw' ? event.description_sw : event.description_en;
 
   return (
-    <div
-      style={{
-        position: 'relative',
-        background: 'var(--navy)',
-        borderRadius: 20,
-        overflow: 'hidden',
-        padding: '28px 28px 24px 36px',
-        marginBottom: 20,
-        boxShadow: '0 8px 32px color-mix(in srgb, var(--navy) 24%, transparent)',
-      }}
-    >
-      {/* Gold left accent bar */}
-      <div style={{
-        position: 'absolute', top: 0, left: 0,
-        width: 4, height: '100%',
-        background: 'linear-gradient(to bottom, var(--gold), color-mix(in srgb, var(--gold) 30%, transparent))',
-        borderRadius: '20px 0 0 20px',
-      }} />
-
-      {/* Decorative arc — top right */}
-      <div style={{ position: 'absolute', top: -50, right: -50, color: '#fff' }}>
-        <ArcMotif opacity={0.08} />
-      </div>
-
-      {/* Dot grid — bottom right */}
-      <div style={{ position: 'absolute', bottom: 20, right: 24 }}>
-        <DotGrid cols={7} rows={3} gap={13} opacity={0.25} color="var(--gold)" />
-      </div>
-
-      {/* Admin actions */}
-      {canManage && (
-        <div style={{ position: 'absolute', top: 16, right: 16, display: 'flex', gap: 6, zIndex: 1 }}>
-          <button
-            onClick={() => onEdit(event)}
-            style={{
-              padding: '5px 12px', borderRadius: 8,
-              background: 'rgba(255,255,255,0.1)', border: '0.5px solid rgba(255,255,255,0.2)',
-              color: 'rgba(255,255,255,0.7)', fontSize: 11, cursor: 'pointer', fontWeight: 500,
-            }}
-          >
-            {lang === 'sw' ? 'Hariri' : 'Edit'}
-          </button>
-          <button
-            onClick={() => onDelete(event.id)}
-            style={{
-              padding: '5px 12px', borderRadius: 8,
-              background: 'color-mix(in srgb, var(--danger) 14%, transparent)',
-              border: '0.5px solid color-mix(in srgb, var(--danger) 45%, transparent)',
-              color: 'color-mix(in srgb, var(--danger) 55%, white)',
-              fontSize: 11, cursor: 'pointer', fontWeight: 500,
-            }}
-          >
-            {lang === 'sw' ? 'Futa' : 'Delete'}
-          </button>
-        </div>
-      )}
-
-      {/* "Next up" pill */}
-      <div style={{
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        background: 'color-mix(in srgb, var(--gold) 18%, transparent)',
-        color: 'var(--gold)',
-        fontSize: 10, fontWeight: 700, letterSpacing: '0.08em',
-        textTransform: 'uppercase', padding: '3px 10px',
-        borderRadius: 99, marginBottom: 14,
-      }}>
-        {lang === 'sw' ? 'Kinachokuja' : 'Next up'}
+    <section className="ev-hero">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
+        <p className="ev-eyebrow font-mono">{lang === 'sw' ? 'Kinachokuja' : 'Next up'}</p>
+        {canManage && (
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="ev-hero-btn" onClick={() => onEdit(event)}>
+              {lang === 'sw' ? 'Hariri' : 'Edit'}
+            </button>
+            <button type="button" className="ev-hero-btn" onClick={() => onDelete(event.id)}>
+              {lang === 'sw' ? 'Futa' : 'Delete'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Giant day number + month/year */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14 }}>
-        <span style={{
-          fontSize: 56, fontWeight: 700, color: '#fff', lineHeight: 1,
-          fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em',
-        }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+        <span className="font-mono" style={{ fontSize: 56, fontWeight: 700, lineHeight: 1 }}>
           {String(d.getDate()).padStart(2, '0')}
         </span>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            {MONTHS[lang][d.getMonth()]}
-          </span>
-          <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.3)' }}>
-            {d.getFullYear()} · {DAYS[lang][d.getDay()]}
-          </span>
+        <div className="font-mono" style={{ display: 'flex', flexDirection: 'column', gap: 2, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)' }}>{MONTHS[lang][d.getMonth()]}</span>
+          <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>{DAYS[lang][d.getDay()]} · {d.getFullYear()}</span>
         </div>
       </div>
 
-      {/* Title */}
-      <p style={{
-        color: '#fff', fontWeight: 700,
-        fontSize: 'clamp(1.15rem, 2.5vw, 1.5rem)',
-        lineHeight: 1.25, marginBottom: 10,
-        letterSpacing: '-0.01em',
-      }}>
-        {title}
-      </p>
+      <h2 className="ev-title font-display">{title}</h2>
+      <div className="ev-rule" />
 
-      {/* Description */}
       {desc && (
         <p style={{
-          color: 'rgba(255,255,255,0.65)', fontSize: 13.5,
-          lineHeight: 1.65, marginBottom: 18,
+          color: 'rgba(255,255,255,0.62)', fontSize: 13.5,
+          lineHeight: 1.7, marginBottom: 16,
           display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
           overflow: 'hidden', maxWidth: 520,
         }}>
@@ -170,44 +93,26 @@ function HeroEventCard({ event, lang, canManage, onEdit, onDelete }) {
       )}
 
       {/* Meta row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-        {(event.start_time) && (
-          <span className="font-mono" style={{ color: 'rgba(255,255,255,0.5)', fontSize: 11 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', fontSize: 12, color: 'rgba(255,255,255,0.72)' }}>
+        {event.start_time && (
+          <span className="font-mono">
             {formatTime(event.start_time)}{event.end_time ? ` – ${formatTime(event.end_time)}` : ''}
           </span>
         )}
-        {event.location && (
-          <>
-            <span style={{ color: 'rgba(255,255,255,0.2)', fontSize: 10 }}>·</span>
-            <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 11 }}>{event.location}</span>
-          </>
-        )}
+        {event.location && <span>{event.location}</span>}
         {event.created_by_name && (
-          <>
-            <span style={{ color: 'rgba(255,255,255,0.2)', fontSize: 10 }}>·</span>
-            <span style={{ color: 'rgba(255,255,255,0.35)', fontSize: 11 }}>
-              {lang === 'sw' ? 'Iliundwa na' : 'Created by'} {event.created_by_name}
-            </span>
-          </>
+          <span style={{ color: 'rgba(255,255,255,0.4)' }}>
+            {lang === 'sw' ? 'Iliundwa na' : 'Created by'} {event.created_by_name}
+          </span>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
 // ── Month section label ───────────────────────────────────────────
 function MonthLabel({ label }) {
-  return (
-    <p
-      className="text-ink-faint"
-      style={{
-        fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
-        letterSpacing: '0.1em', marginBottom: 12, paddingLeft: 2,
-      }}
-    >
-      {label}
-    </p>
-  );
+  return <p className="ev-eyebrow font-mono" style={{ marginBottom: 8 }}>{label}</p>;
 }
 
 // ── Regular event row ─────────────────────────────────────────────
@@ -221,28 +126,22 @@ function EventRow({ event, lang, canManage, onEdit, onDelete, isPast, animIndex 
     <div className={`animate-slide-up stagger-${Math.min(animIndex + 1, 6)}`}>
       <div className="py-4 flex items-start gap-0">
 
-        {/* Date column */}
-        <div style={{ flexShrink: 0, width: 52, textAlign: 'center', paddingTop: 2 }}>
-          <div
-            className={isPast ? 'text-ink-faint' : 'text-ink'}
-            style={{ fontSize: 22, fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}
-          >
+        {/* Date block */}
+        <div className={`ev-date${isPast ? ' is-past' : ''}`} style={{ marginRight: 16 }}>
+          <div className={`font-mono ${isPast ? 'text-ink-faint' : 'text-ink'}`} style={{ fontSize: 20, fontWeight: 700, lineHeight: 1 }}>
             {String(d.getDate()).padStart(2, '0')}
           </div>
-          <div className="text-ink-faint" style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.09em', marginTop: 2 }}>
+          <div className="text-ink-faint font-mono" style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', marginTop: 3 }}>
             {MONTHS[lang][d.getMonth()]?.slice(0, 3)}
           </div>
         </div>
-
-        {/* Vertical hairline */}
-        <div className="bg-hairline self-stretch flex-shrink-0" style={{ width: '0.5px', margin: '2px 16px 2px 0' }} />
 
         {/* Content */}
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <p
-              className={isPast ? 'text-ink-muted' : 'text-ink'}
-              style={{ fontSize: 14, fontWeight: isPast ? 400 : 600, lineHeight: 1.35, marginBottom: 4 }}
+              className={`font-display ${isPast ? 'text-ink-muted' : 'text-ink'}`}
+              style={{ fontSize: 15, fontWeight: isPast ? 400 : 700, lineHeight: 1.35, marginBottom: 4 }}
             >
               {title}
             </p>
@@ -251,7 +150,7 @@ function EventRow({ event, lang, canManage, onEdit, onDelete, isPast, animIndex 
                 className="bg-surface text-ink-faint"
                 style={{
                   fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em',
-                  borderRadius: 99, padding: '2px 8px', flexShrink: 0,
+                  borderRadius: 4, padding: '2px 8px', flexShrink: 0,
                 }}
               >
                 {lang === 'sw' ? 'Imepita' : 'Past'}
@@ -333,6 +232,7 @@ const TABS = [
 export default function EventsPage() {
   const { user, lang } = useAuth();
   const [events, setEvents]       = useState([]);
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading]     = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editEvent, setEditEvent] = useState(null);
@@ -345,8 +245,8 @@ export default function EventsPage() {
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000); };
 
   const fetchEvents = useCallback(async () => {
-    try { setLoading(true); const res = await eventApi.getAll(); setEvents(res.data.data); }
-    catch (_) {}
+    try { setLoading(true); setLoadError(''); const res = await eventApi.getAll(); setEvents(res.data.data); }
+    catch (err) { setLoadError(err.message || 'Error'); }
     finally { setLoading(false); }
   }, []);
 
@@ -396,8 +296,10 @@ export default function EventsPage() {
 
   const set = (f) => (e) => setForm(v => ({ ...v, [f]: e.target.value }));
 
-  const upcoming = events.filter(e => isUpcoming(e.event_date?.split('T')[0] || e.event_date));
-  const past     = events.filter(e => !isUpcoming(e.event_date?.split('T')[0] || e.event_date));
+  // Soonest first for upcoming, most recent first for past, whatever order
+  // the API sends.
+  const upcoming = events.filter(e => isUpcoming(dayOf(e))).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const past     = events.filter(e => !isUpcoming(dayOf(e))).sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
 
   // Hero = first upcoming event; rest go into timeline rows
   const heroEvent      = tab === 'upcoming' ? upcoming[0] : null;
@@ -409,10 +311,11 @@ export default function EventsPage() {
 
   return (
     <div>
+      <style>{PAGE_CSS}</style>
       <PageHeader
         breadcrumb={lang === 'sw' ? 'Kanisa' : 'Church'}
         title={lang === 'sw' ? 'Ratiba ya Matukio' : 'Event Schedule'}
-        subtitle={lang === 'sw'
+        subtitle={loading || (loadError && events.length === 0) ? '' : lang === 'sw'
           ? `Matukio ${upcoming.length} yanayokuja`
           : `${upcoming.length} upcoming event${upcoming.length !== 1 ? 's' : ''}`}
         action={canManage && (
@@ -434,18 +337,10 @@ export default function EventsPage() {
             return (
               <button
                 key={t.id}
+                type="button"
                 onClick={() => setTab(t.id)}
-                className={active ? '' : 'text-ink-muted hover:text-ink'}
-                style={{
-                  padding: '10px 20px',
-                  fontSize: 13, fontWeight: 500,
-                  background: 'none', border: 'none',
-                  borderBottom: active ? '2px solid var(--navy)' : '2px solid transparent',
-                  color: active ? 'var(--navy)' : undefined,
-                  cursor: 'pointer',
-                  marginBottom: '-0.5px',
-                  transition: 'color 0.12s, border-color 0.12s',
-                }}
+                aria-pressed={active}
+                className={`ev-tab ${active ? 'active' : 'text-ink-muted hover:text-ink'}`}
               >
                 {lang === 'sw' ? t.sw : t.en}
               </button>
@@ -457,6 +352,13 @@ export default function EventsPage() {
         {loading ? (
           <div className="py-16 flex justify-center">
             <span className="w-5 h-5 border-2 border-border border-t-ink-muted rounded-full animate-spin" />
+          </div>
+        ) : loadError && events.length === 0 ? (
+          <div className="py-16 text-center text-sm" role="alert">
+            <p className="text-danger">{lang === 'sw' ? 'Imeshindikana kupakia ratiba.' : 'Could not load the schedule.'}</p>
+            <button type="button" onClick={fetchEvents} className="btn-secondary" style={{ marginTop: 12 }}>
+              {lang === 'sw' ? 'Jaribu tena' : 'Retry'}
+            </button>
           </div>
         ) : (tab === 'upcoming' ? upcoming : past).length === 0 ? (
           <div className="py-16 text-center text-ink-muted text-sm">

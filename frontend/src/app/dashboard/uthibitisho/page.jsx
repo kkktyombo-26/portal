@@ -30,6 +30,23 @@
  *
  * Styling policy: globals.css classes and CSS variables. Inline styles are
  * LAYOUT ONLY. A hex literal in this file is a bug.
+ *
+ * ── Visual language: same as the pledges screens ────────────────────────────
+ * Dark header band with the gold rail; white working cards with a gold top
+ * edge on the parchment page; the four figures as one hairline-divided strip;
+ * every identifier and figure in mono. Additions are in VR_CSS (vr- prefix),
+ * variables only.
+ *
+ * ⚠ STILL NO ACTIONS. The restyle adds nothing clickable to a row — the
+ *   toolbar's refresh and CSV download and the incomplete-registrations toggle
+ *   are the only controls, exactly as before. Nothing here should ever look
+ *   like a row menu.
+ *
+ * ⚠ THE COVERAGE FIGURE IS DRAWN, NOT JUST PRINTED. A thin gold bar under the
+ *   strip is filled to the verified percentage. It is the one number on this
+ *   screen that answers "how far are we", and it is the only thing that gets a
+ *   graphic. It has role="progressbar" and a text label, so it is not the only
+ *   carrier of the figure.
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
@@ -71,6 +88,48 @@ const TABS = [
   { key: 'verified', en: 'Verified',       sw: 'Waliothibitisha'   },
   { key: 'never',    en: 'Never verified', sw: 'Hawajathibitisha'  },
 ];
+
+// Variables only. Hover and focus live here, not in onMouse* handlers.
+const VR_CSS = `
+  .vr-page { background: var(--surface-page); min-height: 100%; }
+
+  /* Header band — dark chrome, gold rail */
+  .vr-head { position: relative; overflow: hidden; background: var(--navy-dark); }
+  .vr-head::before {
+    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+    background: linear-gradient(to bottom, var(--gold), var(--gold-dark));
+  }
+
+  /* Working cards carry the gold top edge */
+  .vr-card { position: relative; overflow: hidden; }
+  .vr-card::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--gold);
+  }
+
+  /* Figure strip — one band, hairline dividers, no loose boxes */
+  .vr-strip {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1px; background: var(--border-default);
+  }
+  .vr-strip > div { background: var(--surface-card); padding: 16px 18px; }
+  .vr-label { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-tertiary); }
+  .vr-fig   { margin-top: 5px; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--navy); }
+  .vr-fig small { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0; color: var(--text-tertiary); }
+  .vr-fig[data-tone='warning'] { color: var(--warning); }
+
+  /* Coverage bar under the strip */
+  .vr-bar { height: 4px; background: var(--border-subtle); }
+  .vr-bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold-dark), var(--gold)); transition: width .6s var(--ease-default); }
+
+  /* Identifiers */
+  .vr-id { font-weight: 800; letter-spacing: 0.04em; color: var(--navy); white-space: nowrap; }
+
+  .vr-page :is(button, a, input, select):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vr-page *, .vr-page *::before, .vr-page *::after { transition-duration: .01ms !important; }
+  }
+`;
 
 export default function VerificationRegisterPage() {
   const { lang, access } = useAuth();
@@ -170,8 +229,9 @@ export default function VerificationRegisterPage() {
     }).map(esc).join(','));
     const csv = [cols.map(([, label]) => esc(label)).join(','), ...body].join('\n');
 
-    // ﻿ so Excel opens the Swahili headers as UTF-8 rather than mojibake.
-    const blob = new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8;' });
+    // A byte-order mark (written as an escape so it cannot be lost in an
+    // editor) so Excel opens the Swahili headers as UTF-8 rather than mojibake.
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
     a.href = url;
@@ -180,6 +240,8 @@ export default function VerificationRegisterPage() {
     URL.revokeObjectURL(url);
   };
 
+  // Outside the header band on purpose: someone without the grant should not
+  // be shown a screen that looks like the working one.
   if (!access.loaded) {
     return <div className="card"><div className="card-body">{sw ? 'Inapakia…' : 'Loading…'}</div></div>;
   }
@@ -195,261 +257,293 @@ export default function VerificationRegisterPage() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+    <div className="vr-page">
+      <style>{VR_CSS}</style>
 
-      <div>
-        <h1 className="page-title">
+      {/* ── heading: dark chrome, gold rail ─────────────────────────────── */}
+      <header
+        className="vr-head"
+        style={{
+          paddingTop: 28, paddingBottom: 30,
+          paddingLeft: 'clamp(22px, 4vw, 40px)', paddingRight: 'clamp(22px, 4vw, 40px)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <div style={{ width: 24, height: 1, background: 'rgba(255,255,255,.3)' }} />
+          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'rgba(255,255,255,.55)' }}>
+            {sw ? 'Washarika' : 'Members'}
+          </span>
+        </div>
+        <h1
+          className="font-display"
+          style={{ fontSize: 'clamp(1.6rem, 4vw, 2.2rem)', fontWeight: 800, lineHeight: 1.05, letterSpacing: '-0.03em', color: 'var(--text-inverse)' }}
+        >
           {sw ? 'Uthibitisho wa Simu' : 'Phone Verification'}
         </h1>
-        <p className="page-subtitle">
+        <div style={{ width: 48, height: 3, background: 'var(--gold)', borderRadius: 2, margin: '14px 0' }} />
+        <p style={{ fontSize: '0.875rem', color: 'rgba(255,255,255,.65)', lineHeight: 1.7, maxWidth: '62ch' }}>
           {sw
             ? 'Washarika waliothibitisha namba zao za simu kwa OTP, na wale ambao hawajawahi — hao hawawezi kuingia kwenye mfumo.'
             : 'Members who have proved their phone number by OTP, and those who never have — the second group cannot sign in at all.'}
         </p>
-      </div>
+      </header>
 
-      {error && <div className="banner banner-danger">{error}</div>}
+      <div
+        style={{
+          display: 'flex', flexDirection: 'column', gap: '1.25rem',
+          maxWidth: '80rem', margin: '0 auto',
+          padding: '1.5rem 1rem 3.5rem',
+        }}
+      >
 
-      {/* ── tiles ──────────────────────────────────────────────────────────── */}
-      {summary && (
-        <div
-          style={{
-            display: 'grid',
-            gap: '0.75rem',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-          }}
-        >
-          <div className="card"><div className="card-body">
-            <div className="text-muted">{sw ? 'Washarika' : 'Members'}</div>
-            <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {num(summary.members)}
+        {error && <div className="banner banner-danger" role="alert">{error}</div>}
+
+        {/* ── figures ───────────────────────────────────────────────────── */}
+        {summary && (
+          <div className="card vr-card">
+            <div className="vr-strip">
+              <div>
+                <div className="vr-label">{sw ? 'Washarika' : 'Members'}</div>
+                <div className="vr-fig font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {num(summary.members)}
+                </div>
+              </div>
+
+              <div>
+                <div className="vr-label">{sw ? 'Wamethibitisha' : 'Verified'}</div>
+                <div className="vr-fig font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {num(summary.verified)} <small>· {coverage}%</small>
+                </div>
+              </div>
+
+              <div>
+                <div className="vr-label">{sw ? 'Hawajathibitisha' : 'Never verified'}</div>
+                <div className="vr-fig font-mono" data-tone={summary.never_verified > 0 ? 'warning' : undefined} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {num(summary.never_verified)}
+                </div>
+              </div>
+
+              <div>
+                <div className="vr-label">{sw ? 'Siku 7 zilizopita' : 'Last 7 days'}</div>
+                <div className="vr-fig font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {num(summary.verified_week)}
+                  {summary.verified_today > 0 && (
+                    <small> · {num(summary.verified_today)} {sw ? 'leo' : 'today'}</small>
+                  )}
+                </div>
+              </div>
             </div>
-          </div></div>
-
-          <div className="card"><div className="card-body">
-            <div className="text-muted">{sw ? 'Wamethibitisha' : 'Verified'}</div>
-            <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {num(summary.verified)} <span className="text-muted">· {coverage}%</span>
-            </div>
-          </div></div>
-
-          <div className="card"><div className="card-body">
-            <div className="text-muted">{sw ? 'Hawajathibitisha' : 'Never verified'}</div>
-            <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {num(summary.never_verified)}
-            </div>
-          </div></div>
-
-          <div className="card"><div className="card-body">
-            <div className="text-muted">{sw ? 'Siku 7 zilizopita' : 'Last 7 days'}</div>
-            <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {num(summary.verified_week)}
-              {summary.verified_today > 0 && (
-                <span className="text-muted">
-                  {' '}· {num(summary.verified_today)} {sw ? 'leo' : 'today'}
-                </span>
-              )}
-            </div>
-          </div></div>
-        </div>
-      )}
-
-      {/* ── toolbar ────────────────────────────────────────────────────────── */}
-      <div className="card">
-        <div
-          className="card-body"
-          style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap', justifyContent: 'space-between' }}
-        >
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-            <div>
-              <label className="form-label" htmlFor="vr-status">
-                {sw ? 'Onyesha' : 'Show'}
-              </label>
-              <select
-                id="vr-status"
-                className="form-select"
-                value={status}
-                onChange={(e) => { setStatus(e.target.value); setOffset(0); }}
-              >
-                {TABS.map((tab) => (
-                  <option key={tab.key} value={tab.key}>{sw ? tab.sw : tab.en}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="form-label" htmlFor="vr-q">
-                {sw ? 'Tafuta' : 'Search'}
-              </label>
-              <input
-                id="vr-q"
-                className="form-input"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={sw ? 'Jina, simu au namba ya ahadi' : 'Name, phone or pledge number'}
-              />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={exportCsv}
-              disabled={!rows.length}
-              title={sw ? 'Hupakua safu zilizoonyeshwa hapa pekee' : 'Downloads only the rows shown on this page'}
+            <div
+              className="vr-bar"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={coverage}
+              aria-label={sw ? `Uthibitisho: ${coverage}%` : `Verification coverage: ${coverage}%`}
             >
-              {sw ? 'Pakua ukurasa huu (CSV)' : 'Download this page (CSV)'}
-            </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={load} disabled={loading}>
-              {loading ? (sw ? 'Inapakia…' : 'Loading…') : (sw ? 'Onyesha upya' : 'Refresh')}
-            </button>
+              <i style={{ width: `${coverage}%` }} />
+            </div>
           </div>
-        </div>
-      </div>
+        )}
 
-      {/* ── register ───────────────────────────────────────────────────────── */}
-      {loading && !data ? (
-        <div className="card"><div className="card-body">{sw ? 'Inapakia…' : 'Loading…'}</div></div>
-      ) : rows.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-state-title">
-            {status === 'never'
-              ? (sw ? 'Kila msharika amethibitisha' : 'Every member has verified')
-              : (sw ? 'Hakuna matokeo' : 'Nothing to show')}
-          </div>
-          <div className="empty-state-body">
-            {search
-              ? (sw ? 'Hakuna anayelingana na utafutaji huu.' : 'Nobody matches that search.')
-              : status === 'never'
-                ? (sw ? 'Hakuna anayesubiri kuthibitisha namba yake.' : 'No member is left to chase.')
-                : (sw ? 'Hakuna aliyethibitisha namba yake bado.' : 'No verification has been recorded yet.')}
-          </div>
-        </div>
-      ) : (
+        {/* ── toolbar ───────────────────────────────────────────────────── */}
         <div className="card">
-          <div className="table-wrap" style={{ overflowX: 'auto' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{sw ? 'Namba ya Ahadi' : 'Pledge No'}</th>
-                  <th>{sw ? 'Jina'            : 'Name'}</th>
-                  <th>{sw ? 'Simu'            : 'Phone'}</th>
-                  <th>{sw ? 'Jumuiya'         : 'Community'}</th>
-                  <th>{sw ? 'Mara ya Mwisho'  : 'Last Verified'}</th>
-                  <th style={{ textAlign: 'right' }}>{sw ? 'Mara' : 'Times'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const last = stamp(r.last_verified_at);
-                  return (
-                    <tr key={r.id ?? `${r.ahadi_number}-${r.phone}`}>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{show(r, 'ahadi_number')}</td>
-                      <td>{show(r, 'full_name')}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{show(r, 'phone')}</td>
-                      <td>{show(r, 'jumuiya')}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>
-                        {last || (
-                          <span className="badge badge-warning">
-                            {sw ? 'Hajathibitisha' : 'Never'}
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                        {r.verified_count ? num(r.verified_count) : '—'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
           <div
-            className="card-footer"
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
+            className="card-body"
+            style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap', justifyContent: 'space-between' }}
           >
-            <div className="text-muted">
-              {sw
-                ? `Inaonyesha ${num(offset + 1)}–${num(offset + rows.length)} kati ya ${num(total)}`
-                : `Showing ${num(offset + 1)}–${num(offset + rows.length)} of ${num(total)}`}
+            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div>
+                <label className="form-label" htmlFor="vr-status">
+                  {sw ? 'Onyesha' : 'Show'}
+                </label>
+                <select
+                  id="vr-status"
+                  className="form-select"
+                  value={status}
+                  onChange={(e) => { setStatus(e.target.value); setOffset(0); }}
+                >
+                  {TABS.map((tab) => (
+                    <option key={tab.key} value={tab.key}>{sw ? tab.sw : tab.en}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="form-label" htmlFor="vr-q">
+                  {sw ? 'Tafuta' : 'Search'}
+                </label>
+                <input
+                  id="vr-q"
+                  className="form-input"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={sw ? 'Jina, simu au namba ya ahadi' : 'Name, phone or pledge number'}
+                />
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                disabled={offset === 0 || loading}
-                onClick={() => setOffset(Math.max(0, offset - VERIFICATIONS_PAGE_DEFAULT))}
+                onClick={exportCsv}
+                disabled={!rows.length}
+                title={sw ? 'Hupakua safu zilizoonyeshwa hapa pekee' : 'Downloads only the rows shown on this page'}
               >
-                {sw ? 'Nyuma' : 'Previous'}
+                {sw ? 'Pakua ukurasa huu (CSV)' : 'Download this page (CSV)'}
               </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={offset + rows.length >= total || loading}
-                onClick={() => setOffset(offset + VERIFICATIONS_PAGE_DEFAULT)}
-              >
-                {sw ? 'Mbele' : 'Next'}
+              <button type="button" className="btn btn-secondary btn-sm" style={{ borderRadius: 99 }} onClick={load} disabled={loading}>
+                {loading ? (sw ? 'Inapakia…' : 'Loading…') : (sw ? 'Onyesha upya' : 'Refresh')}
               </button>
             </div>
           </div>
         </div>
-      )}
 
-      {/* ── incomplete registrations ───────────────────────────────────────── */}
-      <div className="card">
-        <div
-          className="card-body"
-          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
-        >
-          <div>
-            <div style={{ fontWeight: 600 }}>
-              {sw ? 'Usajili usiokamilika' : 'Unfinished registrations'}
+        {/* ── register ──────────────────────────────────────────────────── */}
+        {loading && !data ? (
+          <div className="card" aria-busy="true"><div className="card-body">{sw ? 'Inapakia…' : 'Loading…'}</div></div>
+        ) : rows.length === 0 ? (
+          <div className="empty-state">
+            <div style={{ width: 3, height: 28, background: 'var(--gold)', borderRadius: 2, margin: '0 auto 16px' }} />
+            <div className="empty-state-title">
+              {status === 'never'
+                ? (sw ? 'Kila msharika amethibitisha' : 'Every member has verified')
+                : (sw ? 'Hakuna matokeo' : 'Nothing to show')}
             </div>
-            <div className="text-muted">
-              {sw
-                ? 'Namba za simu zilizothibitishwa lakini hazina akaunti — walianza kujisajili na wakaacha.'
-                : 'Phone numbers that passed OTP with no account behind them — someone began registering and stopped.'}
+            <div className="empty-state-body">
+              {search
+                ? (sw ? 'Hakuna anayelingana na utafutaji huu.' : 'Nobody matches that search.')
+                : status === 'never'
+                  ? (sw ? 'Hakuna anayesubiri kuthibitisha namba yake.' : 'No member is left to chase.')
+                  : (sw ? 'Hakuna aliyethibitisha namba yake bado.' : 'No verification has been recorded yet.')}
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={toggleIncomplete}>
-            {showIncomplete ? (sw ? 'Ficha' : 'Hide') : (sw ? 'Onyesha' : 'Show')}
-          </button>
-        </div>
-
-        {showIncomplete && (
-          incomplete === null ? (
-            <div className="card-body">{sw ? 'Inapakia…' : 'Loading…'}</div>
-          ) : incomplete.length === 0 ? (
-            <div className="card-body text-muted">
-              {sw ? 'Hakuna usajili usiokamilika.' : 'No unfinished registrations.'}
-            </div>
-          ) : (
+        ) : (
+          <div className="card vr-card">
             <div className="table-wrap" style={{ overflowX: 'auto' }}>
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>{sw ? 'Simu' : 'Phone'}</th>
-                    <th>{sw ? 'Ilithibitishwa' : 'Verified'}</th>
-                    <th style={{ textAlign: 'right' }}>{sw ? 'Majaribio' : 'Attempts'}</th>
+                    <th>{sw ? 'Namba ya Ahadi' : 'Pledge No'}</th>
+                    <th>{sw ? 'Jina'            : 'Name'}</th>
+                    <th>{sw ? 'Simu'            : 'Phone'}</th>
+                    <th>{sw ? 'Jumuiya'         : 'Community'}</th>
+                    <th>{sw ? 'Mara ya Mwisho'  : 'Last Verified'}</th>
+                    <th style={{ textAlign: 'right' }}>{sw ? 'Mara' : 'Times'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {incomplete.map((r) => (
-                    <tr key={r.phone}>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{r.phone}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{stamp(r.last_verified_at) ?? '—'}</td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{num(r.attempts)}</td>
-                    </tr>
-                  ))}
+                  {rows.map((r) => {
+                    const last = stamp(r.last_verified_at);
+                    return (
+                      <tr key={r.id ?? `${r.ahadi_number}-${r.phone}`}>
+                        <td className="font-mono vr-id" style={{ fontVariantNumeric: 'tabular-nums' }}>{show(r, 'ahadi_number')}</td>
+                        <td>{show(r, 'full_name')}</td>
+                        <td className="font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>{show(r, 'phone')}</td>
+                        <td>{show(r, 'jumuiya')}</td>
+                        <td className="font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {last || (
+                            <span className="badge badge-warning font-sans">
+                              {sw ? 'Hajathibitisha' : 'Never'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="font-mono" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {r.verified_count ? num(r.verified_count) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-          )
-        )}
-      </div>
 
+            <div
+              className="card-footer"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
+            >
+              <div className="text-muted font-mono" style={{ fontSize: '0.8125rem' }}>
+                {sw
+                  ? `Inaonyesha ${num(offset + 1)}–${num(offset + rows.length)} kati ya ${num(total)}`
+                  : `Showing ${num(offset + 1)}–${num(offset + rows.length)} of ${num(total)}`}
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={offset === 0 || loading}
+                  onClick={() => setOffset(Math.max(0, offset - VERIFICATIONS_PAGE_DEFAULT))}
+                >
+                  {sw ? 'Nyuma' : 'Previous'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={offset + rows.length >= total || loading}
+                  onClick={() => setOffset(offset + VERIFICATIONS_PAGE_DEFAULT)}
+                >
+                  {sw ? 'Mbele' : 'Next'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── incomplete registrations ──────────────────────────────────── */}
+        <div className="card">
+          <div
+            className="card-body"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
+          >
+            <div>
+              <div className="font-display" style={{ fontWeight: 700, color: 'var(--navy)', letterSpacing: '-0.01em' }}>
+                {sw ? 'Usajili usiokamilika' : 'Unfinished registrations'}
+              </div>
+              <div className="text-muted">
+                {sw
+                  ? 'Namba za simu zilizothibitishwa lakini hazina akaunti — walianza kujisajili na wakaacha.'
+                  : 'Phone numbers that passed OTP with no account behind them — someone began registering and stopped.'}
+              </div>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={toggleIncomplete} aria-expanded={showIncomplete}>
+              {showIncomplete ? (sw ? 'Ficha' : 'Hide') : (sw ? 'Onyesha' : 'Show')}
+            </button>
+          </div>
+
+          {showIncomplete && (
+            incomplete === null ? (
+              <div className="card-body">{sw ? 'Inapakia…' : 'Loading…'}</div>
+            ) : incomplete.length === 0 ? (
+              <div className="card-body text-muted">
+                {sw ? 'Hakuna usajili usiokamilika.' : 'No unfinished registrations.'}
+              </div>
+            ) : (
+              <div className="table-wrap" style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{sw ? 'Simu' : 'Phone'}</th>
+                      <th>{sw ? 'Ilithibitishwa' : 'Verified'}</th>
+                      <th style={{ textAlign: 'right' }}>{sw ? 'Majaribio' : 'Attempts'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {incomplete.map((r) => (
+                      <tr key={r.phone}>
+                        <td className="font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>{r.phone}</td>
+                        <td className="font-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>{stamp(r.last_verified_at) ?? '—'}</td>
+                        <td className="font-mono" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{num(r.attempts)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          )}
+        </div>
+
+      </div>
     </div>
   );
 }
