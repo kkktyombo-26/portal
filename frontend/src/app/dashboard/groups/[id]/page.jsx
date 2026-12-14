@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '../../../../hooks/useAuth';
@@ -53,54 +53,48 @@ function getInitials(name) {
   return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 }
 
-// Deterministic avatar background from name
-const AVATAR_PALETTES = [
-  ['#1B3A6B', '#C8A84B'],
-  ['#1A5C38', '#7ED5A0'],
-  ['#5C1A1A', '#E8A0A0'],
-  ['#1A395C', '#7EB5E8'],
-  ['#3D1A5C', '#C0A0E8'],
-  ['#5C3D1A', '#E8C07E'],
-];
-function avatarPalette(name) {
-  let n = 0;
-  for (let i = 0; i < (name || '').length; i++) n += name.charCodeAt(i);
-  return AVATAR_PALETTES[n % AVATAR_PALETTES.length];
-}
+// ─── Visual language ──────────────────────────────────────────────────────────
+// Content is light, gold is the signal, shapes are nearly square, figures are
+// mono. Colours come from the theme only.
+const PAGE_CSS = `
+  .gr-avatar { border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--navy-dark); color: var(--gold); font-weight: 700; object-fit: cover; object-position: center top; }
+  .gr-list { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: 4px; overflow: hidden; }
+  .gr-list > * + * { border-top: 1px solid var(--border-subtle); }
+  .gr-row { display: grid; grid-template-columns: 48px 1fr auto; gap: 0 14px; align-items: start; padding: 14px 20px; border-left: 2px solid transparent; transition: background 150ms ease, border-color 150ms ease; }
+  .gr-row:hover { background: var(--surface-page); border-left-color: var(--gold); }
+  .gr-name { font-size: 14px; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
+  .gr-meta { font-size: 11px; color: var(--text-secondary); }
+  .gr-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border-subtle); color: var(--text-secondary); text-decoration: none; }
+  a.gr-chip { color: var(--navy); font-weight: 600; }
+  a.gr-chip:hover { border-color: var(--gold); }
+  .gr-pill { display: inline-flex; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--gold); color: var(--gold-dark); }
+  .gr-remove { font-size: 11px; font-weight: 600; color: var(--danger); background: none; border: none; cursor: pointer; padding: 2px 0; }
+  .gr-remove:hover { text-decoration: underline; }
+  .gr-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 3px; margin-bottom: 20px; }
+  .gr-stat { background: var(--surface-card); border-top: 3px solid var(--gold); border-radius: 4px; padding: 12px 8px; text-align: center; }
+  .gr-stat-value { font-size: 1.5rem; font-weight: 700; line-height: 1; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .gr-label { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-secondary); margin-top: 6px; }
+  .gr-eyebrow { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--gold-dark); }
+  .gr-input { height: 34px; border-radius: 4px; border: 1px solid var(--border-default); background: var(--surface-card); color: var(--text-primary); font-size: 13px; padding: 0 10px; }
+  .gr-input:focus { outline: 2px solid var(--gold); outline-offset: -1px; }
+  .gr-empty { padding: 48px 20px; text-align: center; font-size: 13px; color: var(--text-secondary); }
+  .gr-tab { padding: 10px 16px; font-size: 14px; font-weight: 600; background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }
+  .gr-tab.active { border-bottom-color: var(--gold); color: var(--navy); }
+  .gr-count { margin-left: 6px; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 1px 6px; background: var(--surface-sunken); color: var(--text-secondary); }
+  .gr-tab.active .gr-count { background: var(--navy-dark); color: var(--gold); }
+`;
 
 // ─── Member Avatar ─────────────────────────────────────────────────────────────
 function MemberAvatar({ member, size = 56 }) {
   const [imgErr, setImgErr] = useState(false);
   const url = member.profile_photo_url || member.avatar;
-  const [bg, fg] = avatarPalette(member.full_name);
+  const box = { width: size, height: size };
 
   if (url && !imgErr) {
-    return (
-      <img
-        src={url}
-        alt={member.full_name}
-        onError={() => setImgErr(true)}
-        style={{
-          width: size, height: size, borderRadius: '50%',
-          objectFit: 'cover', objectPosition: 'center top',
-          display: 'block', flexShrink: 0,
-          border: '2px solid #fff',
-          boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
-        }}
-      />
-    );
+    return <img src={url} alt={member.full_name} onError={() => setImgErr(true)} className="gr-avatar" style={box} />;
   }
-
   return (
-    <div style={{
-      width: size, height: size, borderRadius: '50%',
-      background: bg, color: fg,
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      fontSize: size * 0.33, fontWeight: 700, letterSpacing: '-0.02em',
-      flexShrink: 0,
-      border: '2px solid #fff',
-      boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
-    }}>
+    <div className="gr-avatar" style={{ ...box, fontSize: size * 0.33 }}>
       {getInitials(member.full_name)}
     </div>
   );
@@ -110,43 +104,22 @@ function MemberAvatar({ member, size = 56 }) {
 function RolePill({ role, lang }) {
   const opt = ROLE_IN_GROUP_OPTIONS.find(r => r.value === role);
   if (!opt || role === 'member') return null;
-
-  const colors = {
-    leader:    { bg: '#EBF2FF', color: '#1B3A6B', border: '#C5D8F5' },
-    secretary: { bg: '#F0FAF4', color: '#1A5C38', border: '#B8E8C8' },
-    treasurer: { bg: '#FDF6E8', color: '#7A5A00', border: '#E8D090' },
-    other:     { bg: '#F5F5F7', color: '#5A5A60', border: '#DCDCE0' },
-  };
-  const c = colors[role] || colors.other;
-
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center',
-      fontSize: 10, fontWeight: 700,
-      padding: '2px 7px', borderRadius: 4,
-      background: c.bg, color: c.color, border: `1px solid ${c.border}`,
-      letterSpacing: '0.03em',
-    }}>
-      {lang === 'sw' ? opt.sw : opt.en}
-    </span>
-  );
+  return <span className="gr-pill">{lang === 'sw' ? opt.sw : opt.en}</span>;
 }
 
 // ─── Status indicator ─────────────────────────────────────────────────────────
-function StatusDot({ status }) {
-  const map = {
-    active:   { color: '#22C55E', label: 'Active' },
-    inactive: { color: '#F59E0B', label: 'Inactive' },
-    former:   { color: '#94A3B8', label: 'Former' },
-  };
-  const s = map[status] || map.active;
+const STATUS = {
+  active:   { color: 'var(--success)',        en: 'Active',   sw: 'Hai' },
+  inactive: { color: 'var(--warning)',        en: 'Inactive', sw: 'Hafanyi kazi' },
+  former:   { color: 'var(--text-secondary)', en: 'Former',   sw: 'Wa zamani' },
+};
+
+function StatusDot({ status, lang }) {
+  const s = STATUS[status] || STATUS.active;
   return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 4,
-      fontSize: 10, fontWeight: 600, color: s.color,
-    }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, fontWeight: 600, color: s.color }}>
       <span style={{ width: 6, height: 6, borderRadius: '50%', background: s.color, flexShrink: 0 }} />
-      {s.label}
+      {lang === 'sw' ? s.sw : s.en}
     </span>
   );
 }
@@ -161,107 +134,41 @@ function MemberCard({ m, lang, isManager, onRemove }) {
     : null;
 
   return (
-    <div style={{
-      display: 'grid',
-      gridTemplateColumns: '56px 1fr auto',
-      gap: '0 14px',
-      alignItems: 'start',
-      padding: '14px 20px',
-      background: '#fff',
-      transition: 'background 0.1s',
-    }}
-      onMouseEnter={e => e.currentTarget.style.background = '#FAFAFA'}
-      onMouseLeave={e => e.currentTarget.style.background = '#fff'}
-    >
-      {/* Avatar */}
-      <div style={{ paddingTop: 2 }}>
-        <MemberAvatar member={m} size={48} />
-      </div>
+    <div className="gr-row">
+      <MemberAvatar member={m} size={48} />
 
-      {/* Main info */}
       <div style={{ minWidth: 0 }}>
-        {/* Name + role pill row */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
-          <span style={{ fontSize: 14, fontWeight: 600, color: '#1A1A1E', lineHeight: 1.2 }}>
-            {m.full_name}
-          </span>
+          <span className="gr-name">{m.full_name}</span>
           <RolePill role={m.role_in_group} lang={lang} />
         </div>
 
-        {/* System role + gender */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 11, color: '#8A8A8E', fontWeight: 500 }}>{roleLabel}</span>
-          {genderLabel && (
-            <>
-              <span style={{ color: '#D5D5D8', fontSize: 10 }}>·</span>
-              <span style={{ fontSize: 11, color: '#8A8A8E' }}>{genderLabel}</span>
-            </>
-          )}
-          {m.year && (
-            <>
-              <span style={{ color: '#D5D5D8', fontSize: 10 }}>·</span>
-              <span style={{ fontSize: 11, color: '#8A8A8E', fontVariantNumeric: 'tabular-nums' }}>{m.year}</span>
-            </>
-          )}
-        </div>
+        <p className="gr-meta" style={{ marginBottom: 6 }}>
+          {[roleLabel, genderLabel, m.year].filter(Boolean).join(' · ')}
+        </p>
 
-        {/* Detail chips row */}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {m.phone && (
-            <a
-              href={`tel:${m.phone}`}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 4,
-                fontSize: 11, color: '#1B3A6B', fontWeight: 500,
-                textDecoration: 'none', background: '#EBF2FF',
-                padding: '3px 8px', borderRadius: 5,
-                border: '1px solid #C5D8F5',
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.61 3.44 2 2 0 0 1 3.59 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 9.56a16 16 0 0 0 5.73 5.73l.94-.94a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
-              </svg>
-              {m.phone}
-            </a>
-          )}
+          {m.phone && <a href={`tel:${m.phone}`} className="gr-chip font-mono">{m.phone}</a>}
           {m.joined_date && (
-            <span style={{
-              display: 'inline-flex', alignItems: 'center', gap: 4,
-              fontSize: 11, color: '#5A5A60',
-              background: '#F5F5F7', padding: '3px 8px', borderRadius: 5,
-              border: '1px solid #E5E5E8',
-            }}>
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                <rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>
-              </svg>
+            <span className="gr-chip">
               {lang === 'sw' ? 'Alijiunga' : 'Joined'} {fmtShort(m.joined_date)}
             </span>
           )}
           {m.member_status && m.member_status !== 'hai' && (
-            <span style={{
-              fontSize: 10, fontWeight: 600,
-              background: '#FEF3C7', color: '#92400E',
-              padding: '2px 7px', borderRadius: 4, border: '1px solid #FDE68A',
-            }}>
+            <span className="gr-chip" style={{ background: 'var(--warning-bg)', color: 'var(--warning)' }}>
               {m.member_status}
             </span>
           )}
         </div>
       </div>
 
-      {/* Right: status + actions */}
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8, paddingTop: 2 }}>
-        <StatusDot status={m.status} />
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+        <StatusDot status={m.status} lang={lang} />
         {isManager && m.status === 'active' && (
           <button
+            type="button"
+            className="gr-remove"
             onClick={() => onRemove({ membershipId: m.membership_id || m.id, name: m.full_name })}
-            style={{
-              fontSize: 11, color: '#DC2626', fontWeight: 500,
-              background: 'none', border: 'none', cursor: 'pointer',
-              padding: '2px 0',
-            }}
-            onMouseEnter={e => e.currentTarget.style.textDecoration = 'underline'}
-            onMouseLeave={e => e.currentTarget.style.textDecoration = 'none'}
           >
             {lang === 'sw' ? 'Ondoa' : 'Remove'}
           </button>
@@ -281,7 +188,7 @@ function MembersStats({ members, lang }) {
   const withPhone = active.filter(m => m.phone).length;
 
   const stats = [
-    { value: total,     label: lang === 'sw' ? 'Waharika'  : 'Members' },
+    { value: total,     label: lang === 'sw' ? 'Washarika'  : 'Members' },
     { value: male,      label: lang === 'sw' ? 'Wanaume'    : 'Male'    },
     { value: female,    label: lang === 'sw' ? 'Wanawake'   : 'Female'  },
     { value: leaders,   label: lang === 'sw' ? 'Viongozi'   : 'Leaders' },
@@ -289,30 +196,11 @@ function MembersStats({ members, lang }) {
   ];
 
   return (
-    <div style={{
-      display: 'grid',
-      gridTemplateColumns: `repeat(${stats.length}, 1fr)`,
-      background: '#F7F7F9',
-      borderRadius: 10,
-      border: '1px solid #EBEBEC',
-      overflow: 'hidden',
-      marginBottom: 20,
-    }}>
-      {stats.map((s, i) => (
-        <div
-          key={s.label}
-          style={{
-            padding: '12px 8px',
-            textAlign: 'center',
-            borderRight: i < stats.length - 1 ? '1px solid #EBEBEC' : 'none',
-          }}
-        >
-          <p style={{ fontSize: 20, fontWeight: 700, color: '#1A1A1E', lineHeight: 1, marginBottom: 3 }}>
-            {s.value}
-          </p>
-          <p style={{ fontSize: 10, color: '#8A8A8E', fontWeight: 500, lineHeight: 1.2 }}>
-            {s.label}
-          </p>
+    <div className="gr-stats">
+      {stats.map(s => (
+        <div key={s.label} className="gr-stat">
+          <p className="gr-stat-value font-mono">{s.value}</p>
+          <p className="gr-label">{s.label}</p>
         </div>
       ))}
     </div>
@@ -321,40 +209,21 @@ function MembersStats({ members, lang }) {
 
 // ─── Search bar ───────────────────────────────────────────────────────────────
 function SearchBar({ value, onChange, lang }) {
+  const label = lang === 'sw' ? 'Tafuta Msharika…' : 'Search members…';
   return (
-    <div style={{ position: 'relative', flex: 1, minWidth: 160 }}>
-      <svg
-        width="13" height="13" viewBox="0 0 24 24" fill="none"
-        stroke="#AEADB3" strokeWidth="2.5" strokeLinecap="round"
-        style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-      >
-        <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
-      </svg>
-      <input
-        type="text"
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        placeholder={lang === 'sw' ? 'Tafuta Msharika…' : 'Search members…'}
-        style={{
-          width: '100%', paddingLeft: 30, paddingRight: 10,
-          height: 34, borderRadius: 7, border: '1px solid #E5E5E8',
-          background: '#fff', fontSize: 13, color: '#1A1A1E',
-          outline: 'none',
-        }}
-        onFocus={e => e.target.style.borderColor = '#1B3A6B'}
-        onBlur={e => e.target.style.borderColor = '#E5E5E8'}
-      />
-    </div>
+    <input
+      type="search"
+      className="gr-input"
+      style={{ flex: 1, minWidth: 160 }}
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      placeholder={label}
+      aria-label={label}
+    />
   );
 }
 
 // ─── Main page ─────────────────────────────────────────────────────────────────
-function statusColor(status) {
-  if (status === 'former')   return { dot: 'var(--ink-faint)', label: 'bg-parchment text-ink-faint' };
-  if (status === 'inactive') return { dot: 'var(--warning)',   label: 'bg-warning-bg text-warning'   };
-  return                            { dot: 'var(--success)',   label: 'bg-success-bg text-success'   };
-}
-
 export default function GroupDetailPage() {
   const { id } = useParams();
   const { user, lang } = useAuth();
@@ -363,6 +232,10 @@ export default function GroupDetailPage() {
   const [group,      setGroup]      = useState(null);
   const [members,    setMembers]    = useState([]);
   const [allUsers,   setAllUsers]   = useState([]);
+  // Active members regardless of the list filters. null = not known yet.
+  const [activeIds,  setActiveIds]  = useState(null);
+  const [membersError, setMembersError] = useState(false);
+  const membersRequest = useRef(0);
   const [loading,    setLoading]    = useState(true);
   const [toast,      setToast]      = useState(null);
   const [activeTab,  setActiveTab]  = useState('members');
@@ -415,21 +288,33 @@ export default function GroupDetailPage() {
   }, [id, lang]);
 
   const fetchMembers = useCallback(async () => {
+    // Typing a year fires one request per keystroke; only the latest counts.
+    const request = ++membersRequest.current;
+    setMembersError(false);
     try {
       const params = {};
       if (memberYear)   params.year   = memberYear;
       if (memberStatus) params.status = memberStatus;
       const res = await groupApi.getMembers(id, params);
-      setMembers(res.data.data || []);
-    } catch (_) {}
+      if (request === membersRequest.current) setMembers(res.data.data || []);
+    } catch (_) {
+      if (request === membersRequest.current) { setMembers([]); setMembersError(true); }
+    }
   }, [id, memberYear, memberStatus]);
 
   const fetchAllUsers = useCallback(async () => {
+    setActiveIds(null);
     try {
-      const res = await userApi.getAll();
-      setAllUsers(res.data.data || []);
-    } catch (_) {}
-  }, []);
+      const [users, active] = await Promise.all([
+        userApi.getAll(),
+        groupApi.getMembers(id, { status: 'active' }),
+      ]);
+      setAllUsers(users.data.data || []);
+      setActiveIds(new Set((active.data.data || []).map(m => m.user_id || m.id)));
+    } catch (err) {
+      setToast({ msg: err.message, type: 'error' });
+    }
+  }, [id]);
 
   useEffect(() => { fetchGroup(); }, [fetchGroup]);
   useEffect(() => { fetchMembers(); }, [fetchMembers]);
@@ -503,8 +388,7 @@ export default function GroupDetailPage() {
   const setF  = (f) => (e) => setEditForm(v => ({ ...v, [f]: e.target.value }));
   const setAF = (f) => (e) => setAddForm(v => ({ ...v, [f]: e.target.value }));
 
-  const activeMemberIds = new Set(members.filter(m => m.status === 'active').map(m => m.user_id || m.id));
-  const availableUsers  = allUsers.filter(u => !activeMemberIds.has(u.id));
+  const availableUsers = activeIds ? allUsers.filter(u => !activeIds.has(u.id)) : [];
 
   // Filtered + sorted members for the active tab
   const filteredMembers = members
@@ -537,10 +421,12 @@ export default function GroupDetailPage() {
     );
   }
 
-  const activeMemberCount = members.filter(m => m.status === 'active').length;
+  // The group's own total: the list below changes with its filters.
+  const activeMemberCount = group.active_member_count ?? members.filter(m => m.status === 'active').length;
 
   return (
     <div>
+      <style>{PAGE_CSS}</style>
       <PageHeader
         breadcrumb={
           <Link href="/dashboard/groups" className="hover:text-ink transition-colors">
@@ -590,7 +476,7 @@ export default function GroupDetailPage() {
       <div className="px-8 py-6 max-w-content">
 
         {/* ── Tabs ────────────────────────────────────────────────────────── */}
-        <div className="flex gap-0 border-b border-hairline mb-6">
+        <div className="flex border-b border-hairline mb-6">
           {[
             { id: 'members', en: 'Members',   sw: 'Washarika' },
             { id: 'history', en: 'History',   sw: 'Historia'  },
@@ -598,24 +484,13 @@ export default function GroupDetailPage() {
           ].map(tab => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors -mb-px ${
-                activeTab === tab.id
-                  ? 'border-navy text-navy'
-                  : 'border-transparent text-ink-faint hover:text-ink-muted'
-              }`}
+              aria-pressed={activeTab === tab.id}
+              className={`gr-tab ${activeTab === tab.id ? 'active' : 'text-ink-muted hover:text-ink'}`}
             >
               {lang === 'sw' ? tab.sw : tab.en}
-              {tab.id === 'members' && (
-                <span style={{
-                  marginLeft: 6, fontSize: 10, fontWeight: 700,
-                  background: activeTab === 'members' ? '#1B3A6B' : '#EBEBEC',
-                  color: activeTab === 'members' ? '#fff' : '#8A8A8E',
-                  borderRadius: 10, padding: '1px 6px',
-                }}>
-                  {activeMemberCount}
-                </span>
-              )}
+              {tab.id === 'members' && <span className="gr-count font-mono">{activeMemberCount}</span>}
             </button>
           ))}
         </div>
@@ -626,7 +501,7 @@ export default function GroupDetailPage() {
         {activeTab === 'members' && (
           <div>
             {/* Stats bar */}
-            {members.length > 0 && (
+            {members.some(m => m.status === 'active') && (
               <MembersStats members={members} lang={lang} />
             )}
 
@@ -636,24 +511,20 @@ export default function GroupDetailPage() {
 
               <input
                 type="number"
+                className="gr-input"
+                style={{ width: 90 }}
                 placeholder={lang === 'sw' ? 'Mwaka' : 'Year'}
+                aria-label={lang === 'sw' ? 'Mwaka' : 'Year'}
                 value={memberYear}
                 onChange={e => setMemberYear(e.target.value)}
-                style={{
-                  width: 90, height: 34, borderRadius: 7, border: '1px solid #E5E5E8',
-                  background: '#fff', fontSize: 13, padding: '0 10px', outline: 'none',
-                }}
                 min="1900" max={CURRENT_YEAR + 5}
               />
 
               <select
+                className="gr-input"
+                aria-label={lang === 'sw' ? 'Hali' : 'Status'}
                 value={memberStatus}
                 onChange={e => setMemberStatus(e.target.value)}
-                style={{
-                  height: 34, borderRadius: 7, border: '1px solid #E5E5E8',
-                  background: '#fff', fontSize: 13, padding: '0 10px', outline: 'none',
-                  color: '#1A1A1E',
-                }}
               >
                 <option value="active">{lang === 'sw' ? 'Wanaofanya kazi' : 'Active'}</option>
                 <option value="former">{lang === 'sw' ? 'Wa zamani'       : 'Former'}</option>
@@ -662,41 +533,37 @@ export default function GroupDetailPage() {
             </div>
 
             {/* Member list */}
-            {filteredMembers.length === 0 ? (
-              <div style={{
-                padding: '48px 20px', textAlign: 'center',
-                background: '#F7F7F9', borderRadius: 10, border: '1px solid #EBEBEC',
-              }}>
-                <p style={{ fontSize: 13, color: '#8A8A8E' }}>
-                  {search
-                    ? (lang === 'sw' ? 'Hakuna matokeo' : 'No results found')
-                    : (lang === 'sw' ? 'Hakuna washarika' : 'No members found')}
+            {membersError ? (
+              <div className="gr-list gr-empty" role="alert">
+                <p style={{ color: 'var(--danger)' }}>
+                  {lang === 'sw' ? 'Imeshindikana kupakia washarika.' : 'Could not load members.'}
                 </p>
+                <button type="button" onClick={fetchMembers} className="btn-secondary" style={{ marginTop: 12 }}>
+                  {lang === 'sw' ? 'Jaribu tena' : 'Retry'}
+                </button>
+              </div>
+            ) : filteredMembers.length === 0 ? (
+              <div className="gr-list gr-empty">
+                {search
+                  ? (lang === 'sw' ? 'Hakuna matokeo' : 'No results found')
+                  : (lang === 'sw' ? 'Hakuna washarika' : 'No members found')}
               </div>
             ) : (
-              <div style={{
-                borderRadius: 10, border: '1px solid #EBEBEC',
-                overflow: 'hidden',
-                background: '#fff',
-              }}>
-                {filteredMembers.map((m, i) => (
-                  <div key={m.membership_id || m.id}>
-                    <MemberCard
-                      m={m}
-                      lang={lang}
-                      isManager={isManager}
-                      onRemove={setRemoveTarget}
-                    />
-                    {i < filteredMembers.length - 1 && (
-                      <div style={{ height: 1, background: '#F0F0F2', marginLeft: 90 }} />
-                    )}
-                  </div>
+              <div className="gr-list">
+                {filteredMembers.map(m => (
+                  <MemberCard
+                    key={m.membership_id || m.id}
+                    m={m}
+                    lang={lang}
+                    isManager={isManager}
+                    onRemove={setRemoveTarget}
+                  />
                 ))}
               </div>
             )}
 
             {filteredMembers.length > 0 && (
-              <p style={{ fontSize: 11, color: '#AEADB3', marginTop: 10, textAlign: 'right' }}>
+              <p className="gr-meta font-mono" style={{ marginTop: 10, textAlign: 'right' }}>
                 {filteredMembers.length} {lang === 'sw' ? 'washarika wanaonyeshwa' : 'members shown'}
               </p>
             )}
@@ -725,7 +592,7 @@ export default function GroupDetailPage() {
                 </span>
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base font-semibold text-ink">
+                    <h2 className="font-display text-base font-bold text-ink">
                       {lang === 'sw' ? (group.name_sw || group.name) : group.name}
                     </h2>
                     <span className="badge-navy">
@@ -787,7 +654,7 @@ export default function GroupDetailPage() {
               <label className="field-label">{lang === 'sw' ? 'Aina' : 'Type'}</label>
               <select value={editForm.type || 'jumuiya'} onChange={setF('type')} className="field-input">
                 {GROUP_TYPES.map(type => (
-                  <option key={type} value={type}>{GROUP_TYPE_ICONS[type]} {GROUP_TYPE_LABELS.en[type]}</option>
+                  <option key={type} value={type}>{GROUP_TYPE_ICONS[type]} {GROUP_TYPE_LABELS[lang === 'sw' ? 'sw' : 'en'][type]}</option>
                 ))}
               </select>
             </div>
@@ -829,7 +696,7 @@ export default function GroupDetailPage() {
                 <option key={u.id} value={u.id}>{u.full_name} ({MEMBER_ROLE_LABELS.en?.[u.role] || u.role})</option>
               ))}
             </select>
-            {availableUsers.length === 0 && (
+            {activeIds && availableUsers.length === 0 && (
               <p className="text-xs text-ink-faint mt-1.5">
                 {lang === 'sw' ? 'Watu wote wako kwenye kikundi hiki' : 'All members are already in this group'}
               </p>
@@ -916,67 +783,37 @@ function HistoryTab({ id, lang, isManager, groupApi }) {
     if (!byYear[y]) byYear[y] = [];
     byYear[y].push(m);
   });
-  const years = Object.keys(byYear).sort((a, b) => (b === '—' ? -1 : Number(b) - Number(a)));
-
-  const sc = (status) => statusColor(status);
+  // Newest first; rows with no year go last.
+  const years = Object.keys(byYear).sort((a, b) => (a === '—' ? 1 : b === '—' ? -1 : Number(b) - Number(a)));
 
   return (
     <div className="space-y-6">
       {years.map(year => (
         <div key={year}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#5A5A60', letterSpacing: '0.04em' }}>{year}</span>
-            <div style={{ flex: 1, height: 1, background: '#EBEBEC' }} />
-            <span style={{ fontSize: 10, color: '#AEADB3' }}>{byYear[year].length} {lang === 'sw' ? 'rekodi' : 'records'}</span>
+            <span className="gr-eyebrow font-mono">{year}</span>
+            <div className="hairline" style={{ flex: 1 }} />
+            <span className="gr-meta font-mono">{byYear[year].length} {lang === 'sw' ? 'rekodi' : 'records'}</span>
           </div>
-          <div style={{ borderRadius: 10, border: '1px solid #EBEBEC', overflow: 'hidden', background: '#fff' }}>
-            {byYear[year].map((m, i) => {
-              const s = sc(m.status);
-              return (
-                <div key={m.membership_id || m.id}>
-                  <div style={{
-                    display: 'grid', gridTemplateColumns: '44px 1fr auto',
-                    gap: '0 12px', alignItems: 'center', padding: '12px 16px',
-                  }}>
-                    <MemberAvatar member={m} size={36} />
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 600, color: '#1A1A1E', marginBottom: 2 }}>{m.full_name}</p>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        {m.joined_date && (
-                          <span style={{ fontSize: 10, color: '#8A8A8E' }}>
-                            {lang === 'sw' ? 'Alijiunga' : 'Joined'} {fmtShort(m.joined_date)}
-                          </span>
-                        )}
-                        {m.left_date && (
-                          <>
-                            <span style={{ color: '#D5D5D8', fontSize: 10 }}>·</span>
-                            <span style={{ fontSize: 10, color: '#8A8A8E' }}>
-                              {lang === 'sw' ? 'Aliondoka' : 'Left'} {fmtShort(m.left_date)}
-                            </span>
-                          </>
-                        )}
-                        {m.role_in_group && m.role_in_group !== 'member' && (
-                          <RolePill role={m.role_in_group} lang={lang} />
-                        )}
-                      </div>
-                    </div>
-                    <span style={{
-                      fontSize: 10, fontWeight: 600,
-                      color: m.status === 'active' ? '#16A34A' : '#94A3B8',
-                      background: m.status === 'active' ? '#F0FDF4' : '#F8FAFC',
-                      border: `1px solid ${m.status === 'active' ? '#BBF7D0' : '#E2E8F0'}`,
-                      borderRadius: 4, padding: '2px 7px',
-                      textTransform: 'capitalize',
-                    }}>
-                      {m.status}
+          <div className="gr-list">
+            {byYear[year].map(m => (
+              <div key={m.membership_id || m.id} className="gr-row" style={{ alignItems: 'center' }}>
+                <MemberAvatar member={m} size={36} />
+                <div style={{ minWidth: 0 }}>
+                  <p className="gr-name" style={{ marginBottom: 2 }}>{m.full_name}</p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="gr-meta">
+                      {[
+                        m.joined_date && `${lang === 'sw' ? 'Alijiunga' : 'Joined'} ${fmtShort(m.joined_date)}`,
+                        m.left_date && `${lang === 'sw' ? 'Aliondoka' : 'Left'} ${fmtShort(m.left_date)}`,
+                      ].filter(Boolean).join(' · ')}
                     </span>
+                    <RolePill role={m.role_in_group} lang={lang} />
                   </div>
-                  {i < byYear[year].length - 1 && (
-                    <div style={{ height: 1, background: '#F0F0F2', marginLeft: 72 }} />
-                  )}
                 </div>
-              );
-            })}
+                <StatusDot status={m.status} lang={lang} />
+              </div>
+            ))}
           </div>
         </div>
       ))}
