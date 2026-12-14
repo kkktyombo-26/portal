@@ -68,6 +68,7 @@ const {
   memberView,
   memberColumns,
   isSuperAdmin,
+  isReadOnly,
 } = require('../config/permissions');
 const ahadi = require('../config/ahadiNumber');
 // A MySQL DATE column refuses an ISO timestamp outright and takes the whole
@@ -196,65 +197,87 @@ exports.getUser = async (req, res, next) => {
 };
 
 
+
+// Keys that belong to the "profile" group. Used only to decide whether to
+// answer 403 instead of silently ignoring a write the caller may not make.
+const PROFILE_KEYS = [
+  'full_name', 'phone', 'email', 'gender', 'date_of_birth', 'place_of_birth',
+  'marital_status', 'marriage_type', 'marriage_date', 'marriage_place',
+  'spouse_name', 'spouse_phone', 'cohabiting_partner_name',
+  'occupation', 'workplace', 'education', 'profession', 'willing_to_volunteer',
+  'jumuiya', 'block_no', 'area_name',
+  'neighbour_member_name', 'neighbour_member_phone',
+  'elder_name', 'elder_phone', 'previous_church',
+  'profile_photo_url', 'cv_url',
+  'is_baptized', 'baptism_date', 'is_confirmed', 'confirmation_date',
+  'takes_communion', 'member_since',
+];
+
 exports.updateUser = async (req, res, next) => {
   try {
     const targetId = parseInt(req.params.id, 10);
-    if (Number.isNaN(targetId))
+    if (Number.isNaN(targetId)){
+       console.log(`[updateUser] ${req.user.id} tried to update invalid user id: ${req.params.id}`);
       return res.status(400).json({ success: false, message: 'Invalid user id.' });
+    }
+    const view   = memberView(req.user);
+    const isSelf = Number(req.user.id) === targetId;
 
-    // Row visibility and field writability are separate questions. An admin
-    // or finance role may write a pledge number onto a member whose record
-    // they may otherwise only READ — ahadi_number sits on the users table
-    // but the rest of it is not theirs to rename or re-house. So: resolve the
-    // row at read level, then gate each field group on its own grant.
-    const view            = memberView(req.user);
-    const canWriteProfile = view.canWrite;
+    // ── Who may write the profile fields ───────────────────────────────────
+    // members.access in the matrix describes OTHER people's records. It must
+    // not lock a person out of their own profile: a Treasurer, an admin of any
+    // department or a parish worker holds members('read', ...) and used to
+    // have jumuiya, elder, ubatizo, kipaimara and marital status silently
+    // dropped on their own page (HTTP 200, nothing written).
+    //
+    // So: anyone may edit their own record, whatever their role — except an
+    // account that is read-only throughout (the Auditor).
+    const canWriteProfile = view.canWrite || (isSelf && !isReadOnly(req.user));
 
     // ── Who may write ahadi_number ─────────────────────────────────────────
-    // BSS-KKKT-2026-007. Two separate authorities, and which one you hold
-    // decides not only whether you may write the field but what you may
-    // write INTO it:
-    //
-    //   holdsAhadi — the grant, from config/permissions.js. Every admin
-    //                department plus Mweka Hazina and Mhasibu. May issue,
-    //                correct or UN-ISSUE a number on any member inside
-    //                their row scope.
-    //
-    //   isSelf     — no grant needed. Anyone may fill in or correct the
-    //                number on their OWN record, which is what the profile
-    //                screen has always offered and the server had always
-    //                silently dropped: the save returned 200, the essentials
-    //                counter stayed at 5/6, and nothing explained why.
-    //                A self-caller may NOT clear it — see below.
-    //
-    // isSelf is a row question, which is why it is resolved here rather than
-    // in the matrix: can() takes no target. Note that reachMember() has
-    // already run, so a member cannot reach anyone but themselves whatever
-    // these two flags say.
-    const isSelf        = Number(req.user.id) === targetId;
+    // BSS-KKKT-2026-007. Two separate authorities:
+    //   holdsAhadi — the grant. May issue, correct or UN-ISSUE a number on any
+    //                member inside their row scope.
+    //   isSelf     — may fill in or correct their OWN number, never clear it.
     const holdsAhadi    = can(req.user, MODULES.AHADI_NUMBER, 'write');
     const canWriteAhadi = holdsAhadi || isSelf;
 
-    if (!canWriteProfile && !canWriteAhadi) return denied(res);
+    if (!canWriteProfile && !canWriteAhadi) {
+      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but is not allowed`);  
+      return denied(res);
+    }
 
     const { ok, notFound } = await reachMember(req.user, targetId, 'read');
-    if (notFound)
+    if (notFound){
+      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but it was not found`);
       return res.status(404).json({ success: false, message: 'User not found.' });
-    if (!ok) return denied(res);
+    }
+    if (!ok){ 
+      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but it was not found`);
+      return denied(res);
+    }
 
-    // ── Dates, before anything is built (BSS-KKKT-2026-016) ─────────────
-    // '1991-12-10T00:00:00.000Z' is what the screen posts back for a date it
-    // never touched, and MySQL rejects the entire UPDATE over it. A member
-    // correcting their phone number was losing the whole save, phone
-    // included, to a 500 that named a field they had not edited.
+    // ── Dates, before anything is built (BSS-KKKT-2026-016) ────────────────
     const { body, invalid: badDates } = normaliseDates(req.body);
-    if (badDates.length) return res.status(400).json(invalidDateResponse(badDates));
+    if (badDates.length){ 
+      console.log(`[updateUser] ${req.user.id} tried to write invalid dates on ${targetId}:`, badDates);
+      return res.status(400).json(invalidDateResponse(badDates));
+
+    }
+    // Say so, rather than answering 200 and writing nothing. This is the
+    // caller who may only write a pledge number but posted profile fields.
+    if (!canWriteProfile && PROFILE_KEYS.some(k => body[k] !== undefined)) {
+      console.log(`[updateUser] ${req.user.id} tried to write profile fields on ${targetId} without permission`);
+      return res.status(403).json({
+        success: false,
+        message: 'You cannot change personal details on this record.',
+      });
+    }
 
     const fields = [], params = [];
 
     // Set when this request issues or corrects a pledge number, so the
-    // enrolment below runs only when one actually landed — not on every
-    // profile save that happened to post the field unchanged.
+    // enrolment below runs only when one actually landed.
     let issuedAhadi = null;
 
     if (canWriteProfile) {
@@ -300,32 +323,19 @@ exports.updateUser = async (req, res, next) => {
       push(fields, params, 'member_since',      body.member_since);
     }   // end canWriteProfile
 
-    // ── Pledge number — issued by the finance roles, not by the member ──
-    // Deliberately outside the block above: a Fedha admin writes this one
-    // field and nothing else on the record.
+    // ── Pledge number ──────────────────────────────────────────────────────
     if (canWriteAhadi) {
-      // Stored in one spelling, whatever Fedha typed. An invalid value is
-      // refused outright rather than written as NULL, which would silently
-      // un-issue a pledge number.
       if (body.ahadi_number !== undefined) {
         const raw = String(body.ahadi_number ?? '').trim();
         if (raw === '') {
-          // A blank means "un-issue this pledge number", and un-issuing is
-          // not harmless: the member drops out of the elder lookup, out of
-          // the Excel import, and loses one of the identifiers login()
-          // accepts — all silently, with their pledges still on file.
-          //
-          // So only the grant may do it. For a self-caller a blank is a
-          // NO-OP, not a clear request, because the profile screen posts
-          // ahadi_number on every essentials save: a member who has no
-          // number yet and is filling in their jumuiya sends null each time.
-          // Refusing that with a 400 would block a save that was not about
-          // the pledge number at all, and silently clearing on it would wipe
-          // the number of anyone whose browser had a stale copy of the form.
+          // A blank means "un-issue". Only the grant may do that. For a
+          // self-caller a blank is a NO-OP, because the profile screen posts
+          // ahadi_number on every essentials save.
           if (holdsAhadi) push(fields, params, 'ahadi_number', null);
         } else {
           const canon = ahadi.canonical(raw);
           if (!canon) {
+            console.log(`[updateUser] ${req.user.id} tried to set invalid pledge number: ${raw}`);
             return res.status(400).json({
               success: false, code: 'AHADI_INVALID', message: ahadi.INVALID_MESSAGE,
             });
@@ -336,24 +346,18 @@ exports.updateUser = async (req, res, next) => {
       }
     }
 
-    // ── Membership status — administrative, never self-service ──
-    // BSS-KKKT-2026-027: isSuperAdmin() asks EVERY role the caller holds.
-    // `req.user.role === ROLES.SUPER_ADMIN` reads the PRIMARY role only, so it
-    // refused a Katibu who holds super_admin as a second role — and those are
-    // exactly the checks that guard granting power, where a wrong no is as bad
-    // as a wrong yes.
+    // ── Membership status — administrative, never self-service ─────────────
+    // isSuperAdmin() asks EVERY role the caller holds (BSS-KKKT-2026-027).
     if (can(req.user, MODULES.TEHAMA, 'manage') || isSuperAdmin(req.user)) {
       push(fields, params, 'is_active',     body.is_active);
       push(fields, params, 'member_status', body.member_status, ALLOWED.member_status);
       push(fields, params, 'group_id',      body.group_id);
     }
 
-    // ── Role and department — super_admin only ──
-    // Deliberately not granted to admin:tehama: a role you can edit is a
-    // role you can escalate, and ICT holding that key defeats the point of
-    // separating Fedha from Milki in the first place.
+    // ── Role and department — super_admin only ─────────────────────────────
     if (isSuperAdmin(req.user)) {
       if (body.role !== undefined && !ALLOWED.role.has(body.role)) {
+        console.log(`[updateUser] super_admin ${req.user.id} tried to set invalid role: ${body.role}`);
         return res.status(400).json({
           success: false,
           message: `Invalid role. Allowed: ${ROLE_LIST.join(', ')}`,
@@ -362,15 +366,15 @@ exports.updateUser = async (req, res, next) => {
       if (body.department !== undefined &&
           body.department !== null &&
           !ALLOWED.department.has(body.department)) {
+            console.error(`[updateUser] ${req.user.id} tried to set invalid department: ${body.department}`);
         return res.status(400).json({
           success: false,
           message: `Invalid department. Allowed: ${DEPARTMENT_LIST.join(', ')}`,
         });
       }
-      // An admin without a department is denied everything, so refuse the
-      // combination outright rather than creating a dead account.
       const nextRole = body.role !== undefined ? body.role : null;
       if (nextRole === ROLES.ADMIN && !body.department) {
+        console.log(`[updateUser] super_admin ${req.user.id} tried to set admin role without department`);  
         return res.status(400).json({
           success: false,
           message: "Role 'admin' requires a department.",
@@ -384,22 +388,15 @@ exports.updateUser = async (req, res, next) => {
       }
     }
 
-    if (fields.length === 0)
+    if (fields.length === 0){
+      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} with no writable fields`); 
       return res.status(400).json({ success: false, message: 'No fields to update.' });
-
+    }
     params.push(targetId);
     await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
 
-    // ── A pledge number subscribes the member (BSS-KKKT-2026-010) ────────
-    // Every numbered member belongs to every church-wide campaign, at no
-    // stated amount, so an elder can record a payment for them from the
-    // moment the number exists. Runs on a correction too: the member may be
-    // moving onto a number that was never enrolled.
-    //
-    // Deliberately AFTER the UPDATE and deliberately unable to fail it. The
-    // number is saved; if the placeholders cannot be written the member is
-    // not told their number failed, because it did not. Re-running migration
-    // 08 repairs any gap, and listMissing() reports one.
+    // ── A pledge number subscribes the member (BSS-KKKT-2026-010) ──────────
+    // After the UPDATE, and unable to fail it.
     if (issuedAhadi) {
       const added = await enrolMember(targetId, req.user.id);
       if (added) {
@@ -408,8 +405,7 @@ exports.updateUser = async (req, res, next) => {
     }
 
     // Echo back at the caller's own field tier, not the full profile.
-    const own = req.user.id === targetId;
-    const columns = own
+    const columns = isSelf
       ? memberColumns({ ...req.user, role: ROLES.MEMBER, department: null })
       : memberColumns(req.user);
 
@@ -420,6 +416,7 @@ exports.updateUser = async (req, res, next) => {
 
     res.json({ success: true, data: rows[0], message: 'User updated.' });
   } catch (err) {
+    console.error(`[updateUser] ${req.user.id} -> ${req.params.id} failed:`, err);
     // 1062 = duplicate key — almost always a reused ahadi_number
     if (err.errno === 1062) {
       return res.status(409).json({

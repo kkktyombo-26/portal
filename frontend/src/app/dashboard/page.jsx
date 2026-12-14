@@ -485,6 +485,8 @@ function PageHeader({ eyebrow, title, subtitle, children }) {
  * @param {number}   [p.minHeight]
  */
 function AnnouncementsBanner({ announcements, lang, greeting, minHeight = 240 }) {
+
+  
   const [active, setActive] = useState(0);
   useEffect(() => {
     if (announcements.length < 2) return;
