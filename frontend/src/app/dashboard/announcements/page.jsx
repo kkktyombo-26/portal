@@ -8,100 +8,207 @@ import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
 import Toast from '../../../components/ui/Toast';
 
-// ── Decorative SVG motifs ─────────────────────────────────────────
+/**
+ * ── Visual language: same as the landing page, sidebar and pledges screens ───
+ *
+ * This page was on a third palette (a cool blue #1B3A6B, a green #1a7a4a, gold
+ * #C8A84B and a set of tailwind greys) and carried its identity in decoration:
+ * cross, arc and dot-grid motifs, a mouse-tracking parallax, and a different
+ * hue per scope. All of that is gone.
+ *
+ *   1. THE PHOTOGRAPH LEADS. A slide with an image shows it at full strength
+ *      under a scrim that is opaque where the words are and clear across the
+ *      picture — the landing page's hero, not a 60%-tinted wash. A slide with
+ *      no image is plain --navy, with nothing drawn on it.
+ *
+ *   2. TWO COLOURS, SO SCOPE IS NOT A HUE. Church-wide is the gold badge;
+ *      group is the quiet outlined one. Each carries its own icon and its
+ *      label in words, so the distinction survives without a third colour.
+ *
+ *   3. THE GOLD RAIL is the one motif: down the slide's leading edge, down each
+ *      list row, down the active thumbnail.
+ *
+ *   4. NO HEX LITERALS, NO IMPERATIVE STYLE WRITES. Everything is a CSS
+ *      variable or a color-mix() of one, and hover / focus / active live in
+ *      AN_CSS. The mouse-move parallax listener went with the motifs it moved.
+ *
+ * ⚠ PageHeader is left as it was — it is shared furniture and is assumed to be
+ *   on the dark chrome already. If it is not, it needs the same band as the
+ *   pledges screens.
+ *
+ * ⚠ THIS FILE USED TAILWIND COLOUR CLASSES THAT DO NOT EXIST. `text-ink-muted`
+ *   and `border-border` are not in tailwind.config.js (the config replaces the
+ *   default colours and defines no `ink` or `border`), so they compiled to
+ *   nothing. They are replaced with variables.
+ */
 
-function CrossMark({ size = 20, opacity = 0.12, color = 'currentColor' }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" style={{ opacity }}>
-      <rect x="8.5" y="2" width="3" height="16" rx="1.5" fill={color} />
-      <rect x="2" y="7.5" width="16" height="3" rx="1.5" fill={color} />
-    </svg>
-  );
-}
+// ── Scopes ────────────────────────────────────────────────────────
 
-function ArcMotif({ opacity = 0.07 }) {
-  return (
-    <svg width="120" height="120" viewBox="0 0 120 120" fill="none" style={{ opacity }}>
-      <circle cx="60" cy="60" r="55" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="60" cy="60" r="40" stroke="currentColor" strokeWidth="1" />
-      <circle cx="60" cy="60" r="22" stroke="currentColor" strokeWidth="0.75" />
-    </svg>
-  );
-}
-
-function DotGrid({ cols = 5, rows = 4, gap = 10, opacity = 0.1, color = 'currentColor' }) {
-  return (
-    <svg width={cols * gap} height={rows * gap} style={{ opacity }}>
-      {Array.from({ length: rows }).map((_, r) =>
-        Array.from({ length: cols }).map((_, c) => (
-          <circle key={`${r}-${c}`} cx={c * gap + gap / 2} cy={r * gap + gap / 2} r="1" fill={color} />
-        ))
-      )}
-    </svg>
-  );
-}
-
-// ── Scope colour system ───────────────────────────────────────────
-
-const SCOPE_THEMES = {
+const SCOPES = {
   church: {
-    accent: '#1B3A6B',
-    light:  '#EEF2F8',
-    gold:   '#C8A84B',
-    label:  { en: 'Church Wide', sw: 'Kanisa Lote' },
+    label: { en: 'Church Wide', sw: 'Kanisa Lote' },
     icon: (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path d="M12 2L2 7v2h2v11h4v-6h4v6h4V9h2V7L12 2z"/>
       </svg>
     ),
   },
   group: {
-    accent: '#1a7a4a',
-    light:  '#EDFBF3',
-    gold:   '#34d399',
-    label:  { en: 'Group', sw: 'Kikundi' },
+    label: { en: 'Group', sw: 'Kikundi' },
     icon: (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
       </svg>
     ),
   },
 };
+const scopeOf = (it) => SCOPES[it.scope] || SCOPES.church;
+const scopeKey = (it) => (SCOPES[it.scope] ? it.scope : 'church');
 
-// ── Nav arrow ────────────────────────────────────────────────────
+const fmtDate = (d) => new Date(d).toLocaleDateString();
 
-function NavArrow({ dir, onClick, accent, gold }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        position: 'absolute', top: '50%',
-        [dir === 'prev' ? 'left' : 'right']: 14,
-        transform: 'translateY(-50%)',
-        zIndex: 10,
-        width: 36, height: 36, borderRadius: '50%',
-        background: 'rgba(255,255,255,0.15)',
-        border: '1.5px solid rgba(255,255,255,0.25)',
-        backdropFilter: 'blur(6px)',
-        color: '#fff', cursor: 'pointer',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        transition: 'background 0.15s, transform 0.15s',
-        fontSize: 16, fontWeight: 700, lineHeight: 1,
-      }}
-      onMouseEnter={e => {
-        e.currentTarget.style.background = gold + 'cc';
-        e.currentTarget.style.transform = 'translateY(-50%) scale(1.08)';
-      }}
-      onMouseLeave={e => {
-        e.currentTarget.style.background = 'rgba(255,255,255,0.15)';
-        e.currentTarget.style.transform = 'translateY(-50%)';
-      }}
-      aria-label={dir}
-    >
-      {dir === 'prev' ? '‹' : '›'}
-    </button>
-  );
-}
+// Variables only. Hover, focus and the active state live here.
+const AN_CSS = `
+  /* ── Slide ─────────────────────────────────────────────────────── */
+  .an-slide {
+    position: relative; overflow: hidden; border-radius: 12px;
+    background: var(--navy);
+    min-height: clamp(320px, 46vw, 460px);
+    display: flex; flex-direction: column; justify-content: flex-end;
+    touch-action: pan-y;
+  }
+  .an-slide[data-multi='true'] { cursor: grab; }
+  .an-slide-bg {
+    position: absolute; inset: 0; background-size: cover; background-position: center;
+    transform: scale(1.02);
+  }
+  .an-scrim {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(to top,
+      color-mix(in srgb, var(--navy-dark) 94%, transparent) 0%,
+      color-mix(in srgb, var(--navy-dark) 78%, transparent) 28%,
+      color-mix(in srgb, var(--navy-dark) 28%, transparent) 60%,
+      color-mix(in srgb, var(--navy-dark) 45%, transparent) 100%);
+  }
+  .an-slide[data-bare='true'] .an-scrim {      /* no photograph: a plain navy ground */
+    background: linear-gradient(160deg, var(--navy) 0%, var(--navy-dark) 100%);
+  }
+  .an-rail {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+    background: linear-gradient(to bottom, var(--gold), var(--gold-dark));
+  }
+
+  /* Scope badge on a dark ground */
+  .an-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px;
+    font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase;
+  }
+  .an-badge[data-scope='church'] { background: var(--gold); color: var(--navy-dark); }
+  .an-badge[data-scope='group']  { background: rgba(255,255,255,.12); color: var(--text-inverse); border: 1px solid rgba(255,255,255,.35); }
+
+  /* Scope tag on a light ground */
+  .an-tag {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px;
+    font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .an-tag[data-scope='church'] { background: color-mix(in srgb, var(--gold) 18%, transparent); color: var(--gold-dark); }
+  .an-tag[data-scope='group']  { background: transparent; color: var(--navy); border: 1px solid var(--border-strong); }
+
+  /* Arrows */
+  .an-arrow {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 3;
+    width: 38px; height: 38px; border-radius: 50%; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; line-height: 1; font-weight: 700; color: var(--text-inverse);
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28);
+    backdrop-filter: blur(6px);
+    transition: background var(--dur-fast) var(--ease-default), color var(--dur-fast) var(--ease-default);
+  }
+  .an-arrow[data-dir='prev'] { left: 14px; }
+  .an-arrow[data-dir='next'] { right: 14px; }
+  .an-arrow:hover { background: var(--gold); color: var(--navy-dark); border-color: var(--gold); }
+
+  /* Edit / Delete over a photograph */
+  .an-act {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 99px; cursor: pointer;
+    font-size: 11px; font-weight: 700; color: var(--text-inverse);
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28); backdrop-filter: blur(4px);
+    transition: background var(--dur-fast) var(--ease-default), color var(--dur-fast) var(--ease-default);
+  }
+  .an-act:hover { background: rgba(255,255,255,.22); }
+  .an-act[data-kind='delete']:hover { background: var(--danger); border-color: var(--danger); }
+
+  /* Slide bars, flush to the bottom edge — same as the landing hero */
+  .an-bars { position: relative; z-index: 2; display: flex; gap: 2px; width: 100%; }
+  .an-bars button {
+    flex: 1; height: 3px; padding: 0; border: none; cursor: pointer;
+    background: rgba(255,255,255,.22); transition: background var(--dur-slow) var(--ease-default);
+  }
+  .an-bars button[aria-current='true'] { background: var(--gold); }
+
+  /* ── Thumbnails ────────────────────────────────────────────────── */
+  .an-strip {
+    display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; margin-top: 10px;
+    scrollbar-width: none; cursor: grab; user-select: none;
+  }
+  .an-strip::-webkit-scrollbar { display: none; }
+  .an-thumb {
+    flex-shrink: 0; width: 170px; text-align: left; padding: 0; overflow: hidden; cursor: pointer;
+    background: var(--surface-card); color: var(--text-primary);
+    border: 1px solid var(--border-default); border-left: 3px solid var(--border-strong); border-radius: 10px;
+    transition: transform var(--dur-fast) var(--ease-default), border-color var(--dur-fast) var(--ease-default);
+  }
+  .an-thumb:hover { transform: translateY(-2px); }
+  .an-thumb[data-scope='church'] { border-left-color: var(--gold); }
+  .an-thumb[data-active='true'] { background: var(--navy-dark); color: var(--text-inverse); border-color: var(--gold); }
+  .an-thumb-img { position: relative; width: 100%; height: 80px; overflow: hidden; background: var(--navy); }
+  .an-thumb-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .an-thumb-img::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(to bottom, transparent 30%, color-mix(in srgb, var(--navy-dark) 80%, transparent) 100%);
+  }
+  .an-thumb-bare { height: 36px; background: var(--navy); display: flex; align-items: center; padding-left: 10px; }
+
+  /* ── List rows ─────────────────────────────────────────────────── */
+  .an-row { position: relative; padding: 18px 20px 18px 28px; }
+  .an-row::before {
+    content: ''; position: absolute; left: 14px; top: 14px; bottom: 14px; width: 3px; border-radius: 2px;
+    background: var(--border-strong);
+  }
+  .an-row[data-scope='church']::before { background: var(--gold); }
+  .an-link {
+    background: none; border: none; cursor: pointer; padding: 4px 6px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 0.75rem; font-weight: 700; color: var(--text-secondary);
+    transition: color var(--dur-fast), background var(--dur-fast);
+  }
+  .an-link:hover { color: var(--navy); background: var(--border-subtle); }
+  .an-link[data-kind='delete']:hover { color: var(--danger); background: var(--danger-bg); }
+
+  /* ── Upload field ──────────────────────────────────────────────── */
+  .an-drop {
+    display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; padding: 18px 0;
+    border: 1.5px dashed var(--border-strong); border-radius: 10px; cursor: pointer;
+    font-size: 0.8125rem; color: var(--text-secondary);
+    transition: border-color var(--dur-fast), background var(--dur-fast);
+  }
+  .an-drop:hover { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 8%, transparent); }
+  .an-drop[aria-busy='true'] { cursor: default; background: var(--surface-page); }
+  .an-drop[aria-busy='true']:hover { border-color: var(--border-strong); }
+  .an-remove {
+    position: absolute; top: 8px; right: 8px; border: none; cursor: pointer; border-radius: 99px;
+    padding: 4px 11px; font-size: 11px; font-weight: 700; color: var(--text-inverse);
+    background: color-mix(in srgb, var(--navy-dark) 70%, transparent);
+    transition: background var(--dur-fast);
+  }
+  .an-remove:hover { background: var(--danger); }
+
+  .an-page :is(button, a, input, select, textarea, label):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .an-page *, .an-page *::before, .an-page *::after { transition-duration: .01ms !important; }
+  }
+`;
 
 // ── Swipeable thumbnail strip ─────────────────────────────────────
 
@@ -119,6 +226,10 @@ function ThumbStrip({ items, active, onSelect, lang }) {
   };
   const onPointerUp = () => { dragRef.current = null; };
 
+  // ⚠ The scrollbar-hiding <style> used to be the strip's FIRST CHILD, so
+  //   strip.children[active] pointed one thumbnail too far and the strip
+  //   scrolled to the wrong card. The rule is in AN_CSS now and the strip's
+  //   children are the thumbnails and nothing else.
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
@@ -133,67 +244,44 @@ function ThumbStrip({ items, active, onSelect, lang }) {
   return (
     <div
       ref={stripRef}
+      className="an-strip"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      style={{
-        display: 'flex', gap: 10,
-        overflowX: 'auto', paddingBottom: 4,
-        scrollbarWidth: 'none', msOverflowStyle: 'none',
-        cursor: 'grab', userSelect: 'none',
-        marginTop: 10,
-      }}
     >
-      <style>{`.thumb-strip::-webkit-scrollbar{display:none}`}</style>
       {items.map((it, i) => {
-        const th       = SCOPE_THEMES[it.scope] || SCOPE_THEMES.church;
+        const sc = scopeOf(it);
         const isActive = i === active;
         return (
           <button
             key={it.id}
+            type="button"
+            className="an-thumb"
+            data-scope={scopeKey(it)}
+            data-active={isActive}
             onClick={() => onSelect(i)}
-            style={{
-              flexShrink: 0,
-              width: 170, textAlign: 'left',
-              background: isActive ? th.accent : th.light,
-              border: isActive ? `2px solid ${th.gold}` : `1.5px solid ${th.accent}22`,
-              borderRadius: 12, padding: 0,
-              cursor: 'pointer', position: 'relative', overflow: 'hidden',
-              transition: 'all 0.2s',
-              borderLeft: `3px solid ${isActive ? th.gold : th.accent}`,
-              boxShadow: isActive ? `0 4px 16px ${th.accent}33` : 'none',
-            }}
-            onMouseEnter={e => { if (!isActive) { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = `0 4px 14px ${th.accent}22`; } }}
-            onMouseLeave={e => { e.currentTarget.style.transform = ''; if (!isActive) e.currentTarget.style.boxShadow = 'none'; }}
+            aria-current={isActive}
           >
             {it.image_url ? (
-              <div style={{ position: 'relative', width: '100%', height: 80, overflow: 'hidden' }}>
-                <img src={it.image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: isActive ? 0.75 : 0.88, transition: 'opacity 0.2s' }} />
-                <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(to bottom, transparent 20%, ${th.accent}cc 100%)` }} />
-                <span style={{ position: 'absolute', top: 6, left: 8, fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#fff', background: 'rgba(0,0,0,0.35)', borderRadius: 99, padding: '2px 7px', backdropFilter: 'blur(4px)' }}>
-                  {th.label[lang] || th.label.en}
-                </span>
-                {isActive && (
-                  <div style={{ position: 'absolute', bottom: 6, right: 7, width: 7, height: 7, borderRadius: '50%', background: th.gold, boxShadow: '0 0 0 2px rgba(255,255,255,0.4)' }} />
-                )}
+              <div className="an-thumb-img">
+                <img src={it.image_url} alt="" />
               </div>
             ) : (
-              <div style={{ height: 36, background: th.accent, display: 'flex', alignItems: 'center', paddingLeft: 10, position: 'relative' }}>
-                <span style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: isActive ? th.gold : 'rgba(255,255,255,0.7)' }}>
-                  {th.label[lang] || th.label.en}
-                </span>
-                <div style={{ position: 'absolute', top: 4, right: 8, pointerEvents: 'none' }}>
-                  <CrossMark size={13} opacity={0.18} color="#fff" />
-                </div>
-              </div>
+              <div className="an-thumb-bare" />
             )}
 
             <div style={{ padding: '8px 11px 10px' }}>
-              <p style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.35, color: isActive ? '#fff' : '#1a1a1a', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', marginBottom: 4 }}>
+              <span className="font-mono" style={{ display: 'block', fontSize: 9, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: isActive ? 'var(--gold)' : 'var(--text-tertiary)', marginBottom: 4 }}>
+                {sc.label[lang] || sc.label.en}
+              </span>
+              <p
+                className="font-display"
+                style={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.35, letterSpacing: '-0.01em', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', marginBottom: 4 }}
+              >
                 {lang === 'sw' ? it.title_sw : it.title_en}
               </p>
-              <p style={{ fontSize: 10, color: isActive ? 'rgba(255,255,255,0.45)' : '#9ca3af', fontFamily: 'monospace' }}>
-                {new Date(it.created_at).toLocaleDateString()}
+              <p className="font-mono" style={{ fontSize: 10, color: isActive ? 'rgba(255,255,255,.5)' : 'var(--text-tertiary)' }}>
+                {fmtDate(it.created_at)}
               </p>
             </div>
           </button>
@@ -203,39 +291,30 @@ function ThumbStrip({ items, active, onSelect, lang }) {
   );
 }
 
-// ── Parallax Carousel ─────────────────────────────────────────────
+// ── Carousel ──────────────────────────────────────────────────────
 
 function AnnouncementCarousel({ items, lang, user, canManageAny, onDelete, onEdit }) {
-  const [active, setActive]     = useState(0);
-  const [dragStart, setDrag]    = useState(null);
-  const [parallax, setParallax] = useState(0);
-  const containerRef = useRef(null);
-  const autoRef      = useRef(null);
+  const [active, setActive]  = useState(0);
+  const [dragStart, setDrag] = useState(null);
+  const autoRef = useRef(null);
 
-  const resetAuto = () => {
+  const startAuto = useCallback(() => {
     clearInterval(autoRef.current);
+    if (items.length < 2) return;
+    // Autoplay is motion nobody asked for; leave it off for people who have
+    // asked their device for less of it.
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     autoRef.current = setInterval(() => setActive(a => (a + 1) % items.length), 5500);
-  };
+  }, [items.length]);
 
-  const goTo = i => { setActive((i + items.length) % items.length); resetAuto(); };
+  const goTo = i => { setActive((i + items.length) % items.length); startAuto(); };
   const prev = () => goTo(active - 1);
   const next = () => goTo(active + 1);
 
   useEffect(() => {
-    if (items.length < 2) return;
-    autoRef.current = setInterval(() => setActive(a => (a + 1) % items.length), 5500);
+    startAuto();
     return () => clearInterval(autoRef.current);
-  }, [items.length]);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const onMove  = e => { const r = el.getBoundingClientRect(); setParallax((e.clientX - r.left) / r.width - 0.5); };
-    const onLeave = () => setParallax(0);
-    el.addEventListener('mousemove', onMove);
-    el.addEventListener('mouseleave', onLeave);
-    return () => { el.removeEventListener('mousemove', onMove); el.removeEventListener('mouseleave', onLeave); };
-  }, []);
+  }, [startAuto]);
 
   const handlePointerDown = e => setDrag(e.clientX);
   const handlePointerUp   = e => {
@@ -247,181 +326,146 @@ function AnnouncementCarousel({ items, lang, user, canManageAny, onDelete, onEdi
 
   if (!items.length) return null;
 
-  const item   = items[active];
-  const theme  = SCOPE_THEMES[item.scope] || SCOPE_THEMES.church;
+  // ⚠ Deleting the last slide while it was showing left `active` one past the
+  //   end, so items[active] was undefined and the page threw. Clamp it.
+  const idx    = Math.min(active, items.length - 1);
+  const item   = items[idx];
+  const sc     = scopeOf(item);
   const canAct = canManageAny || item.author_id === user?.id;
-  const px     = parallax * 18;
+  const multi  = items.length > 1;
 
   return (
-    <div ref={containerRef} className="mb-8 select-none" style={{ touchAction: 'pan-y' }}>
+    <div className="mb-8 select-none">
       <div
+        className="an-slide"
+        data-multi={multi}
+        data-bare={!item.image_url}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
-        style={{
-          position: 'relative',
-          background: item.image_url ? `url(${item.image_url}) center/cover no-repeat` : theme.accent,
-          borderRadius: 20, overflow: 'hidden',
-          cursor: items.length > 1 ? 'grab' : 'default',
-          minHeight: 300, transition: 'box-shadow 0.3s',
-          boxShadow: `0 12px 48px ${theme.accent}44`,
-        }}
       >
         {item.image_url && (
-          <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${theme.accent}ee 0%, ${theme.accent}99 50%, ${theme.accent}66 100%)`, zIndex: 0 }} />
+          <div className="an-slide-bg" style={{ backgroundImage: `url(${item.image_url})` }} />
         )}
+        <div className="an-scrim" />
+        <div className="an-rail" />
 
-        <div style={{ position: 'absolute', top: -50, right: -50, transform: `translateX(${px * 0.55}px)`, transition: 'transform 0.1s ease-out', pointerEvents: 'none', color: '#fff' }}>
-          <ArcMotif opacity={0.1} />
-        </div>
-        <div style={{ position: 'absolute', bottom: -40, left: -30, transform: `translateX(${-px * 0.3}px)`, transition: 'transform 0.1s ease-out', pointerEvents: 'none', color: '#fff' }}>
-          <ArcMotif opacity={0.06} />
-        </div>
-        <div style={{ position: 'absolute', bottom: 20, right: 24, transform: `translateX(${px * 0.4}px)`, transition: 'transform 0.1s ease-out', pointerEvents: 'none' }}>
-          <DotGrid cols={7} rows={4} gap={13} opacity={0.22} color={theme.gold} />
-        </div>
-        <div style={{ position: 'absolute', top: '45%', right: 60, transform: `translate(${px * 0.8}px, -50%)`, transition: 'transform 0.1s ease-out', pointerEvents: 'none' }}>
-          <CrossMark size={80} opacity={0.06} color="#fff" />
-        </div>
-
-        <div style={{ position: 'absolute', top: 0, left: 0, width: 4, height: '100%', background: `linear-gradient(to bottom, ${theme.gold}, ${theme.gold}55)`, borderRadius: '20px 0 0 20px' }} />
-
-        {items.length > 1 && (
+        {multi && (
           <>
-            <NavArrow dir="prev" onClick={e => { e.stopPropagation(); prev(); }} accent={theme.accent} gold={theme.gold} />
-            <NavArrow dir="next" onClick={e => { e.stopPropagation(); next(); }} accent={theme.accent} gold={theme.gold} />
+            <button type="button" className="an-arrow" data-dir="prev" aria-label={lang === 'sw' ? 'Iliyotangulia' : 'Previous'}
+              onClick={e => { e.stopPropagation(); prev(); }}>‹</button>
+            <button type="button" className="an-arrow" data-dir="next" aria-label={lang === 'sw' ? 'Inayofuata' : 'Next'}
+              onClick={e => { e.stopPropagation(); next(); }}>›</button>
           </>
         )}
 
-        <div style={{ position: 'relative', padding: '32px 70px 28px 40px', zIndex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 18 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'rgba(255,255,255,0.13)', color: '#fff', fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', padding: '4px 11px', borderRadius: 99, backdropFilter: 'blur(6px)' }}>
-              {theme.icon}
-              {theme.label[lang] || theme.label.en}
+        {/* Words, bottom-anchored over the scrim */}
+        <div style={{ position: 'relative', zIndex: 2, padding: '90px clamp(54px, 7vw, 76px) 26px clamp(26px, 4vw, 40px)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+            <span className="an-badge" data-scope={scopeKey(item)}>
+              {sc.icon}
+              {sc.label[lang] || sc.label.en}
             </span>
-            <span style={{ color: 'rgba(255,255,255,0.3)', fontSize: 10 }}>·</span>
-            <span style={{ color: 'rgba(255,255,255,0.45)', fontSize: 10, fontWeight: 500 }}>
-              {new Date(item.created_at).toLocaleDateString()}
+            <span className="font-mono" style={{ color: 'rgba(255,255,255,.6)', fontSize: 11, letterSpacing: '0.06em' }}>
+              {fmtDate(item.created_at)}
             </span>
           </div>
 
-          <p style={{ color: '#fff', fontWeight: 800, fontSize: 'clamp(1.25rem, 2.8vw, 1.65rem)', lineHeight: 1.25, marginBottom: 14, textShadow: '0 2px 8px rgba(0,0,0,0.25)', letterSpacing: '-0.01em' }}>
+          <h2
+            className="font-display"
+            style={{ color: 'var(--text-inverse)', fontWeight: 800, fontSize: 'clamp(1.5rem, 3.4vw, 2.4rem)', lineHeight: 1.08, letterSpacing: '-0.03em', marginBottom: 14, maxWidth: '24ch', textShadow: '0 2px 24px rgba(0,0,0,.35)' }}
+          >
             {lang === 'sw' ? item.title_sw : item.title_en}
-          </p>
+          </h2>
 
-          <p style={{ color: 'rgba(255,255,255,0.75)', fontSize: 14, lineHeight: 1.7, marginBottom: 24, display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden', maxWidth: 560 }}>
+          <p style={{ color: 'rgba(255,255,255,.78)', fontSize: 14.5, lineHeight: 1.75, marginBottom: 22, display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden', maxWidth: '58ch' }}>
             {lang === 'sw' ? item.body_sw : item.body_en}
           </p>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <span style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: 500 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <span style={{ color: 'rgba(255,255,255,.6)', fontSize: 12, fontWeight: 600 }}>
               {item.author_name}
             </span>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {/* Edit + Delete buttons — only for author or pastor */}
-              {canAct && (
-                <>
-                  <button
-                    onClick={e => { e.stopPropagation(); onEdit(item); }}
-                    style={{ background: 'rgba(255,255,255,0.13)', border: '1px solid rgba(255,255,255,0.22)', color: 'rgba(255,255,255,0.85)', borderRadius: 7, padding: '5px 12px', fontSize: 11, cursor: 'pointer', fontWeight: 500, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', gap: 5 }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                    </svg>
-                    {lang === 'sw' ? 'Hariri' : 'Edit'}
-                  </button>
-                  <button
-                    onClick={e => { e.stopPropagation(); onDelete(item.id); }}
-                    style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.55)', borderRadius: 7, padding: '5px 12px', fontSize: 11, cursor: 'pointer', fontWeight: 500, backdropFilter: 'blur(4px)' }}
-                  >
-                    {lang === 'sw' ? 'Futa' : 'Delete'}
-                  </button>
-                </>
-              )}
-
-              {/* Pill dots */}
-              {items.length > 1 && (
-                <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                  {items.map((_, i) => (
-                    <button
-                      key={i}
-                      onClick={() => goTo(i)}
-                      style={{ width: i === active ? 20 : 6, height: 6, borderRadius: 99, padding: 0, background: i === active ? theme.gold : 'rgba(255,255,255,0.28)', border: 'none', cursor: 'pointer', transition: 'all 0.3s ease' }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Edit + Delete — only for the author or someone with tehama:write */}
+            {canAct && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button type="button" className="an-act" onClick={e => { e.stopPropagation(); onEdit(item); }}>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                  </svg>
+                  {lang === 'sw' ? 'Hariri' : 'Edit'}
+                </button>
+                <button type="button" className="an-act" data-kind="delete" onClick={e => { e.stopPropagation(); onDelete(item.id); }}>
+                  {lang === 'sw' ? 'Futa' : 'Delete'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
+
+        {multi && (
+          <div className="an-bars">
+            {items.map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => goTo(i)}
+                aria-label={`${lang === 'sw' ? 'Tangazo' : 'Announcement'} ${i + 1}`}
+                aria-current={i === idx}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
-      {items.length > 1 && (
-        <ThumbStrip items={items} active={active} onSelect={goTo} lang={lang} />
-      )}
+      {multi && <ThumbStrip items={items} active={idx} onSelect={goTo} lang={lang} />}
     </div>
   );
 }
 
 // ── List row ──────────────────────────────────────────────────────
 
-function AnnouncementRow({ item, lang, user, canManageAny, onDelete, onEdit, index }) {
-  const theme  = SCOPE_THEMES[item.scope] || SCOPE_THEMES.church;
+function AnnouncementRow({ item, lang, user, canManageAny, onDelete, onEdit }) {
+  const sc     = scopeOf(item);
   const canAct = canManageAny || item.author_id === user?.id;
 
   return (
-    <div
-      className={`animate-slide-up stagger-${Math.min(index + 1, 6)}`}
-      style={{ position: 'relative', paddingLeft: 20, marginBottom: 0 }}
-    >
-      <div style={{ position: 'absolute', left: 0, top: 8, bottom: 8, width: 3, borderRadius: 99, background: `linear-gradient(to bottom, ${theme.accent}, ${theme.accent}44)` }} />
-
-      <div style={{ padding: '18px 0 18px 16px' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: theme.light, color: theme.accent, fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '2px 8px', borderRadius: 99 }}>
-                {theme.icon}
-                {theme.label[lang] || theme.label.en}
-              </span>
-              <span style={{ color: '#9ca3af', fontSize: 11, fontFamily: 'monospace' }}>
-                {new Date(item.created_at).toLocaleDateString()}
-              </span>
-            </div>
-            <p style={{ fontWeight: 700, fontSize: '1rem', color: '#111827', lineHeight: 1.35, marginBottom: 6 }}>
-              {lang === 'sw' ? item.title_sw : item.title_en}
-            </p>
-            <p style={{ fontSize: 13.5, color: '#4b5563', lineHeight: 1.65, marginBottom: 10 }}>
-              {lang === 'sw' ? item.body_sw : item.body_en}
-            </p>
-            <p style={{ fontSize: 11, color: '#9ca3af' }}>{item.author_name}</p>
+    <div className="an-row" data-scope={scopeKey(item)}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+            <span className="an-tag" data-scope={scopeKey(item)}>
+              {sc.icon}
+              {sc.label[lang] || sc.label.en}
+            </span>
+            <span className="font-mono" style={{ color: 'var(--text-tertiary)', fontSize: 11, letterSpacing: '0.04em' }}>
+              {fmtDate(item.created_at)}
+            </span>
           </div>
-
-          {/* Edit + Delete actions */}
-          {canAct && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, marginTop: 2 }}>
-              <button
-                onClick={() => onEdit(item)}
-                className="btn-ghost text-xs"
-                style={{ color: '#6b7280', display: 'flex', alignItems: 'center', gap: 4 }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                </svg>
-                {lang === 'sw' ? 'Hariri' : 'Edit'}
-              </button>
-              <button
-                onClick={() => onDelete(item.id)}
-                className="btn-ghost text-xs"
-                style={{ color: '#9ca3af' }}
-              >
-                {lang === 'sw' ? 'Futa' : 'Delete'}
-              </button>
-            </div>
-          )}
+          <h3 className="font-display" style={{ fontWeight: 700, fontSize: '1.0625rem', color: 'var(--navy)', lineHeight: 1.3, letterSpacing: '-0.02em', marginBottom: 6 }}>
+            {lang === 'sw' ? item.title_sw : item.title_en}
+          </h3>
+          <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 10 }}>
+            {lang === 'sw' ? item.body_sw : item.body_en}
+          </p>
+          <p style={{ fontSize: 11.5, color: 'var(--text-tertiary)', fontWeight: 600 }}>{item.author_name}</p>
         </div>
+
+        {canAct && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            <button type="button" className="an-link" onClick={() => onEdit(item)}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              </svg>
+              {lang === 'sw' ? 'Hariri' : 'Edit'}
+            </button>
+            <button type="button" className="an-link" data-kind="delete" onClick={() => onDelete(item.id)}>
+              {lang === 'sw' ? 'Futa' : 'Delete'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -459,11 +503,7 @@ function ImageUploadField({ value, onChange, lang, onError }) {
     return (
       <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', marginTop: 4 }}>
         <img src={value} alt="preview" style={{ width: '100%', height: 140, objectFit: 'cover', display: 'block' }} />
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(0,0,0,0.55)', color: '#fff', border: 'none', borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
-        >
+        <button type="button" className="an-remove" onClick={() => onChange('')}>
           {lang === 'sw' ? 'Ondoa' : 'Remove'}
         </button>
       </div>
@@ -471,20 +511,23 @@ function ImageUploadField({ value, onChange, lang, onError }) {
   }
 
   return (
-    <label
-      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4, padding: '18px 0', border: '1.5px dashed #d1d5db', borderRadius: 10, cursor: uploading ? 'default' : 'pointer', color: '#6b7280', fontSize: 13, background: uploading ? '#f9fafb' : 'transparent', transition: 'border-color 0.15s' }}
-      onMouseEnter={e => { if (!uploading) e.currentTarget.style.borderColor = '#9ca3af'; }}
-      onMouseLeave={e => { e.currentTarget.style.borderColor = '#d1d5db'; }}
-    >
+    <label className="an-drop" aria-busy={uploading}>
       <input ref={inputRef} type="file" accept="image/*" style={{ display: 'none' }} disabled={uploading} onChange={handleFile} />
       {uploading ? (
         <>
-          <span style={{ width: 14, height: 14, border: '2px solid #d1d5db', borderTopColor: '#374151', borderRadius: '50%', display: 'inline-block', animation: 'spin 0.7s linear infinite' }} />
-          {progress > 0 ? `${progress}%` : (lang === 'sw' ? 'Inapakia...' : 'Uploading...')}
+          {/* ⚠ was `animation: 'spin 0.7s linear infinite'` — the config
+              renames the keyframes to spin-slow, so there is no `spin`
+              keyframe and this sat still. animate-spin is the utility the
+              config restores for exactly this. */}
+          <span
+            className="animate-spin"
+            style={{ width: 14, height: 14, border: '2px solid var(--border-strong)', borderTopColor: 'var(--gold)', borderRadius: '50%', display: 'inline-block' }}
+          />
+          <span className="font-mono">{progress > 0 ? `${progress}%` : (lang === 'sw' ? 'Inapakia...' : 'Uploading...')}</span>
         </>
       ) : (
         <>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="17 8 12 3 7 8"/>
             <line x1="12" y1="3" x2="12" y2="15"/>
@@ -690,7 +733,9 @@ export default function AnnouncementsPage() {
   const listItems     = items.slice(8);
 
   return (
-    <div>
+    <div className="an-page">
+      <style>{AN_CSS}</style>
+
       <PageHeader
         breadcrumb={lang === 'sw' ? 'Mawasiliano' : 'Communication'}
         title={t('announcements')}
@@ -704,15 +749,16 @@ export default function AnnouncementsPage() {
 
       <div className="px-6 py-6 max-w-content">
         {loading ? (
-          <div className="py-16 flex justify-center">
-            <span className="w-5 h-5 border-2 border-border border-t-ink-muted rounded-full animate-spin" />
+          <div className="py-16 flex justify-center" aria-busy="true">
+            <span
+              className="animate-spin"
+              style={{ width: 20, height: 20, border: '2px solid var(--border-strong)', borderTopColor: 'var(--gold)', borderRadius: '50%', display: 'inline-block' }}
+            />
           </div>
         ) : items.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '60px 0' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16, opacity: 0.2 }}>
-              <CrossMark size={48} opacity={1} color="#1B3A6B" />
-            </div>
-            <p className="text-ink-muted text-sm">{t('no_data')}</p>
+            <div style={{ width: 3, height: 28, background: 'var(--gold)', borderRadius: 2, margin: '0 auto 16px' }} />
+            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>{t('no_data')}</p>
           </div>
         ) : (
           <>
@@ -727,16 +773,13 @@ export default function AnnouncementsPage() {
 
             {listItems.length > 0 && (
               <>
+                {/* Eyebrow-style divider: hairline, tracked label, hairline */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-                  <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#9ca3af' }}>
-                    <CrossMark size={12} opacity={0.5} color="#9ca3af" />
-                    <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-                      {lang === 'sw' ? 'Zaidi' : 'More'}
-                    </span>
-                    <CrossMark size={12} opacity={0.5} color="#9ca3af" />
-                  </div>
-                  <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
+                  <div style={{ flex: 1, height: 1, background: 'var(--border-default)' }} />
+                  <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.18em', color: 'var(--text-tertiary)' }}>
+                    {lang === 'sw' ? 'Zaidi' : 'More'}
+                  </span>
+                  <div style={{ flex: 1, height: 1, background: 'var(--border-default)' }} />
                 </div>
 
                 <div className="card p-0 overflow-hidden">
@@ -749,7 +792,6 @@ export default function AnnouncementsPage() {
                         canManageAny={canManageAny}
                         onDelete={setDeleteId}
                         onEdit={openEdit}
-                        index={i}
                       />
                       {i < listItems.length - 1 && <div className="hairline mx-5" />}
                     </div>
@@ -833,7 +875,7 @@ export default function AnnouncementsPage() {
         onClose={() => setDeleteId(null)}
         title={lang === 'sw' ? 'Futa Tangazo?' : 'Delete Announcement?'}
       >
-        <p className="text-sm text-ink-muted">{t('confirm_delete')}</p>
+        <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>{t('confirm_delete')}</p>
         <div className="hairline mt-5 mb-4" />
         <div className="flex gap-3 justify-end">
           <button onClick={() => setDeleteId(null)} className="btn-secondary">{t('cancel')}</button>
