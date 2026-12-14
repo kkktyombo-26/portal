@@ -107,7 +107,7 @@ async function getChannelStats() {
 }
 
 // ── LATEST VIDEOS ── ~3 units ────────────────────────────────────
-async function getLatestVideos(maxResults = 5) {
+async function getLatestVideos(maxResults = 10) {
   const cacheKey = `latest_videos_${maxResults}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -281,7 +281,7 @@ async function getWatchHours(startDate, endDate) {
 async function getDashboardData() {
   const [channelStats, latestVideos, liveStatus] = await Promise.all([
     getChannelStats(),
-    getLatestVideos(5),
+    getLatestVideos(10),
     getLiveStreamStatus(),
   ]);
 
