@@ -572,8 +572,11 @@ export default function ProfilePage() {
   // ── Ubatizo / Kipaimara as Ndio / Hapana ────────────────────────────────
   // Reads the boolean when the column exists, otherwise infers "Ndio" from a
   // stored date. Returns true | false | null (null = not yet answered).
-  const answer = (bool, date) =>
-    (bool === true || bool === false) ? bool : (date ? true : null);
+const answer = (bool, date) => {
+  if (bool === true  || bool === 1 || bool === '1') return true;
+  if (bool === false || bool === 0 || bool === '0') return false;
+  return date ? true : null;
+};
 
   const baptized  = profile ? answer(profile.is_baptized,  profile.baptism_date)      : null;
   const confirmed = profile ? answer(profile.is_confirmed, profile.confirmation_date) : null;
