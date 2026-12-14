@@ -8,6 +8,41 @@ import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
 import Toast from '../../../components/ui/Toast';
 
+/**
+ * ── Visual language: same as the landing page, sidebar and pledges screens ───
+ *
+ * This page was on a fourth palette: a hand-picked hue per group type (blue,
+ * green, amber, violet, red, grey), six avatar colour pairs, and #1B3A6B /
+ * #8A8A8E / #EBEBEC literals throughout.
+ *
+ *   1. TWO COLOURS, SO TYPE IS NOT A HUE. A group's type is carried by its
+ *      glyph and its word — "◉ Jumuiya", "♪ Kwaya" — which were already there
+ *      and were doing the work. The six tints were a second, redundant channel,
+ *      and they pulled the screen off the plum/gold palette.
+ *
+ *   2. AVATARS ARE ONE FAMILY. Navy ground, gold initials, for everybody. The
+ *      old code hashed the name into one of six colour pairs so that people
+ *      looked different; they are already different — they have faces and
+ *      names.
+ *
+ *   3. THE GOLD RAIL is the one motif: the top edge of every card, going full
+ *      strength on hover. An archived group's edge is the quiet border colour,
+ *      so "archived" reads from the edge as well as from the word.
+ *
+ *   4. NO HEX LITERALS, NO IMPERATIVE STYLE WRITES. Eleven onMouseEnter /
+ *      onMouseLeave pairs and two onFocus/onBlur handlers wrote to
+ *      e.currentTarget.style. All of it is in MG_CSS now (mg- prefix),
+ *      variables only.
+ *
+ * ⚠ PageHeader is left as it was — shared furniture, assumed to be on the dark
+ *   chrome already.
+ *
+ * ⚠ THIS FILE USED TAILWIND CLASSES THAT DO NOT EXIST. `text-ink-muted` and
+ *   `border-border` are not in tailwind.config.js (the config replaces the
+ *   default colours and defines no `ink` or `border`); they compiled to
+ *   nothing. Replaced with variables.
+ */
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 const GROUP_TYPES = ['jumuiya', 'huduma', 'kwaya', 'idara', 'kamati', 'vingine'];
 
@@ -20,16 +55,6 @@ const GROUP_TYPE_ICONS = {
   jumuiya: '◉', huduma: '✦', kwaya: '♪', idara: '◈', kamati: '◆', vingine: '◇',
 };
 
-// Type → accent colour pair [bg, text, border]
-const TYPE_COLORS = {
-  jumuiya: ['#EBF2FF', '#1B3A6B', '#C5D8F5'],
-  huduma:  ['#F0FAF4', '#1A5C38', '#B8E8C8'],
-  kwaya:   ['#FDF6E8', '#7A5A00', '#E8D090'],
-  idara:   ['#F5F0FF', '#4A1A7A', '#D5B8F0'],
-  kamati:  ['#FFF0F0', '#7A1A1A', '#F0B8B8'],
-  vingine: ['#F5F5F7', '#5A5A60', '#DCDCE0'],
-};
-
 const CURRENT_YEAR = new Date().getFullYear();
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -38,16 +63,103 @@ function getInitials(name) {
   return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 }
 
-const AVATAR_PALETTES = [
-  ['#1B3A6B', '#C8A84B'], ['#1A5C38', '#7ED5A0'],
-  ['#5C1A1A', '#E8A0A0'], ['#1A395C', '#7EB5E8'],
-  ['#3D1A5C', '#C0A0E8'], ['#5C3D1A', '#E8C07E'],
-];
-function avatarPalette(name) {
-  let n = 0;
-  for (let i = 0; i < (name || '').length; i++) n += name.charCodeAt(i);
-  return AVATAR_PALETTES[n % AVATAR_PALETTES.length];
-}
+// Variables only. Hover, focus and active live here, not in onMouse* handlers.
+const MG_CSS = `
+  .mg-page { background: var(--surface-page); min-height: 100%; }
+
+  /* ── Summary strip: one band, hairline dividers ────────────────── */
+  .mg-stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 1px; background: var(--border-default);
+    border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; margin-bottom: 24px;
+  }
+  .mg-stats > div { background: var(--surface-card); padding: 16px 14px; text-align: center; }
+  .mg-stat-label { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-tertiary); }
+  .mg-stat-value { margin-top: 5px; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--navy); }
+  .mg-stat-value[data-text='true'] { font-size: 0.9375rem; letter-spacing: 0; }
+
+  /* ── Toolbar ───────────────────────────────────────────────────── */
+  .mg-search { position: relative; flex: 0 0 240px; }
+  .mg-search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-tertiary); }
+  .mg-search input {
+    width: 100%; height: 36px; padding: 0 10px 0 32px; font-size: 0.8125rem; color: var(--text-primary);
+    background: var(--surface-card); border: 1px solid var(--border-strong); border-radius: 8px;
+    transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .mg-search input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 30%, transparent); }
+
+  .mg-pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 5px 13px; border-radius: 99px; cursor: pointer;
+    font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.02em;
+    color: var(--text-secondary); background: var(--surface-card); border: 1px solid var(--border-strong);
+    transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+  }
+  .mg-pill:hover { border-color: var(--gold); color: var(--navy); }
+  .mg-pill[aria-pressed='true'] { background: var(--navy); color: var(--text-inverse); border-color: var(--navy); }
+  .mg-pill[aria-pressed='true'] .mg-pill-glyph { color: var(--gold); }
+  .mg-pill small { font-family: var(--font-mono, "JetBrains Mono", monospace); font-size: 0.625rem; opacity: .65; }
+
+  /* ── Card ──────────────────────────────────────────────────────── */
+  .mg-link { text-decoration: none; display: block; color: inherit; border-radius: 12px; }
+  .mg-card {
+    position: relative; overflow: hidden; cursor: pointer;
+    background: var(--surface-card); border: 1px solid var(--border-default); border-radius: 12px;
+    padding: 20px 20px 18px;
+    transition: border-color var(--dur-fast) var(--ease-default), box-shadow var(--dur-fast) var(--ease-default);
+  }
+  .mg-card::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--gold);
+    transition: height var(--dur-fast) var(--ease-default);
+  }
+  .mg-card[data-archived='true']::before { background: var(--border-strong); }
+  .mg-link:hover .mg-card { border-color: var(--gold); box-shadow: var(--shadow-md, 0 6px 12px -2px color-mix(in srgb, var(--navy) 12%, transparent)); }
+  .mg-link:hover .mg-card::before { height: 5px; }
+
+  .mg-glyph {
+    width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0; font-size: 15px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--gold-dark); background: color-mix(in srgb, var(--gold) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+  }
+  .mg-type {
+    font-size: 0.625rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--text-secondary); border: 1px solid var(--border-strong); border-radius: 99px; padding: 2px 9px;
+  }
+  .mg-archived {
+    position: absolute; top: 3px; right: 0; padding: 3px 11px; border-bottom-left-radius: 8px;
+    font-size: 0.5625rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--text-tertiary); background: var(--surface-page);
+    border-left: 1px solid var(--border-default); border-bottom: 1px solid var(--border-default);
+  }
+  .mg-act {
+    background: none; border: none; cursor: pointer; padding: 4px 8px; border-radius: 6px;
+    font-size: 0.6875rem; font-weight: 700; color: var(--text-secondary);
+    transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .mg-act:hover { background: var(--border-subtle); color: var(--navy); }
+  .mg-act[data-kind='delete'] { color: var(--danger); }
+  .mg-act[data-kind='delete']:hover { background: var(--danger-bg); color: var(--danger); }
+
+  /* ── Avatars: one family ───────────────────────────────────────── */
+  .mg-av {
+    width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 800; letter-spacing: 0.02em;
+    background: var(--navy); color: var(--gold); border: 2px solid var(--surface-card);
+  }
+  .mg-av[data-more='true'] { background: var(--border-subtle); color: var(--text-secondary); font-size: 8px; }
+
+  .mg-empty {
+    padding: 48px 20px; text-align: center; background: var(--surface-card);
+    border: 1px solid var(--border-default); border-radius: 12px;
+  }
+
+  .mg-page :is(button, a, input, select, label):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mg-page *, .mg-page *::before, .mg-page *::after { transition-duration: .01ms !important; }
+  }
+`;
 
 // ─── Mini avatar stack ────────────────────────────────────────────────────────
 // Shows up to 4 member initials circles stacked, then "+N more"
@@ -61,22 +173,11 @@ function AvatarStack({ members = [], max = 4 }) {
     <div style={{ display: 'flex', alignItems: 'center' }}>
       {shown.map((m, i) => {
         const url = m.profile_photo_url || m.avatar;
-        const [bg, fg] = avatarPalette(m.full_name);
         return (
           <div
             key={m.id || i}
-            style={{
-              width: 26, height: 26, borderRadius: '50%',
-              border: '2px solid #fff',
-              marginLeft: i === 0 ? 0 : -8,
-              zIndex: shown.length - i,
-              flexShrink: 0,
-              overflow: 'hidden',
-              background: bg,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 9, fontWeight: 700, color: fg,
-              boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
-            }}
+            className="mg-av"
+            style={{ marginLeft: i === 0 ? 0 : -8, zIndex: shown.length - i }}
           >
             {url
               ? <img src={url} alt={m.full_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={e => { e.target.style.display = 'none'; }} />
@@ -86,15 +187,7 @@ function AvatarStack({ members = [], max = 4 }) {
         );
       })}
       {extra > 0 && (
-        <div style={{
-          width: 26, height: 26, borderRadius: '50%',
-          border: '2px solid #fff',
-          marginLeft: -8,
-          background: '#F0F0F2',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 8, fontWeight: 700, color: '#8A8A8E',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
-        }}>
+        <div className="mg-av" data-more="true" style={{ marginLeft: -8 }}>
           +{extra}
         </div>
       )}
@@ -106,99 +199,33 @@ function AvatarStack({ members = [], max = 4 }) {
 function GroupCard({ g, lang, isManager, onArchive, onDelete }) {
   const typeLabel = GROUP_TYPE_LABELS[lang]?.[g.type] || g.type;
   const typeIcon  = GROUP_TYPE_ICONS[g.type] || '◇';
-  const [tBg, tText, tBorder] = TYPE_COLORS[g.type] || TYPE_COLORS.vingine;
 
   const activeCount = g.active_member_count ?? g.member_count ?? 0;
   const totalCount  = g.total_member_count  ?? activeCount;
 
   return (
-    <Link
-      href={`/dashboard/groups/${g.id}`}
-      style={{ textDecoration: 'none', display: 'block' }}
-    >
-      <div
-        style={{
-          background: '#fff',
-          border: '1px solid #EBEBEC',
-          borderRadius: 12,
-          padding: '18px 20px',
-          transition: 'box-shadow 0.15s, border-color 0.15s',
-          cursor: 'pointer',
-          position: 'relative',
-          overflow: 'hidden',
-        }}
-        onMouseEnter={e => {
-          e.currentTarget.style.boxShadow = '0 4px 16px rgba(27,58,107,0.10)';
-          e.currentTarget.style.borderColor = '#C5D8F5';
-        }}
-        onMouseLeave={e => {
-          e.currentTarget.style.boxShadow = 'none';
-          e.currentTarget.style.borderColor = '#EBEBEC';
-        }}
-      >
-        {/* Archived banner */}
+    <Link href={`/dashboard/groups/${g.id}`} className="mg-link">
+      <div className="mg-card" data-archived={!!g.is_archived}>
         {g.is_archived && (
-          <div style={{
-            position: 'absolute', top: 0, right: 0,
-            background: '#F5F5F7', borderLeft: '1px solid #EBEBEC', borderBottom: '1px solid #EBEBEC',
-            borderRadius: '0 12px 0 8px',
-            padding: '3px 10px',
-            fontSize: 9, fontWeight: 700, color: '#AEADB3', letterSpacing: '0.06em', textTransform: 'uppercase',
-          }}>
-            {lang === 'sw' ? 'Imehifadhiwa' : 'Archived'}
-          </div>
+          <div className="mg-archived">{lang === 'sw' ? 'Imehifadhiwa' : 'Archived'}</div>
         )}
 
-        {/* Top row: icon + type badge + actions */}
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
+        {/* Top row: glyph + type + actions */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{
-              width: 36, height: 36, borderRadius: 9,
-              background: tBg, border: `1px solid ${tBorder}`,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 15, color: tText, flexShrink: 0,
-            }}>
-              {typeIcon}
-            </div>
-            <span style={{
-              fontSize: 10, fontWeight: 700, letterSpacing: '0.04em',
-              background: tBg, color: tText, border: `1px solid ${tBorder}`,
-              borderRadius: 5, padding: '2px 8px',
-            }}>
-              {typeLabel}
-            </span>
+            <div className="mg-glyph" aria-hidden="true">{typeIcon}</div>
+            <span className="mg-type">{typeLabel}</span>
           </div>
 
-          {/* Manager actions — stop propagation so clicks don't navigate */}
+          {/* Manager actions — preventDefault so clicks don't navigate */}
           {isManager && (
-            <div
-              style={{ display: 'flex', gap: 4 }}
-              onClick={e => e.preventDefault()}
-            >
+            <div style={{ display: 'flex', gap: 2 }} onClick={e => e.preventDefault()}>
               {!g.is_archived && (
-                <button
-                  onClick={e => { e.preventDefault(); onArchive(g.id); }}
-                  style={{
-                    fontSize: 11, color: '#8A8A8E', fontWeight: 500,
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    padding: '3px 6px', borderRadius: 5,
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.background = '#F5F5F7'}
-                  onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                >
+                <button type="button" className="mg-act" onClick={e => { e.preventDefault(); onArchive(g.id); }}>
                   {lang === 'sw' ? 'Hifadhi' : 'Archive'}
                 </button>
               )}
-              <button
-                onClick={e => { e.preventDefault(); onDelete(g.id); }}
-                style={{
-                  fontSize: 11, color: '#DC2626', fontWeight: 500,
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  padding: '3px 6px', borderRadius: 5,
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = '#FEF2F2'}
-                onMouseLeave={e => e.currentTarget.style.background = 'none'}
-              >
+              <button type="button" className="mg-act" data-kind="delete" onClick={e => { e.preventDefault(); onDelete(g.id); }}>
                 {lang === 'sw' ? 'Futa' : 'Delete'}
               </button>
             </div>
@@ -206,32 +233,23 @@ function GroupCard({ g, lang, isManager, onArchive, onDelete }) {
         </div>
 
         {/* Name */}
-        <p style={{
-          fontSize: 15, fontWeight: 700, color: '#1A1A1E',
-          marginBottom: 3, lineHeight: 1.3,
-        }}>
+        <h3 className="font-display" style={{ fontSize: '1.0625rem', fontWeight: 800, color: 'var(--navy)', marginBottom: 4, lineHeight: 1.2, letterSpacing: '-0.02em' }}>
           {lang === 'sw' ? (g.name_sw || g.name) : g.name}
-        </p>
+        </h3>
 
         {/* Leader + year meta */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 16, flexWrap: 'wrap', minHeight: 16 }}>
           {g.leader_name && (
-            <span style={{ fontSize: 11, color: '#8A8A8E', fontWeight: 500 }}>{g.leader_name}</span>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>{g.leader_name}</span>
           )}
-          {g.leader_name && g.year && (
-            <span style={{ color: '#D5D5D8', fontSize: 10 }}>·</span>
-          )}
+          {g.leader_name && g.year && <span style={{ color: 'var(--border-strong)', fontSize: 10 }}>·</span>}
           {g.year && (
-            <span style={{ fontSize: 11, color: '#AEADB3', fontVariantNumeric: 'tabular-nums' }}>{g.year}</span>
+            <span className="font-mono" style={{ fontSize: 11, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>{g.year}</span>
           )}
           {g.description && (
             <>
-              {(g.leader_name || g.year) && <span style={{ color: '#D5D5D8', fontSize: 10 }}>·</span>}
-              <span style={{
-                fontSize: 11, color: '#AEADB3',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                maxWidth: 160,
-              }}>
+              {(g.leader_name || g.year) && <span style={{ color: 'var(--border-strong)', fontSize: 10 }}>·</span>}
+              <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}>
                 {g.description}
               </span>
             </>
@@ -239,17 +257,17 @@ function GroupCard({ g, lang, isManager, onArchive, onDelete }) {
         </div>
 
         {/* Bottom row: avatar stack + member count */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 14, borderTop: '1px solid var(--border-subtle)' }}>
           <AvatarStack members={g.recent_members || []} max={4} />
 
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
-            <span style={{ fontSize: 20, fontWeight: 800, color: '#1A1A1E', lineHeight: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, marginLeft: 'auto' }}>
+            <span className="font-mono" style={{ fontSize: '1.375rem', fontWeight: 800, color: 'var(--navy)', lineHeight: 1 }}>
               {activeCount}
             </span>
-            <span style={{ fontSize: 11, color: '#AEADB3', fontWeight: 500 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600 }}>
               {lang === 'sw' ? 'washarika' : 'members'}
               {totalCount > activeCount && (
-                <span style={{ color: '#D5D5D8', marginLeft: 3 }}>/ {totalCount} {lang === 'sw' ? 'jumla' : 'total'}</span>
+                <span className="font-mono" style={{ marginLeft: 4 }}>/ {totalCount} {lang === 'sw' ? 'jumla' : 'total'}</span>
               )}
             </span>
           </div>
@@ -284,23 +302,13 @@ function SummaryBar({ groups, lang }) {
   ];
 
   return (
-    <div style={{
-      display: 'grid', gridTemplateColumns: `repeat(${stats.length}, 1fr)`,
-      background: '#F7F7F9', borderRadius: 10, border: '1px solid #EBEBEC',
-      overflow: 'hidden', marginBottom: 24,
-    }}>
-      {stats.map((s, i) => (
-        <div key={s.label} style={{
-          padding: '14px 10px', textAlign: 'center',
-          borderRight: i < stats.length - 1 ? '1px solid #EBEBEC' : 'none',
-        }}>
-          <p style={{
-            fontSize: s.text ? 13 : 22, fontWeight: 700,
-            color: '#1A1A1E', lineHeight: 1, marginBottom: 4,
-          }}>
+    <div className="mg-stats">
+      {stats.map((s) => (
+        <div key={s.label}>
+          <div className="mg-stat-label">{s.label}</div>
+          <div className={`mg-stat-value ${s.text ? 'font-display' : 'font-mono'}`} data-text={!!s.text}>
             {s.value}
-          </p>
-          <p style={{ fontSize: 10, color: '#8A8A8E', fontWeight: 500 }}>{s.label}</p>
+          </div>
         </div>
       ))}
     </div>
@@ -309,7 +317,7 @@ function SummaryBar({ groups, lang }) {
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function GroupsPage() {
-  const { user, lang } = useAuth();
+  const { user, lang, access } = useAuth();
   const { t } = useTranslation(lang);
 
   const [groups,  setGroups]  = useState([]);
@@ -331,7 +339,14 @@ export default function GroupsPage() {
   const [archiveId, setArchiveId] = useState(null);
   const [deleteId,  setDeleteId]  = useState(null);
 
-  const isManager = ['pastor', 'elder'].includes(user?.role);
+  // ⚠ Was `['pastor', 'elder'].includes(user?.role)`. 'pastor' stopped being a
+  //   role value at migration 003 (see the sidebar header), so this was false
+  //   for the Mchungaji, and 'elder' is not a role name there either — nobody
+  //   saw New Group, Archive or Delete. The sidebar already gates the Groups
+  //   item on access.canManageOthers, so the page asks the same grant.
+  //   If Archive / Delete should be narrower than "can manage groups", give
+  //   them their own grant rather than going back to role names.
+  const isManager = Boolean(access?.canManageOthers);
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
@@ -413,7 +428,9 @@ export default function GroupsPage() {
   );
 
   return (
-    <div>
+    <div className="mg-page">
+      <style>{MG_CSS}</style>
+
       <PageHeader
         breadcrumb={lang === 'sw' ? 'Watu' : 'People'}
         title={lang === 'sw' ? 'Vikundi' : 'Groups'}
@@ -433,11 +450,9 @@ export default function GroupsPage() {
         )}
 
         {/* Search + filter row */}
-        <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-          {/* Search */}
-          <div style={{ position: 'relative', flex: '0 0 220px' }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#AEADB3" strokeWidth="2.5" strokeLinecap="round"
-              style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}>
+        <div style={{ display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="mg-search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
             </svg>
             <input
@@ -445,93 +460,64 @@ export default function GroupsPage() {
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder={lang === 'sw' ? 'Tafuta kikundi…' : 'Search groups…'}
-              style={{
-                width: '100%', paddingLeft: 30, paddingRight: 10,
-                height: 34, borderRadius: 7, border: '1px solid #E5E5E8',
-                background: '#fff', fontSize: 13, color: '#1A1A1E', outline: 'none',
-              }}
-              onFocus={e => e.target.style.borderColor = '#1B3A6B'}
-              onBlur={e => e.target.style.borderColor = '#E5E5E8'}
+              aria-label={lang === 'sw' ? 'Tafuta kikundi' : 'Search groups'}
             />
           </div>
 
           {/* Type filters */}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flex: 1 }}>
-            <button
-              onClick={() => setFilterType('')}
-              style={{
-                fontSize: 11, fontWeight: 600, padding: '4px 12px',
-                borderRadius: 99, border: `1px solid ${!filterType ? '#1B3A6B' : '#E5E5E8'}`,
-                background: !filterType ? '#1B3A6B' : '#fff',
-                color: !filterType ? '#fff' : '#5A5A60',
-                cursor: 'pointer', transition: 'all 0.12s',
-              }}
-            >
+            <button type="button" className="mg-pill" aria-pressed={!filterType} onClick={() => setFilterType('')}>
               {lang === 'sw' ? 'Yote' : 'All'}
             </button>
-            {GROUP_TYPES.map(type => {
-              const active = filterType === type;
-              const [tBg, tText, tBorder] = TYPE_COLORS[type];
-              return (
-                <button
-                  key={type}
-                  onClick={() => setFilterType(t => t === type ? '' : type)}
-                  style={{
-                    fontSize: 11, fontWeight: 600, padding: '4px 12px',
-                    borderRadius: 99,
-                    border: `1px solid ${active ? tBorder : '#E5E5E8'}`,
-                    background: active ? tBg : '#fff',
-                    color: active ? tText : '#5A5A60',
-                    cursor: 'pointer', transition: 'all 0.12s',
-                    display: 'flex', alignItems: 'center', gap: 4,
-                  }}
-                >
-                  <span>{GROUP_TYPE_ICONS[type]}</span>
-                  {GROUP_TYPE_LABELS[lang]?.[type]}
-                  {typeCount[type] ? (
-                    <span style={{ opacity: 0.6, fontSize: 10 }}>({typeCount[type]})</span>
-                  ) : null}
-                </button>
-              );
-            })}
+            {GROUP_TYPES.map(type => (
+              <button
+                key={type}
+                type="button"
+                className="mg-pill"
+                aria-pressed={filterType === type}
+                // ⚠ the updater's parameter was `t`, shadowing the translator.
+                onClick={() => setFilterType(cur => cur === type ? '' : type)}
+              >
+                <span className="mg-pill-glyph" aria-hidden="true">{GROUP_TYPE_ICONS[type]}</span>
+                {GROUP_TYPE_LABELS[lang]?.[type]}
+                {typeCount[type] ? <small>({typeCount[type]})</small> : null}
+              </button>
+            ))}
           </div>
 
           {/* Archived toggle */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none', marginLeft: 'auto' }}>
-            <span style={{ fontSize: 11, color: '#8A8A8E', fontWeight: 500 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', userSelect: 'none', marginLeft: 'auto' }}>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
               {lang === 'sw' ? 'Zilizohifadhiwa' : 'Show archived'}
             </span>
             <input
               type="checkbox"
               checked={filterArchived}
               onChange={e => setFilterArchived(e.target.checked)}
-              style={{ accentColor: '#1B3A6B', width: 14, height: 14 }}
+              style={{ accentColor: 'var(--gold-dark)', width: 14, height: 14 }}
             />
           </label>
         </div>
 
         {/* Grid */}
         {loading ? (
-          <div style={{ padding: '64px 0', display: 'flex', justifyContent: 'center' }}>
-            <span className="w-5 h-5 border-2 border-border border-t-ink-muted rounded-full animate-spin" />
+          <div style={{ padding: '64px 0', display: 'flex', justifyContent: 'center' }} aria-busy="true">
+            <span
+              className="animate-spin"
+              style={{ width: 20, height: 20, border: '2px solid var(--border-strong)', borderTopColor: 'var(--gold)', borderRadius: '50%', display: 'inline-block' }}
+            />
           </div>
         ) : filtered.length === 0 ? (
-          <div style={{
-            padding: '48px 20px', textAlign: 'center',
-            background: '#F7F7F9', borderRadius: 10, border: '1px solid #EBEBEC',
-          }}>
-            <p style={{ fontSize: 13, color: '#8A8A8E' }}>
+          <div className="mg-empty">
+            <div style={{ width: 3, height: 28, background: 'var(--gold)', borderRadius: 2, margin: '0 auto 14px' }} />
+            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
               {search
                 ? (lang === 'sw' ? 'Hakuna matokeo' : 'No results found')
                 : (lang === 'sw' ? 'Hakuna vikundi' : 'No groups found')}
             </p>
           </div>
         ) : (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-            gap: 14,
-          }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
             {filtered.map(g => (
               <GroupCard
                 key={g.id}
@@ -546,7 +532,7 @@ export default function GroupsPage() {
         )}
 
         {filtered.length > 0 && (
-          <p style={{ fontSize: 11, color: '#AEADB3', marginTop: 14, textAlign: 'right' }}>
+          <p className="font-mono" style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 14, textAlign: 'right' }}>
             {filtered.length} {lang === 'sw' ? 'vikundi vinavyoonyeshwa' : 'groups shown'}
           </p>
         )}
@@ -603,7 +589,7 @@ export default function GroupsPage() {
 
       {/* ── Archive Confirm ───────────────────────────────────────────────── */}
       <Modal isOpen={!!archiveId} onClose={() => setArchiveId(null)} title={lang === 'sw' ? 'Hifadhi Kikundi?' : 'Archive Group?'}>
-        <p className="text-sm text-ink-muted">
+        <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
           {lang === 'sw'
             ? 'Kikundi kitahifadhiwa. Washarika na historia vitabaki salama.'
             : 'The group will be archived. Members and history will be preserved.'}
@@ -617,7 +603,7 @@ export default function GroupsPage() {
 
       {/* ── Delete Confirm ────────────────────────────────────────────────── */}
       <Modal isOpen={!!deleteId} onClose={() => setDeleteId(null)} title={lang === 'sw' ? 'Futa Kikundi?' : 'Delete Group?'}>
-        <p className="text-sm text-ink-muted">{t('confirm_delete')}</p>
+        <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>{t('confirm_delete')}</p>
         <div className="hairline mt-5 mb-4" />
         <div className="flex gap-3 justify-end">
           <button onClick={() => setDeleteId(null)} className="btn-secondary">{t('cancel')}</button>
