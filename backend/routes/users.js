@@ -16,6 +16,7 @@ const router = require('express').Router();
 const { authenticate } = require('../middleware/auth');
 const {
   requireMemberAccess,
+  requireMemberAccessOrSelf,
   requirePermission,
   requireSuperAdmin,
   blockReadOnly,
@@ -85,10 +86,7 @@ router.get('/stats', requireMemberAccess('read'), getStats);
 router.get('/',    requireMemberAccess('read'),  getUsers);
 router.get('/:id', requireMemberAccess('read'),  getUser);
 
-router.put('/:id',
-  blockReadOnly,
-  requireMemberAccess('write'),
-  updateUser);
+router.put('/:id', blockReadOnly, requireMemberAccessOrSelf('write'), updateUser);
 
 // Super Admin only — enforced in the controller, which also refuses
 // self-deletion so the parish cannot be left without a Super Admin.

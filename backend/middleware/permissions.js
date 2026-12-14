@@ -119,6 +119,19 @@ function requireMemberAccess(action = 'read') {
   };
 }
 
+
+function requireMemberAccessOrSelf(action = 'read') {
+  const inner = requireMemberAccess(action);
+  return (req, res, next) => {
+    if (req.user && String(req.params.id) === String(req.user.id)) {
+      req.memberView = memberView(req.user);
+      req.isSelf = true;
+      return next();
+    }
+    return inner(req, res, next);
+  };
+}
+
 /**
  * blockReadOnly — belt-and-braces for auditor. The matrix already caps
  * auditor at read, but mounting this on every mutating router means a
@@ -159,6 +172,7 @@ module.exports = {
   authorize,
   requirePermission,
   requireMemberAccess,
+  requireMemberAccessOrSelf,
   blockReadOnly,
   requireSuperAdmin,
   requireRegistryAdmin,
