@@ -1,4 +1,7 @@
 const db = require('../config/db');
+const { can, MODULES } = require('../config/permissions');
+
+const canModerate = (user) => can(user, MODULES.TEHAMA, 'manage');
 
 // GET /api/announcements — each role sees relevant announcements
 exports.getAnnouncements = async (req, res, next) => {
@@ -6,8 +9,8 @@ exports.getAnnouncements = async (req, res, next) => {
     const { role, id: userId, groupId } = req.user;
     let sql, params = [];
 
-    if (role === 'pastor') {
-      // Pastor sees all announcements
+    if (canModerate(req.user)) {
+      // Super Admin and Tehama see every announcement
       sql = `SELECT a.*, u.full_name as author_name, u.role as author_role,
                     g.name as group_name
              FROM announcements a
@@ -63,14 +66,22 @@ exports.createAnnouncement = async (req, res, next) => {
 // announcementController.js
 exports.updateAnnouncement = async (req, res, next) => {
   try {
-    const { role, id: userId } = req.user;
+    const { id: userId } = req.user;
     const [rows] = await db.execute('SELECT * FROM announcements WHERE id = ?', [req.params.id]);
     if (!rows.length) return res.status(404).json({ success: false, message: 'Not found.' });
-    if (role !== 'pastor' && rows[0].author_id !== userId)
+
+    const moderator = canModerate(req.user);
+    if (!moderator && rows[0].author_id !== userId)
       return res.status(403).json({ success: false, message: 'Access denied.' });
 
     const { title_en, title_sw, body_en, body_sw, scope, image_url } = req.body;
-    const finalScope = role === 'pastor' ? (scope || rows[0].scope) : rows[0].scope;
+
+    // Only a moderator may change the audience, and a group announcement
+    // needs a group to belong to or nobody would see it.
+    let finalScope = rows[0].scope;
+    if (moderator && (scope === 'church' || scope === 'group')) {
+      if (scope === 'church' || rows[0].group_id != null) finalScope = scope;
+    }
 
     await db.execute(
       `UPDATE announcements SET title_en=?, title_sw=?, body_en=?, body_sw=?, scope=?, image_url=? WHERE id=?`,
@@ -87,12 +98,14 @@ exports.updateAnnouncement = async (req, res, next) => {
 // DELETE /api/announcements/:id — pastor or original author
 exports.deleteAnnouncement = async (req, res, next) => {
   try {
-    const { role, id: userId } = req.user;
+    const { id: userId } = req.user;
     const [rows] = await db.execute('SELECT * FROM announcements WHERE id = ?', [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ success: false, message: 'Announcement not found.' });
-    if (role !== 'pastor' && rows[0].author_id !== userId) {
+
+    if (!canModerate(req.user) && rows[0].author_id !== userId) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
+
     await db.execute('DELETE FROM announcements WHERE id = ?', [req.params.id]);
     res.json({ success: true, message: 'Announcement deleted.' });
   } catch (err) { next(err); }

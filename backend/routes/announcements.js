@@ -15,6 +15,8 @@ router.post('/', [
 router.delete('/:id', deleteAnnouncement);
 
 // routes/announcements.js — add this line
-router.put('/:id', authorize('pastor', 'elder', 'group_leader'), updateAnnouncement);
+router.put('/:id',
+  authorize('super_admin', 'admin:tehama', 'elder', 'group_leader'),
+  updateAnnouncement);
 
 module.exports = router;

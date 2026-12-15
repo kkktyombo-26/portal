@@ -4,6 +4,22 @@
  * ────────────────────────────────────
  * Member self-service Pledges page.
  *
+ * ── Layout: one tab per year ────────────────────────────────────────────────
+ * The page used to have two tabs, "My pledges" and "Available", mixing every
+ * year together. It is now organised by YEAR: one tab for each year the
+ * member's pledges or the open campaigns belong to. Inside a year tab the
+ * member sees, in order:
+ *
+ *   1. that year's summary strip (active, pledged, paid)
+ *   2. their pledges for that year
+ *   3. the campaigns of that year they have not pledged to
+ *
+ * The page opens on next year from October (the parish opens next year's
+ * pledges then, and members commit for it on their profile — the same rule as
+ * commitmentYear() there), otherwise on the current year, and falls back to
+ * the newest year that has anything in it. Years come from the data, so there
+ * is never an empty tab.
+ *
  * ── Visual language: same as the landing page and sidebar ───────────────────
  * The previous version was built on a different palette entirely (Stone
  * #44403C / Amber #F59E0B) and leaned on Tailwind colour classes (amber-*,
@@ -34,13 +50,29 @@
  * ⚠ ONE STATUS, NOT TWO. The card read `pledge.status` for the pill and the
  *   rejected notice but `pledge.pledge_status` for the border, the top bar,
  *   the pending notice and the withdraw button, so a pledge could show two
- *   different states at once. `approvalOf()` below picks one value. If the API
+ *   different states at once. `kindOf()` below picks one value. If the API
  *   really means two different things by those fields, split them again — but
  *   name them differently.
+ *
+ * ⚠ THE API IMPORT CHANGED. This file imported pledgeApi from lib/pledgeApi,
+ *   which BSS-KKKT-2026-030 retired: pledgeApi now lives in lib/api.js, on the
+ *   same axios instance as everything else, so a 401 clears the session by
+ *   one set of rules. If lib/pledgeApi.js still exists it is a second copy
+ *   that can drift; delete it once nothing imports it.
+ *
+ * ⚠ PLACEHOLDERS AND STAGED FIGURES (BSS-KKKT-2026-010 / -009).
+ *   Every numbered member holds a placeholder row in every church-wide
+ *   campaign: annual_amount 0, is_placeholder 1. They are subscriptions, not
+ *   pledges, so they are drawn as "not committed yet" with a pointer to the
+ *   profile screen, where the amount is stated. A row carrying a
+ *   staged_amount is a figure waiting for Fedha na Mipango, and shows that
+ *   figure with the awaiting label. This assumes getMemberPledges returns
+ *   is_placeholder and staged_amount (they come from v_pledge_summary); if it
+ *   does not, those rows simply render as ordinary pledges of zero.
  */
 
-import { useState, useEffect, useCallback } from 'react';
-import { pledgeApi } from '../../../lib/pledgeApi';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { pledgeApi } from '../../../lib/api';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTranslation } from '../../../lib/i18n';
 import Modal from '../../../components/ui/Modal';
@@ -63,8 +95,41 @@ const fmtDate = (d, lang = 'sw') =>
       })
     : '—';
 
-/** The one approval state of a pledge: 'active' | 'pending' | 'rejected'. */
-const approvalOf = (p) => p.pledge_status ?? p.status ?? 'active';
+/**
+ * The year a pledge or a campaign belongs to. The API spells it differently
+ * depending on the endpoint (campaign_year on the pledge view, pledge_year on
+ * a campaign, year on older responses), so one place reads all three.
+ */
+const pledgeYearOf   = (p) => Number(p.campaign_year ?? p.pledge_year ?? p.year);
+const campaignYearOf = (c) => Number(c.pledge_year ?? c.year);
+
+/**
+ * The year the page opens on when it has anything for it. From October the
+ * parish opens next year's pledges, so that is where a member's commitments
+ * are; before October it is the current year.
+ */
+function defaultPledgeYear(now = new Date()) {
+  return now.getMonth() >= 9 ? now.getFullYear() + 1 : now.getFullYear();
+}
+
+/**
+ * The ONE state of a pledge row:
+ *   'rejected' | 'pending'   the approval workflow (member self-pledge)
+ *   'awaiting'               a staged figure waiting for Fedha na Mipango
+ *   'open'                   a placeholder: subscribed, nothing committed
+ *   'active'                 a real, stated pledge
+ */
+const kindOf = (p) => {
+  const approval = p.pledge_status ?? p.status ?? 'active';
+  if (approval === 'rejected' || approval === 'pending') return approval;
+  if (p.staged_amount !== null && p.staged_amount !== undefined) return 'awaiting';
+  if (Number(p.is_placeholder) === 1) return 'open';
+  return 'active';
+};
+
+/** The amount a card should show: the staged figure while it awaits a decision. */
+const amountOf = (p) =>
+  kindOf(p) === 'awaiting' ? Number(p.staged_amount ?? 0) : Number(p.annual_amount ?? 0);
 
 /**
  * Translate with a bilingual fallback.
@@ -105,6 +170,7 @@ const MP_CSS = `
   }
   .mp-card[data-state='pending']::before  { background: var(--warning); }
   .mp-card[data-state='rejected']::before { background: var(--danger); }
+  .mp-card[data-state='open']::before     { background: var(--border-strong); }
   .mp-card[data-state='rejected'] { border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
   .mp-card[data-state='pending']  { border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
 
@@ -117,24 +183,33 @@ const MP_CSS = `
   .mp-pill[data-state='active']   { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); border-color: color-mix(in srgb, var(--success) 30%, transparent); }
   .mp-pill[data-state='pending']  { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); border-color: color-mix(in srgb, var(--warning) 35%, transparent); }
   .mp-pill[data-state='rejected'] { color: var(--danger);  background: var(--danger-bg);                                    border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+  .mp-pill[data-state='open']     { color: var(--text-secondary); background: var(--border-subtle); border-color: var(--border-default); }
 
   .mp-notice { font-size: 0.75rem; line-height: 1.6; padding: 9px 12px; border-radius: 8px; border: 1px solid transparent; }
   .mp-notice[data-tone='pending'] { color: var(--text-primary); background: color-mix(in srgb, var(--warning) 10%, transparent); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
   .mp-notice[data-tone='danger']  { color: var(--danger);       background: var(--danger-bg);                                    border-color: color-mix(in srgb, var(--danger) 25%, transparent); }
+  .mp-notice[data-tone='plain']   { color: var(--text-secondary); background: var(--border-subtle); border-color: var(--border-default); }
 
   /* Stat strip — one band, hairline dividers, no boxes */
   .mp-stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--border-default); border-bottom: 1px solid var(--border-default); }
   .mp-stats > div + div { border-left: 1px solid var(--border-default); }
 
-  /* Tabs — underline with a gold rail */
-  .mp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-default); }
+  /* Year tabs — underline with a gold rail. Scrolls sideways when there are
+     more years than fit, rather than squeezing them. */
+  .mp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-default); overflow-x: auto; scrollbar-width: none; }
+  .mp-tabs::-webkit-scrollbar { display: none; }
   .mp-tab {
-    flex: 1; padding: 10px 4px; font-size: 0.875rem; font-weight: 600; background: none; border: none; cursor: pointer;
-    color: var(--text-tertiary); border-bottom: 2px solid transparent; margin-bottom: -1px;
+    flex: 1 0 auto; min-width: 84px; padding: 10px 14px; font-size: 0.9375rem; font-weight: 700; background: none; border: none; cursor: pointer;
+    color: var(--text-tertiary); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap;
     transition: color var(--dur-fast) var(--ease-default), border-color var(--dur-fast) var(--ease-default);
   }
   .mp-tab:hover { color: var(--text-primary); }
   .mp-tab[aria-selected='true'] { color: var(--navy); border-bottom-color: var(--gold); }
+  .mp-tab-count { margin-left: 6px; font-size: 0.6875rem; font-weight: 700; color: var(--text-tertiary); }
+  .mp-tab[aria-selected='true'] .mp-tab-count { color: var(--gold-dark); }
+
+  /* Section heading inside a year tab */
+  .mp-section { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); }
 
   /* Links, buttons */
   .mp-link { background: none; border: none; cursor: pointer; padding: 0; font-size: 0.75rem; font-weight: 700; color: var(--gold-dark); transition: color var(--dur-fast); }
@@ -171,13 +246,17 @@ const MP_CSS = `
 
 // ─── Status pill ──────────────────────────────────────────────────────────────
 
-function StatusPill({ status, tr }) {
+function StatusPill({ kind, tr }) {
   const label =
-    status === 'pending'  ? tr('pledges_status_pending',  'Awaiting approval', 'Inasubiri idhini')
-    : status === 'rejected' ? tr('pledges_status_rejected', 'Rejected', 'Imekataliwa')
+    kind === 'pending'  ? tr('pledges_status_pending',  'Awaiting approval', 'Inasubiri idhini')
+    : kind === 'awaiting' ? tr('pledges_status_awaiting', 'Awaiting authorisation', 'Inasubiri idhini ya Fedha')
+    : kind === 'rejected' ? tr('pledges_status_rejected', 'Rejected', 'Imekataliwa')
+    : kind === 'open'     ? tr('pledges_status_open', 'Not committed yet', 'Bado hujaweka')
     : tr('active', 'Active', 'Inatumika');
 
-  return <span className="mp-pill" data-state={status}>{label}</span>;
+  // 'awaiting' shares the amber of 'pending'; both mean "someone has to decide".
+  const state = kind === 'awaiting' ? 'pending' : kind;
+  return <span className="mp-pill" data-state={state}>{label}</span>;
 }
 
 // ─── Progress ring ────────────────────────────────────────────────────────────
@@ -366,6 +445,7 @@ function SubscribeModal({ campaigns, existingCampaignIds, initialCampaignId, onC
     } catch (e) {
       setError(
         e?.response?.data?.message ??
+          e?.message ??
           tr('pledges_submit_error', 'Could not submit your pledge. Check your connection and try again.', 'Imeshindwa kutuma ahadi. Angalia mtandao kisha ujaribu tena.')
       );
     } finally {
@@ -388,7 +468,7 @@ function SubscribeModal({ campaigns, existingCampaignIds, initialCampaignId, onC
             <select id="mp-campaign" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="mp-input">
               <option value="">{tr('pledges_select', '— Select —', '— Chagua —')}</option>
               {available.map((c) => (
-                <option key={c.id} value={c.id}>{c.name} ({c.year})</option>
+                <option key={c.id} value={c.id}>{c.name} ({campaignYearOf(c)})</option>
               ))}
             </select>
           </div>
@@ -450,11 +530,12 @@ function Figure({ label, value, tone }) {
 }
 
 function PledgeCard({ pledge, onViewPayments, onDelete, tr, lang }) {
+  const kind = kindOf(pledge);
   const paid = Number(pledge.total_paid ?? 0);
-  const total = Number(pledge.annual_amount ?? 0);
+  const total = amountOf(pledge);
   const balance = Number(pledge.balance_due ?? 0);
-  const pct = total > 0 ? (paid / total) * 100 : 0;
-  const state = approvalOf(pledge);
+  // A staged figure has not been authorised, so nothing counts against it yet.
+  const pct = kind === 'active' && total > 0 ? (paid / total) * 100 : 0;
 
   const typeLabel = {
     annual:   tr('pledge_annual',   'Annual',   'Ya mwaka'),
@@ -463,11 +544,14 @@ function PledgeCard({ pledge, onViewPayments, onDelete, tr, lang }) {
     one_time: tr('pledge_one_time', 'One-time', 'Ya mara moja'),
   }[pledge.pledge_type ?? 'annual'];
 
+  // The card's own rail: a staged figure reads as pending.
+  const cardState = kind === 'awaiting' ? 'pending' : kind;
+
   return (
-    <article className="mp-card" data-state={state}>
+    <article className="mp-card" data-state={cardState}>
       <div className="p-5 space-y-4" style={{ paddingTop: 22 }}>
         <div className="flex items-start gap-4">
-          <RingProgress pct={pct} />
+          {kind !== 'open' && <RingProgress pct={pct} />}
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-2 flex-wrap">
               <div>
@@ -475,27 +559,38 @@ function PledgeCard({ pledge, onViewPayments, onDelete, tr, lang }) {
                   {pledge.campaign_name}
                 </h3>
                 <p className="font-mono" style={{ fontSize: '0.6875rem', color: 'var(--text-tertiary)', marginTop: 3, letterSpacing: '0.06em' }}>
-                  {pledge.campaign_year} · {typeLabel}
+                  {pledgeYearOf(pledge)} · {typeLabel}
                 </p>
               </div>
-              <StatusPill status={state} tr={tr} />
+              <StatusPill kind={kind} tr={tr} />
             </div>
           </div>
         </div>
 
-        {/* Figures — one hairline-ruled row, not three tinted boxes */}
-        <div className="grid grid-cols-3 gap-4 py-3" style={{ borderTop: '1px solid var(--border-subtle)', borderBottom: '1px solid var(--border-subtle)' }}>
-          <Figure label={tr('pledges_pledged', 'Pledged', 'Ahadi')} value={fmtMoney(total)} />
-          <Figure label={tr('pledges_paid', 'Paid', 'Iliyolipwa')} value={fmtMoney(paid)} tone="success" />
-          <Figure label={tr('pledges_balance', 'Balance', 'Salio')} value={fmtMoney(balance)} />
-        </div>
+        {/* Figures — one hairline-ruled row, not three tinted boxes. Hidden for
+            a placeholder: three zeros would read as "pledged nothing". */}
+        {kind !== 'open' && (
+          <div className="grid grid-cols-3 gap-4 py-3" style={{ borderTop: '1px solid var(--border-subtle)', borderBottom: '1px solid var(--border-subtle)' }}>
+            <Figure label={tr('pledges_pledged', 'Pledged', 'Ahadi')} value={fmtMoney(total)} />
+            <Figure label={tr('pledges_paid', 'Paid', 'Iliyotolewa')} value={fmtMoney(paid)} tone="success" />
+            <Figure label={tr('pledges_balance', 'Balance', 'Salio')} value={fmtMoney(kind === 'awaiting' ? total : balance)} />
+          </div>
+        )}
 
-        {state === 'rejected' && (
+        {kind === 'open' && (
+          <div className="mp-notice" data-tone="plain">
+            {tr('pledges_open_notice', 'You have not committed an amount yet. Set it in Essential information on your profile.', 'Bado hujaweka kiasi. Kiweke kwenye Taarifa Muhimu katika wasifu wako.')}{' '}
+            <a href="/dashboard/profile" className="mp-link" style={{ fontSize: '0.75rem' }}>
+              {tr('pledges_open_profile', 'Open profile', 'Fungua wasifu')} →
+            </a>
+          </div>
+        )}
+        {kind === 'rejected' && (
           <div className="mp-notice" data-tone="danger">
             {tr('pledges_rejected_notice', 'This pledge was not approved. Contact church leadership to find out why.', 'Ahadi hii haikuidhinishwa. Wasiliana na uongozi wa kanisa kujua sababu.')}
           </div>
         )}
-        {state === 'pending' && (
+        {(kind === 'pending' || kind === 'awaiting') && (
           <div className="mp-notice" data-tone="pending">
             {tr('pledges_pending_notice', 'Waiting for approval from church leadership.', 'Inasubiri idhini ya uongozi wa kanisa.')}
           </div>
@@ -507,16 +602,18 @@ function PledgeCard({ pledge, onViewPayments, onDelete, tr, lang }) {
           </p>
         )}
 
-        <div className="flex items-center gap-3">
-          <button onClick={() => onViewPayments(pledge)} className="mp-link">
-            {tr('pledges_view_payments', 'View payments', 'Tazama malipo')} →
-          </button>
-          {state === 'pending' && (
-            <button onClick={() => onDelete(pledge.pledge_id)} className="mp-danger-link">
-              {tr('pledges_withdraw', 'Withdraw', 'Ondoa ahadi')}
+        {kind !== 'open' && (
+          <div className="flex items-center gap-3">
+            <button onClick={() => onViewPayments(pledge)} className="mp-link">
+              {tr('pledges_view_payments', 'View payments', 'Tazama malipo')} →
             </button>
-          )}
-        </div>
+            {kind === 'pending' && (
+              <button onClick={() => onDelete(pledge.pledge_id)} className="mp-danger-link">
+                {tr('pledges_withdraw', 'Withdraw', 'Ondoa ahadi')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );
@@ -533,7 +630,7 @@ function CampaignCard({ campaign, onPledge, tr }) {
             {campaign.name}
           </h3>
           <p className="font-mono" style={{ fontSize: '0.6875rem', color: 'var(--text-tertiary)', marginTop: 3, letterSpacing: '0.06em' }}>
-            {campaign.year}{campaign.scope ? ` · ${campaign.scope}` : ''}
+            {campaignYearOf(campaign)}{campaign.scope ? ` · ${campaign.scope}` : ''}
           </p>
         </div>
 
@@ -568,7 +665,11 @@ export default function MyPledgesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [activeTab, setActiveTab] = useState('my');
+  // null = not chosen yet; the default is derived below, not set in an effect,
+  // so there is no first frame on the wrong year.
+  const [yearChoice, setYearChoice] = useState(null);
+  const [defaultYear] = useState(() => defaultPledgeYear());
+
   const [drawerPledge, setDrawerPledge] = useState(null);
   const [subscribeTo, setSubscribeTo] = useState(null); // a campaign, or null
 
@@ -620,17 +721,66 @@ export default function MyPledgesPage() {
 
   // ── Derived ─────────────────────────────────────────────────────────────────
 
-  const existingCampaignIds = myPledges.map((p) => Number(p.campaign_id));
-  const availableCampaigns = campaigns.filter((c) => !existingCampaignIds.includes(c.id));
+  const existingCampaignIds = useMemo(
+    () => myPledges.map((p) => Number(p.campaign_id)),
+    [myPledges],
+  );
 
-  const totalPledged = myPledges.reduce((s, p) => s + Number(p.annual_amount ?? 0), 0);
-  const totalPaid = myPledges.reduce((s, p) => s + Number(p.total_paid ?? 0), 0);
-  const activeCount = myPledges.filter((p) => approvalOf(p) === 'active').length;
+  /** Campaigns the member has no row in yet. */
+  const availableCampaigns = useMemo(
+    () => campaigns.filter((c) => !existingCampaignIds.includes(Number(c.id))),
+    [campaigns, existingCampaignIds],
+  );
 
-  const tabs = [
-    { key: 'my',        label: tr('pledges_my', 'My pledges', 'Ahadi zangu') + (myPledges.length ? ` (${myPledges.length})` : '') },
-    { key: 'available', label: tr('pledges_available', 'Available', 'Zinazopatikana') + (availableCampaigns.length ? ` (${availableCampaigns.length})` : '') },
-  ];
+  /**
+   * Every year with anything in it — a pledge or an open campaign — oldest
+   * first, so the tabs read left to right in time order.
+   */
+  const years = useMemo(() => {
+    const set = new Set();
+    myPledges.forEach((p) => { const y = pledgeYearOf(p); if (Number.isFinite(y)) set.add(y); });
+    availableCampaigns.forEach((c) => { const y = campaignYearOf(c); if (Number.isFinite(y)) set.add(y); });
+    return [...set].sort((a, b) => a - b);
+  }, [myPledges, availableCampaigns]);
+
+  /**
+   * The year in force: the member's choice if it still exists, else the
+   * default (next year from October), else the calendar year, else the newest
+   * year that has anything. null only when there is nothing at all.
+   */
+  const selectedYear = useMemo(() => {
+    if (yearChoice !== null && years.includes(yearChoice)) return yearChoice;
+    if (years.includes(defaultYear)) return defaultYear;
+    const calendarYear = new Date().getFullYear();
+    if (years.includes(calendarYear)) return calendarYear;
+    return years.length ? years[years.length - 1] : null;
+  }, [yearChoice, years, defaultYear]);
+
+  // What the selected year holds.
+  const yearPledges = useMemo(
+    () => myPledges
+      .filter((p) => pledgeYearOf(p) === selectedYear)
+      // Committed pledges first, uncommitted placeholders last.
+      .sort((a, b) => (kindOf(a) === 'open') - (kindOf(b) === 'open')),
+    [myPledges, selectedYear],
+  );
+  const yearCampaigns = useMemo(
+    () => availableCampaigns.filter((c) => campaignYearOf(c) === selectedYear),
+    [availableCampaigns, selectedYear],
+  );
+
+  /** How many real pledges each year holds, for the tab badge. */
+  const countFor = (y) =>
+    myPledges.filter((p) => pledgeYearOf(p) === y && kindOf(p) !== 'open').length;
+
+  const activeCount = yearPledges.filter((p) => kindOf(p) === 'active').length;
+  const totalPledged = yearPledges
+    .filter((p) => kindOf(p) === 'active')
+    .reduce((s, p) => s + Number(p.annual_amount ?? 0), 0);
+  const totalPaid = yearPledges.reduce((s, p) => s + Number(p.total_paid ?? 0), 0);
+  const showStats = yearPledges.some((p) => kindOf(p) !== 'open');
+
+  const nothingAtAll = !loading && years.length === 0;
 
   return (
     <div className="mp-page">
@@ -656,32 +806,26 @@ export default function MyPledgesPage() {
       <div className="max-w-2xl mx-auto px-4 py-6 space-y-6" style={{ paddingBottom: 56 }}>
         {error && <div className="mp-notice" data-tone="danger" role="alert">{error}</div>}
 
-        {/* Summary: one band, hairline dividers */}
-        {!loading && myPledges.length > 0 && (
-          <div className="mp-stats">
-            {[
-              { label: tr('pledges_active', 'Active', 'Zinazotumika'), value: activeCount },
-              { label: tr('pledges_total_pledged', 'Total pledged', 'Jumla ya ahadi'), value: fmtMoney(totalPledged) },
-              { label: tr('pledges_total_paid', 'Total paid', 'Jumla iliyolipwa'), value: fmtMoney(totalPaid), tone: 'success' },
-            ].map((s) => (
-              <div key={s.label} className="py-4 px-3 text-center">
-                <p style={{ fontSize: '0.625rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-tertiary)' }}>{s.label}</p>
-                <p className="font-mono" style={{ fontSize: '0.9375rem', fontWeight: 800, marginTop: 4, color: s.tone === 'success' ? 'var(--success)' : 'var(--navy)' }}>
-                  {s.value}
-                </p>
-              </div>
-            ))}
+        {/* Year tabs — one per year that has anything in it */}
+        {!loading && years.length > 0 && (
+          <div className="mp-tabs" role="tablist" aria-label={tr('pledges_year', 'Year', 'Mwaka')}>
+            {years.map((y) => {
+              const n = countFor(y);
+              return (
+                <button
+                  key={y}
+                  role="tab"
+                  aria-selected={selectedYear === y}
+                  onClick={() => setYearChoice(y)}
+                  className="mp-tab"
+                >
+                  {y}
+                  {n > 0 && <span className="mp-tab-count">{n}</span>}
+                </button>
+              );
+            })}
           </div>
         )}
-
-        {/* Tabs */}
-        <div className="mp-tabs" role="tablist">
-          {tabs.map((tab) => (
-            <button key={tab.key} role="tab" aria-selected={activeTab === tab.key} onClick={() => setActiveTab(tab.key)} className="mp-tab">
-              {tab.label}
-            </button>
-          ))}
-        </div>
 
         {loading && (
           <div className="space-y-4" aria-busy="true">
@@ -689,48 +833,70 @@ export default function MyPledgesPage() {
           </div>
         )}
 
-        {/* My pledges */}
-        {!loading && activeTab === 'my' && (
-          myPledges.length === 0 ? (
-            <div className="text-center" style={{ padding: '56px 0' }}>
-              <div style={{ width: 3, height: 28, background: 'var(--gold)', borderRadius: 2, margin: '0 auto 18px' }} />
-              <p className="font-display font-bold" style={{ fontSize: '1.125rem', color: 'var(--navy)', letterSpacing: '-0.02em' }}>
-                {tr('pledges_no_pledges', 'You have no pledges yet', 'Bado hujatoa ahadi')}
-              </p>
-              <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', margin: '6px auto 22px', maxWidth: '36ch', lineHeight: 1.7 }}>
-                {tr('pledges_no_pledges_sub', 'Choose an active campaign and make your first pledge.', 'Chagua kampeni inayoendelea kisha utoe ahadi yako ya kwanza.')}
-              </p>
-              <button onClick={() => setActiveTab('available')} className="btn btn-primary" style={{ borderRadius: 99 }}>
-                {tr('pledges_browse', 'See campaigns', 'Tazama kampeni')}
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {myPledges.map((pledge) => (
-                <PledgeCard key={pledge.pledge_id} pledge={pledge} onViewPayments={setDrawerPledge} onDelete={handleDelete} tr={tr} lang={lang} />
-              ))}
-            </div>
-          )
+        {/* Nothing at all: no pledges and no open campaigns in any year */}
+        {nothingAtAll && (
+          <div className="text-center" style={{ padding: '56px 0' }}>
+            <div style={{ width: 3, height: 28, background: 'var(--gold)', borderRadius: 2, margin: '0 auto 18px' }} />
+            <p className="font-display font-bold" style={{ fontSize: '1.125rem', color: 'var(--navy)', letterSpacing: '-0.02em' }}>
+              {tr('pledges_no_pledges', 'You have no pledges yet', 'Bado hujatoa ahadi')}
+            </p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', margin: '6px auto 0', maxWidth: '36ch', lineHeight: 1.7 }}>
+              {tr('pledges_no_campaigns', 'There are no active campaigns right now.', 'Hakuna kampeni zinazoendelea sasa hivi.')}
+            </p>
+          </div>
         )}
 
-        {/* Available campaigns */}
-        {!loading && activeTab === 'available' && (
-          availableCampaigns.length === 0 ? (
-            <p className="text-center" style={{ padding: '56px 0', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
-              {campaigns.length === 0
-                ? tr('pledges_no_campaigns', 'There are no active campaigns right now.', 'Hakuna kampeni zinazoendelea sasa hivi.')
-                : tr('pledges_all_subscribed', 'You have pledged to every active campaign.', 'Umetoa ahadi kwa kampeni zote zinazoendelea.')}
-            </p>
-          ) : (
-            <div className="space-y-4">
-              <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                {tr('pledges_available_notice', 'Your pledge is sent to church leadership for approval.', 'Ahadi yako itapelekwa kwa uongozi wa kanisa kwa idhini.')}
-              </p>
-              {availableCampaigns.map((campaign) => (
-                <CampaignCard key={campaign.id} campaign={campaign} onPledge={setSubscribeTo} tr={tr} />
-              ))}
-            </div>
-          )
+        {/* The selected year */}
+        {!loading && selectedYear !== null && (
+          <>
+            {/* Summary: one band, hairline dividers */}
+            {showStats && (
+              <div className="mp-stats">
+                {[
+                  { label: tr('pledges_active', 'Active', 'Zinazotumika'), value: activeCount },
+                  { label: tr('pledges_total_pledged', 'Total pledged', 'Jumla ya ahadi'), value: fmtMoney(totalPledged) },
+                  { label: tr('pledges_total_paid', 'Total paid', 'Jumla iliyotolewa'), value: fmtMoney(totalPaid), tone: 'success' },
+                ].map((s) => (
+                  <div key={s.label} className="py-4 px-3 text-center">
+                    <p style={{ fontSize: '0.625rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-tertiary)' }}>{s.label}</p>
+                    <p className="font-mono" style={{ fontSize: '0.9375rem', fontWeight: 800, marginTop: 4, color: s.tone === 'success' ? 'var(--success)' : 'var(--navy)' }}>
+                      {s.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* My pledges for the year */}
+            {yearPledges.length > 0 && (
+              <section className="space-y-4" aria-label={tr('pledges_my', 'My pledges', 'Ahadi zangu')}>
+                <h2 className="mp-section">{tr('pledges_my', 'My pledges', 'Ahadi zangu')}</h2>
+                {yearPledges.map((pledge) => (
+                  <PledgeCard
+                    key={pledge.pledge_id}
+                    pledge={pledge}
+                    onViewPayments={setDrawerPledge}
+                    onDelete={handleDelete}
+                    tr={tr}
+                    lang={lang}
+                  />
+                ))}
+              </section>
+            )}
+
+            {/* Campaigns of the year the member has not pledged to */}
+            {yearCampaigns.length > 0 && (
+              <section className="space-y-4" aria-label={tr('pledges_available', 'Available', 'Zinazopatikana')}>
+                <h2 className="mp-section">{tr('pledges_available', 'Available', 'Zinazopatikana')}</h2>
+                <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                  {tr('pledges_available_notice', 'Your pledge is sent to church leadership for approval.', 'Ahadi yako itapelekwa kwa uongozi wa kanisa kwa idhini.')}
+                </p>
+                {yearCampaigns.map((campaign) => (
+                  <CampaignCard key={campaign.id} campaign={campaign} onPledge={setSubscribeTo} tr={tr} />
+                ))}
+              </section>
+            )}
+          </>
         )}
       </div>
 

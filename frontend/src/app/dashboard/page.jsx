@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useAuth }        from '../../hooks/useAuth';
 import { useTranslation } from '../../lib/i18n';
@@ -7,6 +7,7 @@ import { userApi, announcementApi, groupApi, eventApi } from '../../lib/api';
 import api                from '../../lib/api';
 import { pledgeApi }      from '../../lib/api';
 import { roleLabel }      from '../../lib/permissions';
+import { defaultPledgeYear, pledgeYearsOf, resolvePledgeYear } from '../../lib/pledgeUtils';
 
 /* ─── Styling policy ──────────────────────────────────────────────────────────
  * No local design tokens live in this file. Colour, type and component styling
@@ -97,20 +98,31 @@ function wantsElevatedDashboard(access) {
 
 // ─── Year scoping ─────────────────────────────────────────────────────────────
 /**
- * Everything with a money figure on this dashboard is the CURRENT year's.
- * Ref: BSS-KKKT-2026-040.
+ * Everything with a money figure on this dashboard belongs to ONE pledge year,
+ * and that year is chosen the same way the Pledges page chooses it.
+ * Ref: BSS-KKKT-2026-040, reworked to follow BSS-KKKT-2026-023.
+ *
+ * ⚠ THE YEAR IS NO LONGER THE CALENDAR YEAR. It used to be
+ *   new Date().getFullYear(), which from October pointed at the year that was
+ *   ending while the Pledges page (and the member's profile) had already moved
+ *   on to next year — where the parish's new commitments are. So in December
+ *   the dashboard showed 2026 and the Pledges page showed 2027, and the two
+ *   screens quoted different totals for "the" campaign.
+ *
+ *   Both pages now ask the same three helpers in lib/pledgeUtils:
+ *     defaultPledgeYear()   next year from October, else this year
+ *     pledgeYearsOf(rows)   the years the register actually holds
+ *     resolvePledgeYear()   choice → default → calendar → newest → fallback
+ *
+ *   The year may also be 'all'. campaignsInYear / rowsInYear pass everything
+ *   through for it.
  *
  * ⚠ The subtitle has always said "Year-to-date overview" / "Muhtasari wa mwaka
- *   hadi sasa" while the figures under it summed every year the parish has
- *   ever recorded. getCampaigns returns all of them, and nothing here was
- *   filtering — so Total Pledged, Confirmed Paid, Balance Due, the campaign
- *   rows, the Pledge Status panel and the At-a-Glance campaign count were all
- *   cumulative, under a heading promising they were not.
- *
- *   The year is now named in the subtitle rather than implied, so the scope
- *   is visible instead of being something the reader has to assume.
+ *   hadi sasa". The year is named in it rather than implied, so the scope is
+ *   visible instead of being something the reader has to assume.
  */
 function campaignsInYear(campaigns = [], year) {
+  if (year === 'all') return campaigns;
   return campaigns.filter(c => Number(c.pledge_year) === year);
 }
 
@@ -124,6 +136,7 @@ function campaignsInYear(campaigns = [], year) {
  * That is the safer direction for anything awaiting a decision.
  */
 function rowsInYear(rows = [], year) {
+  if (year === 'all') return rows;
   return rows.filter(r => {
     const y = Number(r?.pledge_year ?? r?.year);
     return !Number.isFinite(y) || y === year;
@@ -135,7 +148,7 @@ function rowsInYear(rows = [], year) {
  * Accepts the array returned by pledgeApi.getCampaigns() (v_pledge_summary rows)
  * and returns the four headline figures for the KPI strip.
  *
- * ⚠ Hand it the CURRENT YEAR's campaigns, not every campaign — see
+ * ⚠ Hand it the SELECTED YEAR's campaigns, not every campaign — see
  *   campaignsInYear above. pendingPayments is deliberately not year-scoped;
  *   the reason is at the call site.
  */
@@ -456,7 +469,7 @@ function KpiStrip({ cells }) {
 function PageHeader({ eyebrow, title, subtitle, children }) {
   return (
     <div className="page-header">
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
         <div style={{ minWidth: 0 }}>
           {eyebrow  && <div className="page-header-eyebrow">{eyebrow}</div>}
           <h1 className="page-header-title">{title}</h1>
@@ -464,6 +477,49 @@ function PageHeader({ eyebrow, title, subtitle, children }) {
         </div>
         {children && <div className="page-header-actions" style={{ marginTop: 0, flexShrink: 0 }}>{children}</div>}
       </div>
+    </div>
+  );
+}
+
+// ─── Year select ──────────────────────────────────────────────────────────────
+/**
+ * The same control the Pledges page carries, drawn over the dark header.
+ *
+ * Lists only the years the register HOLDS, plus "all years", so there is no
+ * empty year to land on. Colours are variables and rgba veils per the styling
+ * policy at the head of this file; the option text is dark because the browser
+ * draws the open list on a white ground, where the header's light text would
+ * disappear.
+ */
+function YearSelect({ year, years, onChange, lang }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <label
+        htmlFor="dash-year"
+        className="stat-label"
+        style={{ color: 'rgba(255,255,255,.45)' }}
+      >
+        {lang === 'sw' ? 'Mwaka' : 'Year'}
+      </label>
+      <select
+        id="dash-year"
+        value={year}
+        onChange={e => onChange(e.target.value)}
+        style={{
+          background: 'rgba(255,255,255,0.08)',
+          border: '1px solid rgba(255,255,255,0.18)',
+          borderRadius: 8, padding: '0.3rem 0.6rem',
+          color: 'var(--gold)', fontSize: 14, fontWeight: 700,
+          fontFamily: 'inherit', cursor: 'pointer',
+        }}
+      >
+        {years.map(y => (
+          <option key={y} value={y} style={{ color: 'var(--text-primary)' }}>{y}</option>
+        ))}
+        <option value="all" style={{ color: 'var(--text-primary)' }}>
+          {lang === 'sw' ? 'Miaka yote' : 'All years'}
+        </option>
+      </select>
     </div>
   );
 }
@@ -486,7 +542,6 @@ function PageHeader({ eyebrow, title, subtitle, children }) {
  */
 function AnnouncementsBanner({ announcements, lang, greeting, minHeight = 240 }) {
 
-  
   const [active, setActive] = useState(0);
   useEffect(() => {
     if (announcements.length < 2) return;
@@ -933,7 +988,12 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
   ].filter(Boolean);
 
   /**
-   * This year's pledges, rejected ones excluded.
+   * The pledge year's pledges, rejected ones excluded.
+   *
+   * `year` is chosen by DashboardPage the way the Pledges page chooses it:
+   * next year from October (where the member's new commitments are), falling
+   * back to a year the member actually has pledges for. A member has no select
+   * here, so it is never 'all'; the full history is behind "All →".
    *
    * getMemberPledges takes no year, so a member who has pledged for several
    * years received all of them at once — last year's fulfilled pledge sitting
@@ -1141,9 +1201,14 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
 // 'katibu') were not role values, so most people were greeted "Welcome".
 // The title is now a plain greeting — always correct, and warmer — with the
 // role shown in the eyebrow, where roleLabel() covers all eleven.
-function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, projects, resolutions, campaigns, pendingPayments, loading }) {
+function ElevatedDashboard({ user, lang, t, access, year, availableYears, onYearChange, stats, announcements, projects, resolutions, campaigns, pendingPayments, loading }) {
   const firstName = user.full_name?.split(' ')[0] ?? '';
   const now = new Date();
+
+  /** The year as a word for headings: "2027", or "all years" / "miaka yote". */
+  const yl = year === 'all'
+    ? (lang === 'sw' ? 'miaka yote' : 'all years')
+    : String(year);
 
   /** The only campaign list this component should read. */
   const yearCampaigns = campaignsInYear(campaigns, year);
@@ -1157,8 +1222,8 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
   const seesContracts  = access.has('mikataba');
 
   /**
-   * Money figures come from this year's campaigns. The pending queue does
-   * NOT: a payment awaiting confirmation is work outstanding, not a
+   * Money figures come from the selected year's campaigns. The pending queue
+   * does NOT: a payment awaiting confirmation is work outstanding, not a
    * year-to-date figure, and last year's unapproved payment still has to be
    * approved by somebody. Scoping it to the year would hide it from the only
    * screen that lists it, and nobody would ever decide on it.
@@ -1255,8 +1320,15 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
       <PageHeader
         eyebrow={`${lang === 'sw' ? 'Dashibodi' : 'Dashboard'} · ${roleLabel(user, lang, access.label)}`}
         title={lang === 'sw' ? `Karibu, ${firstName}` : `Welcome, ${firstName}`}
-        subtitle={now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' · ' + (lang === 'sw' ? `Muhtasari wa mwaka ${year}` : `${year} overview`)}
-      />
+        subtitle={now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' · ' + (lang === 'sw' ? `Muhtasari wa ${year === 'all' ? yl : `mwaka ${yl}`}` : `${yl} overview`)}
+      >
+        {/* Pledge figures are the only year-scoped content, so the control is
+            only offered to people who see them — and only once the register
+            has told us which years exist. */}
+        {seesPledges && availableYears.length > 0 && (
+          <YearSelect year={year} years={availableYears} onChange={onYearChange} lang={lang} />
+        )}
+      </PageHeader>
 
       {kpiCells.length > 0 && <KpiStrip cells={kpiCells} />}
 
@@ -1400,7 +1472,7 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
                 {yearCampaigns.length > 0 && (
                   <div style={{ borderBottom: '1px solid var(--border-default)' }}>
                     <div style={{ padding: '10px 1.25rem 6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span className="stat-label">{lang === 'sw' ? `Kampeni za Ahadi ${year}` : `${year} Pledge Campaigns`}</span>
+                      <span className="stat-label">{lang === 'sw' ? `Kampeni za Ahadi · ${yl}` : `Pledge Campaigns · ${yl}`}</span>
                       <Link href="/dashboard/pledges" className="btn btn-ghost btn-sm">
                         {lang === 'sw' ? 'Zote →' : 'All →'}
                       </Link>
@@ -1445,11 +1517,11 @@ function ElevatedDashboard({ user, lang, t, access, year, stats, announcements, 
             {/* Active campaigns sidebar (finance roles) */}
             {seesPledges && (
               <Panel>
-                <PanelHead num={sectionNo('status')} title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} subtitle={String(year)} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
+                <PanelHead num={sectionNo('status')} title={lang === 'sw' ? 'Hali ya Ahadi' : 'Pledge Status'} subtitle={yl} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/pledges" />
                 {loading
                   ? <Loading />
                   : !yearCampaigns.length
-                    ? <EmptyState text={lang === 'sw' ? `Hakuna kampeni za ${year}` : `No campaigns for ${year}`} />
+                    ? <EmptyState text={lang === 'sw' ? `Hakuna kampeni za ${yl}` : `No campaigns for ${yl}`} />
                     : yearCampaigns.filter(c => c.is_active || c.status === 'active').map((c, i) => (
                         <CampaignRow key={c.id ?? i} c={c} lang={lang} showPending />
                       ))
@@ -1513,13 +1585,6 @@ export default function DashboardPage() {
   const { user, lang, access } = useAuth();
   const { t }                  = useTranslation(lang);
 
-  /**
-   * Captured once, not read on every render, so a dashboard left open across
-   * New Year keeps showing the year its figures were fetched for rather than
-   * silently re-labelling them. Same rule as the pledges page.
-   */
-  const [thisYear] = useState(() => new Date().getFullYear());
-
   const [stats,           setStats]           = useState(null);
   const [announcements,   setAnnouncements]   = useState([]);
   const [videos,          setVideos]          = useState([]);
@@ -1538,6 +1603,39 @@ export default function DashboardPage() {
   const elevated   = wantsElevatedDashboard(access);
   const memberView = !elevated;
 
+  /**
+   * ── Pledge year (BSS-KKKT-2026-040, reworked) ─────────────────────────────
+   * Chosen exactly as the Pledges page chooses it, through the same helpers in
+   * lib/pledgeUtils, so the two screens open on the same year and quote the
+   * same totals.
+   *
+   *   defaultYear  captured once, so a dashboard left open across New Year or
+   *                across 1 October does not silently re-label its figures
+   *   yearChoice   null = not chosen; 'all'; or a year number
+   *
+   * ⚠ `year` is DERIVED, never set in an effect. Before any data has arrived
+   *   there are no available years, and resolvePledgeYear is told to fall back
+   *   to defaultYear rather than 'all' — otherwise the first paint would
+   *   describe (and, for a frame, total) every year the parish has recorded.
+   *
+   * The years offered come from whichever rows THIS person receives: campaigns
+   * for the management dashboard, their own pledges for the member dashboard.
+   *
+   * These hooks sit above the memberView early return on purpose.
+   */
+  const [defaultYear] = useState(() => defaultPledgeYear());
+  const [yearChoice, setYearChoice] = useState(null);
+
+  const availableYears = useMemo(
+    () => pledgeYearsOf(memberView ? memberPledges : campaigns),
+    [memberView, memberPledges, campaigns],
+  );
+
+  const year = resolvePledgeYear(yearChoice, availableYears, defaultYear, defaultYear);
+
+  const changeYear = value =>
+    setYearChoice(value === 'all' ? 'all' : Number(value));
+
   useEffect(() => {
     const none = Promise.resolve(null);
 
@@ -1550,6 +1648,9 @@ export default function DashboardPage() {
     //     page load, swallowed by allSettled and rendered as "no data";
     //   • pledge calls were fetched for elder and group_leader, who hold no
     //     sadaka grant at all.
+    //
+    // The year is NOT a dependency of this effect: changing it filters rows
+    // already in memory and costs no request.
     const load = async () => {
       const calls = [
         /* 0 */ announcementApi.getAll(),
@@ -1611,7 +1712,7 @@ export default function DashboardPage() {
   if (memberView) {
     return (
       <MemberDashboard
-        user={user} lang={lang} t={t} access={access} year={thisYear}
+        user={user} lang={lang} t={t} access={access} year={year}
         announcements={announcements}
         videos={videos}
         groups={groups}
@@ -1624,7 +1725,8 @@ export default function DashboardPage() {
 
   return (
     <ElevatedDashboard
-      user={user} lang={lang} t={t} access={access} year={thisYear}
+      user={user} lang={lang} t={t} access={access}
+      year={year} availableYears={availableYears} onYearChange={changeYear}
       stats={stats}
       announcements={announcements}
       projects={projects}
@@ -1640,7 +1742,12 @@ export default function DashboardPage() {
  * ─────────────────────────────────────────────────────────────────────────────
  * ⚠ WHAT IS YEAR-SCOPED HERE, AND WHAT IS NOT (BSS-KKKT-2026-040)
  *
- * SCOPED to the current year, because the subtitle promises it:
+ * The year is the PLEDGE year, chosen the way the Pledges page chooses it:
+ * next year from October, else this year, falling back to a year the register
+ * actually holds. The management dashboard has a select; the member dashboard
+ * does not.
+ *
+ * SCOPED to the selected year, because the subtitle promises it:
  *   Total Pledged · Confirmed Paid · Balance Due · the campaign rows in the
  *   Pledges tab · the Pledge Status sidebar · the At-a-Glance campaign count ·
  *   a member's own pledges in My Pledges.
@@ -1650,27 +1757,32 @@ export default function DashboardPage() {
  *     year-to-date figure. Last year's unapproved payment still has to be
  *     decided on, and this is the only screen that lists it — scoping it
  *     would hide it until someone went looking in the database. The KPI cell
- *     says "all years" whenever the queue holds anything from outside this
- *     year, so it is never read as part of the set beside it.
+ *     says "all years" whenever the queue holds anything from outside the
+ *     selected year, so it is never read as part of the set beside it.
  *   • Projects and open resolutions. Not pledge figures, and neither endpoint
  *     carries a year, so scoping them would be a guess.
  *
  * ⚠ THE NARROWING IS CLIENT-SIDE. getCampaigns returns every year and this
- *   file drops what is not current, which means the whole register still
+ *   file drops what is not selected, which means the whole register still
  *   crosses the network on every dashboard load and grows with each year the
- *   parish records. getCampaigns accepts a year parameter — passing it from
- *   the loader would make this filtering a second line of defence rather
- *   than the only one.
+ *   parish records. getCampaigns accepts a year parameter — but passing it
+ *   would also remove the years the select offers, so it only makes sense
+ *   once the server can return the list of years separately.
  *
  * ⚠ A ROW WITH NO YEAR IS KEPT, NOT DROPPED — see rowsInYear. Pledge rows
  *   carry pledge_year; payment rows may not. A figure under the wrong heading
  *   is a reporting error that someone notices; a row that silently vanishes
  *   from a screen people work from is never dealt with at all.
  *
+ * ⚠ A MEMBER SEES ONE YEAR, NOT ALL OF THEM. My Pledges follows the default
+ *   year, so from October it shows next year's commitments and the year just
+ *   ending is behind "All →". If members should be able to flip between
+ *   years here, give MemberDashboard the same YearSelect.
+ *
  * ⚠ total_pledged IS STILL OVERSTATED at source. getCampaigns joins payments
  *   to pledges and then sums mp.annual_amount, so a pledge counts once per
  *   payment made against it. Narrowing the year does not touch that: the
- *   figures here are this year's, and this year's are inflated by instalment
+ *   figures here are the selected year's, and they are inflated by instalment
  *   count. The repair is in pledgeController.getCampaigns — see the note at
  *   the foot of app/dashboard/pledges/page.jsx, which carries the subquery
  *   that fixes it.

@@ -1091,7 +1091,7 @@ pledges_title:            'Sadaka na Ahadi Zangu',
 pledges_subtitle:         'Fuatilia ahadi na maendeleo ya malipo',
 pledges_active:           'Zinazofanya Kazi',
 pledges_total_pledged:    'Jumla Ahadi',
-pledges_total_paid:       'Jumla Iliyolipwa',
+pledges_total_paid:       'Jumla Iliyotolewa',
 
 // ── Payments tab ─────────────────────────────────────────────
 py_title:                       'Malipo',
