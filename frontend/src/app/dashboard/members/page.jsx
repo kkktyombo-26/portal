@@ -9,6 +9,7 @@ import Toast from '../../../components/ui/Toast';
 import { JUMUIYA_LIST } from '../../../lib/constants';
 import RoleBadge from '../../../components/ui/RoleBadge';
 import AdminAddMemberModal from '../../../components/members/AdminMemberModal';
+import MemberPledges from '../../../components/members/MemberPledges';
 import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../../lib/permissions';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -17,6 +18,7 @@ const PROFILE_TABS = [
   { id: 'personal',     label: 'Personal',     icon: '👤' },
   { id: 'marital',      label: 'Marital',      icon: '💍' },
   { id: 'professional', label: 'Professional', icon: '💼' },
+  { id: 'pledges', label: 'Pledges', icon: '🤝' },
   { id: 'residence',    label: 'Residence',    icon: '🏠' },
   { id: 'dependants',   label: 'Dependants',   icon: '👨‍👩‍👧' },
 ];
@@ -510,11 +512,15 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
   const touch = (field) => setDirty(d => { const n = new Set(d); n.add(field); return n; });
   const set      = (field) => (e) => { touch(field); setForm(f => ({ ...f, [field]: e.target.value })); };
   const setCheck = (field) => (e) => { touch(field); setForm(f => ({ ...f, [field]: e.target.checked ? 1 : 0 })); };
+   
 
+  const canSeePledges =
+  Number(user?.id) === Number(member?.id) || access.can('sadaka', 'read');
   // A tab with no visible field is not rendered at all — an empty form reads
   // as "nothing recorded" when the truth is "not yours to see".
   const visibleTabs = PROFILE_TABS.filter(tp => {
     if (tp.id === 'dependants') return access.canManageOthers;
+    if (tp.id === 'pledges') return canSeePledges;
     const fields = TAB_FIELDS[tp.id] || [];
     const anyField = fields.some(shows);
     if (tp.id === 'overview') return anyField || access.isSuperAdmin;
@@ -761,6 +767,7 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
               )}
             </div>
           )}
+          {tab === 'pledges' && <MemberPledges memberId={form.id} lang={lang} />}
 
           {/* ── PERSONAL ── */}
           {tab === 'personal' && (
@@ -959,7 +966,7 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
           {tab === 'dependants' && <DependantsTab memberId={form.id} />}
 
           {/* Save bar */}
-          {tab !== 'dependants' && (
+          {tab !== 'dependants' && tab !== 'pledges' && (
             <div className="flex justify-end gap-2" style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid var(--border-subtle)' }}>
               <button type="button" onClick={onClose} className="btn btn-secondary">Cancel</button>
               <button type="submit" disabled={saving} className="btn btn-primary">

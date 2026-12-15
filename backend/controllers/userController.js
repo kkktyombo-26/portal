@@ -144,16 +144,24 @@ exports.getUsers = async (req, res, next) => {
       params = [req.user.id];
 
     } else if (view.scope === 'group') {
-      if (req.user.groupId == null) {
-        // No group assigned — an empty list, not the whole parish.
-        return res.json({ success: true, data: [] });
-      }
-      sql = `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN}
-             WHERE u.group_id = ?
-             ORDER BY u.created_at DESC`;
-      params = [req.user.groupId];
+  // The token carries groupId but not jumuiya, and this parish keeps
+  // users.group_id NULL and organises by jumuiya. Same rule as reachMember().
+  const [[me]] = await db.execute(
+    'SELECT group_id, jumuiya FROM users WHERE id = ?', [req.user.id]
+  );
+  const myGroup   = me?.group_id ?? req.user.groupId ?? null;
+  const myJumuiya = String(me?.jumuiya ?? '').trim().toLowerCase();
 
-    } else {
+  // Always include the caller's own row, as reachMember() does.
+  const clauses = ['u.id = ?'];
+  params = [req.user.id];
+  if (myGroup != null) { clauses.push('u.group_id = ?');            params.push(myGroup); }
+  if (myJumuiya)       { clauses.push('LOWER(TRIM(u.jumuiya)) = ?'); params.push(myJumuiya); }
+
+  sql = `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN}
+         WHERE ${clauses.join(' OR ')}
+         ORDER BY u.created_at DESC`;
+} else {
       sql = `SELECT ${columns}, g.name AS group_name ${GROUP_JOIN}
              ORDER BY u.created_at DESC`;
     }
