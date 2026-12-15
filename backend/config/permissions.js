@@ -258,7 +258,7 @@ const MATRIX = {
     label: 'Admin — Fedha na Mipango',
     holders: 'Mwenyekiti, Mtunza Hazina',
     readOnly: false,
-    members: members('read', 'basic', 'all'),
+    members: members('read', 'leader', 'all'),
     modules: {
       [MODULES.AHADI_NUMBER]:  'write',
       [MODULES.SADAKA]:        'full',
