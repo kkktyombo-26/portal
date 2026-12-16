@@ -128,21 +128,10 @@ const pickCta = (lang, cta) => {
   };
 };
 
+// ── Hero slides builder ───────────────────────────────────────────────────────
+// CHANGED: passes `posterOnly` through. Set posterOnly: true on a slide in
+// site_content when the image already contains its own title and subtitle.
 const buildHeroSlides = (lang, countdown, dbSlides) => {
-  // ⚠ Stored slides are BILINGUAL (BSS-KKKT-2026-035).
-  //
-  // This used to spread the stored row straight into the carousel, so a
-  // slide saved from the editor carried one `tag` and one `sub` and the
-  // banner stopped switching language — on the most prominent element of
-  // the page, while every other block (gallery captions, schedule, staff)
-  // kept its En/Sw pair. The stored shape now matches the rest.
-  //
-  // s.tag and s.sub are still read, so rows written before this keep
-  // rendering. titleLines is bilingual too.
-  //
-  // ⚠ AND THERE IS NO LONGER A FALLBACK LIST (BSS-KKKT-2026-055). It returned
-  //   four slides written into this file; an empty block now returns an empty
-  //   array and the hero draws a bare band. See the note above.
   if (!Array.isArray(dbSlides)) return [];
   return dbSlides.map((s, i) => ({
     id:         s.id || `slide-${i + 1}`,
@@ -154,6 +143,7 @@ const buildHeroSlides = (lang, countdown, dbSlides) => {
     ctaAlt:     pickCta(lang, s.ctaAlt),
     isEaster:   Boolean(s.isEaster),
     isDigital:  Boolean(s.isDigital),
+    posterOnly: Boolean(s.posterOnly),
     ...(s.isEaster ? { countdown } : {}),
   }));
 };
@@ -552,6 +542,49 @@ function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
  *   strength; readability comes from the gradient below it, which is opaque
  *   where the words are and clear where the photograph should be seen.
  */
+
+
+
+
+
+// ── Hero ──────────────────────────────────────────────────────────────────────
+/**
+ * Posters are never cropped.
+ *
+ * Each slide image is drawn twice:
+ *   1. a blurred, darkened copy with `cover`, filling the whole hero, so there
+ *      are never empty bars;
+ *   2. the real image with `contain`, so no part of it is cut off.
+ *
+ * On mobile the poster gets its own area between the topbar and the text
+ * block. The text block's height is measured so the two never overlap.
+ * On desktop the poster fills the hero and the text sits over the scrim.
+ *
+ * `posterOnly` slides skip the tag, title and subtitle, because the image
+ * already carries them. Buttons, countdown and social handles still show.
+ */
+
+
+
+
+
+// ── Hero ──────────────────────────────────────────────────────────────────────
+/**
+ * MOBILE: posters are never cropped.
+ * DESKTOP: the former look, a full-width `cover` photograph under a scrim.
+ *
+ * On mobile each slide image is drawn twice:
+ *   1. a blurred, darkened copy with `cover`, filling the whole hero, so there
+ *      are never empty bars;
+ *   2. the real image with `contain`, so no part of it is cut off.
+ *
+ * On mobile the poster gets its own area between the topbar and the text
+ * block. The text block's height is measured so the two never overlap.
+ * On desktop the poster fills the hero and the text sits over the scrim.
+ *
+ * `posterOnly` slides skip the tag, title and subtitle, because the image
+ * already carries them. Buttons, countdown and social handles still show.
+ */
 function HeroCarousel({ lang, isMob, dbSlides }) {
   const countdown = useEasterCountdown();
   const slides = buildHeroSlides(lang, countdown, dbSlides);
@@ -560,10 +593,12 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
   const [animKey, setAnimKey] = useState(0);
   const autoRef = useRef(null);
 
+  // Height of the text block, so the mobile poster area stops above it.
+  const textRef = useRef(null);
+  const [textH, setTextH] = useState(0);
+
   const resetAuto = useCallback(() => {
     if (autoRef.current) clearInterval(autoRef.current);
-    // ⚠ Guard the modulo. With no slides `(a + 1) % 0` is NaN, and a NaN index
-    //   makes every read off the slide undefined.
     if (slides.length < 2) return;
     autoRef.current = setInterval(() => {
       setActive(a => (a + 1) % slides.length);
@@ -571,7 +606,26 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
     }, 7000);
   }, [slides.length]);
 
-  useEffect(() => { resetAuto(); return () => { if (autoRef.current) clearInterval(autoRef.current); }; }, [resetAuto]);
+  useEffect(() => {
+    resetAuto();
+    return () => { if (autoRef.current) clearInterval(autoRef.current); };
+  }, [resetAuto]);
+
+  // Keep `active` valid if the slide list shrinks.
+  useEffect(() => {
+    if (slides.length > 0 && active >= slides.length) setActive(0);
+  }, [slides.length, active]);
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return undefined;
+    const measure = () => setTextH(el.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [animKey, active, isMob, lang, slides.length]);
 
   const goTo = (i) => {
     if (slides.length === 0) return;
@@ -588,12 +642,7 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
     setDrag(null);
   };
 
-  /**
-   * ⚠ NOTHING TO SHOW (BSS-KKKT-2026-055). An empty hero_slides block means an
-   *   empty carousel, and `slides[active].titleLines.map` would take the page
-   *   down with it. A bare band, because .topbar sits over the hero. No
-   *   invented words.
-   */
+  // Nothing to show: a bare band, because .topbar sits over the hero.
   if (slides.length === 0) {
     return (
       <section id="home" style={{ minHeight: '46svh', background: 'var(--navy-dark)', position: 'relative' }}>
@@ -605,13 +654,15 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
     );
   }
 
-  const s = slides[active];
+  const s = slides[active] ?? slides[0];
+  // Desktop keeps the former look (cover + words); poster-only hiding is mobile only.
+  const showWords = !(isMob && s.posterOnly);
 
   return (
     <section
       id="home"
       style={{
-        position: 'relative', minHeight: isMob ? '92svh' : '100svh',
+        position: 'relative', minHeight: '100svh',
         background: 'var(--navy-dark)', overflow: 'hidden',
         display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
         cursor: 'grab',
@@ -619,27 +670,83 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
       onMouseDown={onDown} onMouseUp={onUp}
       onTouchStart={onDown} onTouchEnd={onUp}
     >
-      {/* The photographs, full strength, crossfading */}
-      {slides.map((sl, i) => (
-        <div
-          key={sl.id}
-          style={{
-            position: 'absolute', inset: 0,
-            backgroundImage: sl.bg ? `url('${sl.bg}')` : undefined,
-            backgroundSize: 'cover', backgroundPosition: 'center',
-            opacity: i === active ? 1 : 0,
-            transition: 'opacity 1.1s ease',
-            transform: i === active ? 'scale(1.03)' : 'scale(1)',
-            pointerEvents: 'none',
-          }}
-        />
-      ))}
+      {isMob ? (
+        <>
+          {/* Mobile layer 1: blurred backdrop, fills the hero so there are never bars */}
+          {slides.map((sl, i) => (
+            <div
+              key={`bg-${sl.id}`}
+              aria-hidden="true"
+              style={{
+                position: 'absolute', inset: 0, pointerEvents: 'none',
+                backgroundImage: sl.bg ? `url('${sl.bg}')` : undefined,
+                backgroundSize: 'cover', backgroundPosition: 'center',
+                filter: 'blur(28px) brightness(0.5) saturate(1.1)',
+                transform: 'scale(1.2)',
+                opacity: i === active ? 1 : 0,
+                transition: 'opacity 1.1s ease',
+              }}
+            />
+          ))}
 
-      {/* Scrim: opaque where the words are, clear across the picture */}
-      <div style={{
-        position: 'absolute', inset: 0, pointerEvents: 'none',
-        background: 'linear-gradient(to top, rgba(6,13,26,0.94) 0%, rgba(6,13,26,0.78) 26%, rgba(6,13,26,0.28) 58%, rgba(6,13,26,0.45) 100%)',
-      }}/>
+          {/* Mobile layer 2: the full image, never cropped, above the text block */}
+          <div style={{
+            position: 'absolute', left: 0, right: 0, pointerEvents: 'none',
+            top: 64,
+            bottom: textH + 3,
+            transition: 'bottom 0.3s ease',
+          }}>
+            {slides.map((sl, i) => sl.bg && (
+              <img
+                key={`fg-${sl.id}`}
+                src={sl.bg}
+                alt=""
+                draggable={false}
+                loading={i === 0 ? 'eager' : 'lazy'}
+                decoding="async"
+                fetchPriority={i === 0 ? 'high' : 'auto'}
+                style={{
+                  position: 'absolute', inset: 0, width: '100%', height: '100%',
+                  objectFit: 'contain', objectPosition: 'center',
+                  opacity: i === active ? 1 : 0,
+                  transition: 'opacity 1.1s ease',
+                  userSelect: 'none',
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Mobile scrim: only behind the text */}
+          <div style={{
+            position: 'absolute', left: 0, right: 0, bottom: 0, height: textH + 40, pointerEvents: 'none',
+            background: 'linear-gradient(to top, rgba(6,13,26,0.97) 0%, rgba(6,13,26,0.9) 70%, transparent 100%)',
+          }}/>
+        </>
+      ) : (
+        <>
+          {/* Desktop: the former look. Full-width cover photographs, crossfading */}
+          {slides.map((sl, i) => (
+            <div
+              key={sl.id}
+              style={{
+                position: 'absolute', inset: 0,
+                backgroundImage: sl.bg ? `url('${sl.bg}')` : undefined,
+                backgroundSize: 'cover', backgroundPosition: 'center',
+                opacity: i === active ? 1 : 0,
+                transition: 'opacity 1.1s ease',
+                transform: i === active ? 'scale(1.03)' : 'scale(1)',
+                pointerEvents: 'none',
+              }}
+            />
+          ))}
+
+          {/* Desktop scrim: opaque where the words are, clear across the picture */}
+          <div style={{
+            position: 'absolute', inset: 0, pointerEvents: 'none',
+            background: 'linear-gradient(to top, rgba(6,13,26,0.94) 0%, rgba(6,13,26,0.78) 26%, rgba(6,13,26,0.28) 58%, rgba(6,13,26,0.45) 100%)',
+          }}/>
+        </>
+      )}
 
       <div style={{
         position: 'absolute', left: 0, top: 0, bottom: 0, width: 4,
@@ -648,40 +755,46 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
 
       {/* Words, bottom-anchored */}
       <div
+        ref={textRef}
         key={animKey}
         style={{
           position: 'relative', zIndex: 2, ...PAD(isMob),
-          paddingBottom: isMob ? 42 : 68, paddingTop: 120,
+          paddingBottom: isMob ? 28 : 68,
+          paddingTop: isMob ? 16 : 120,
           animation: 'slide-up 0.7s ease both',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-          <div style={{ width: 22, height: 22, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)', flexShrink: 0 }}>
-            <LutherRose size={22}/>
-          </div>
-          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--gold)' }}>
-            {s.tag}
-          </span>
-        </div>
+        {showWords && (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+              <div style={{ width: 22, height: 22, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid var(--gold)', flexShrink: 0 }}>
+                <LutherRose size={22}/>
+              </div>
+              <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--gold)' }}>
+                {s.tag}
+              </span>
+            </div>
 
-        <h1 className="font-display" style={{
-          fontSize: isMob ? 'clamp(2.7rem,13vw,3.8rem)' : 'clamp(3.6rem,7.5vw,6.6rem)',
-          fontWeight: 800, lineHeight: 0.95, letterSpacing: '-0.04em',
-          color: '#fff', marginBottom: 20, maxWidth: '15ch',
-          textShadow: '0 2px 24px rgba(0,0,0,0.35)',
-        }}>
-          {s.titleLines.map((line, i) => <span key={i} style={{ display: 'block' }}>{line}</span>)}
-        </h1>
+            <h1 className="font-display" style={{
+              fontSize: isMob ? 'clamp(2.2rem,10vw,3.2rem)' : 'clamp(3.6rem,7.5vw,6.6rem)',
+              fontWeight: 800, lineHeight: 0.95, letterSpacing: '-0.04em',
+              color: '#fff', marginBottom: isMob ? 14 : 20, maxWidth: '15ch',
+              textShadow: '0 2px 24px rgba(0,0,0,0.35)',
+            }}>
+              {s.titleLines.map((line, i) => <span key={i} style={{ display: 'block' }}>{line}</span>)}
+            </h1>
 
-        <p style={{
-          fontSize: isMob ? 14.5 : 17, lineHeight: 1.75, color: 'rgba(255,255,255,0.78)',
-          maxWidth: '44ch', marginBottom: 26,
-        }}>{s.sub}</p>
+            <p style={{
+              fontSize: isMob ? 14 : 17, lineHeight: 1.7, color: 'rgba(255,255,255,0.78)',
+              maxWidth: '44ch', marginBottom: isMob ? 18 : 26,
+            }}>{s.sub}</p>
+          </>
+        )}
 
         {/* Countdown */}
         {s.isEaster && s.countdown && (
           <div style={{
-            display: 'flex', marginBottom: 26, maxWidth: 400,
+            display: 'flex', marginBottom: isMob ? 18 : 26, maxWidth: 400,
             borderTop: '1px solid rgba(255,255,255,0.2)',
             borderBottom: '1px solid rgba(255,255,255,0.2)',
           }}>
@@ -705,7 +818,7 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
         )}
 
         {s.isDigital && (
-          <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 16, marginBottom: isMob ? 16 : 24, flexWrap: 'wrap' }}>
             {[
               { icon: <YTIcon size={13}/>, label: '@KKKTDMPYOMBO', color: '#FF0000' },
               { icon: <IGIcon size={13}/>, label: '@kkktyombo',     color: '#E1306C' },
@@ -761,6 +874,8 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
     </section>
   );
 }
+
+
 
 // ── Gallery mosaic ────────────────────────────────────────────────────────────
 /**

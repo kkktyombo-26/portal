@@ -54,6 +54,7 @@ import CampaignsTab from '../../../components/pledges/CampaignsTab';
 import PledgesTab   from '../../../components/pledges/PledgesTab';
 import PaymentsTab  from '../../../components/pledges/PaymentsTab';
 import ReportTab    from '../../../components/pledges/ReportTab';
+import CampaignRoster from '../../../components/pledges/CampaignRoster';
 import { useTranslation } from '../../../lib/i18n';
 
 // ── Module keys (config/permissions.js MODULES) ───────────────────────────────
@@ -177,8 +178,11 @@ function NoAccess({ grantLabel, t }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function PledgesPage() {
   const { user, lang, access, grant, loading: authLoading } = useAuth();
+  const [pledgesView, setPledgesView] = useState('roster');
 
   const { t } = useTranslation(lang);
+
+  
 
   /**
    * ⚠ WHY t GOES THROUGH A REF — THIS PAGE USED TO FLICKER FOREVER
@@ -468,12 +472,13 @@ export default function PledgesPage() {
   }));
 
   // Navigate to Pledges tab with a campaign pre-selected (from Campaigns row button)
-  const drillToPledges = (campaign) => {
-    if (!canSee('pledges')) return;
-    setSelectedCampaign(campaign);
-    if (!perms.isSelfOnly) setSelectedMember(null);
-    setActiveTab('pledges');
-  };
+const drillToPledges = (campaign) => {
+  if (!canSee('pledges')) return;
+  setSelectedCampaign(campaign);
+  if (!perms.isSelfOnly) setSelectedMember(null);
+  setPledgesView('roster');
+  setActiveTab('pledges');
+};
 
   // Navigate to Payments tab with a pledge pre-selected (from Pledges row button)
   const drillToPayments = (pledge) => {
@@ -620,22 +625,47 @@ export default function PledgesPage() {
               />
             )}
 
-            {activeTab === 'pledges' && canSee('pledges') && (
-              <PledgesTab
-                campaigns={visibleCampaigns}
-                pledgeTypes={pledgeTypes}
-                perms={perms}
-                initialCampaign={selectedCampaign}
-                selectedMember={selectedMember}
-                onSelectMember={setSelectedMember}
-                onDrillPayments={drillToPayments}
-                addToast={addToast}
-                fmtMoney={fmtMoney}
-                fmtDate={fmtDate}
-                pctBar={pctBar}
-                lang={lang}
-              />
-            )}
+          {activeTab === 'pledges' && canSee('pledges') && (
+  <>
+    {perms.canManage && (
+      <div className="tabs-pill" style={{ marginBottom: '1rem' }}>
+        <button type="button" onClick={() => setPledgesView('roster')}
+          className={`tab-pill ${pledgesView === 'roster' ? 'active' : ''}`}>
+          {lang === 'sw' ? 'Kwa kampeni' : 'By campaign'}
+        </button>
+        <button type="button" onClick={() => setPledgesView('member')}
+          className={`tab-pill ${pledgesView === 'member' ? 'active' : ''}`}>
+          {lang === 'sw' ? 'Kwa msharika' : 'By member'}
+        </button>
+      </div>
+    )}
+
+    {perms.canManage && pledgesView === 'roster' ? (
+      <CampaignRoster
+        campaigns={visibleCampaigns}
+        initialCampaignId={selectedCampaign?.id}
+        fmtMoney={fmtMoney}
+        lang={lang}
+        onOpenMember={(m) => { setSelectedMember(m); setPledgesView('member'); }}
+      />
+    ) : (
+      <PledgesTab
+        campaigns={visibleCampaigns}
+        pledgeTypes={pledgeTypes}
+        perms={perms}
+        initialCampaign={selectedCampaign}
+        selectedMember={selectedMember}
+        onSelectMember={setSelectedMember}
+        onDrillPayments={drillToPayments}
+        addToast={addToast}
+        fmtMoney={fmtMoney}
+        fmtDate={fmtDate}
+        pctBar={pctBar}
+        lang={lang}
+      />
+    )}
+  </>
+)}
 
             {activeTab === 'payments' && canSee('payments') && (
               <PaymentsTab
@@ -764,3 +794,5 @@ export default function PledgesPage() {
  * each on its merits; they become correct rather than merely harmless.
  * ─────────────────────────────────────────────────────────────────────────────
  */
+
+
