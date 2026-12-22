@@ -14,6 +14,8 @@
  *        — queries all stored formats of the phone simultaneously
  *        — body may also carry `ahadi_number`, which is what lets the two
  *          failures be told apart. Nothing is sent in any of them:
+ *            ALREADY_VERIFIED      409  verified before; sign in with the
+ *                                        password, unless purpose='reset'
  *            PHONE_MISMATCH        409  ahadi on file, phone does not match
  *            NOT_IN_REGISTER       404  ahadi not on file at all
  *            PHONE_NOT_IN_REGISTER 404  no ahadi given; both still possible
@@ -374,6 +376,65 @@ exports.requestPhoneOTP = async (req, res, next) => {
       ? normalisePhone(existingUser.phone)
       : phone;
 
+    /* ── 1c. ONE VERIFICATION PER MEMBER (BSS-KKKT-2026-068) ──────────────────
+     *
+     * Phone verification is a FIRST-TIME step, not a way to sign in. A member
+     * who has already verified signs in with their phone number and the
+     * password they were sent. Two reasons, and the second is the worse one:
+     *
+     *   1. EVERY REQUEST COSTS AN SMS. NextSMS bills per message and per
+     *      segment, and this message is long — a greeting, the code, the
+     *      password and the URL, comfortably more than one segment. A parish
+     *      of several hundred signing in by SMS every time is a bill for
+     *      nothing, since the password already works.
+     *
+     *   2. EVERY REQUEST RESETS THE PASSWORD. Further down, this handler
+     *      generates a new password and writes it over the member's existing
+     *      one before composing the SMS. So a member who asked for a code —
+     *      to sign in the ordinary way, perhaps having mislaid the first SMS —
+     *      silently invalidated the password they had saved. Anyone who did
+     *      this twice had two dead passwords and a third in a message they had
+     *      not read yet. That is the behaviour /dashboard/uthibitisho warns
+     *      about in its own comment, and this gate is what finally stops it:
+     *      past here, the password is only ever rewritten on a deliberate
+     *      reset.
+     *
+     * "Already verified" is asked of phone_login_otps.verified_at — the
+     * verification register itself — and NOT of users.is_verified, which means
+     * "an admin approved this registration" and must never be conflated with
+     * this. The warning at the head of this file says so, and it still holds.
+     *
+     * ⚠ A FORGOTTEN PASSWORD MUST STILL GET THROUGH. That is the one case
+     *   where a second code is right, so the gate is skipped when the caller
+     *   asks for a reset explicitly. It has to be explicit: if the frontend
+     *   could reach the reset path by accident, both problems above come
+     *   straight back, and silently.
+     */
+    const wantsReset = req.body.purpose === 'reset' || req.body.reset === true;
+
+    if (existingUser && !wantsReset) {
+      const [verifiedRows] = await db.execute(
+        `SELECT 1
+           FROM phone_login_otps
+          WHERE phone IN (${placeholders})
+            AND verified_at IS NOT NULL
+          LIMIT 1`,
+        variants
+      );
+
+      if (verifiedRows.length) {
+        console.log(`[PhoneOTP] Already verified, no SMS sent: ${canonicalPhone}`);
+        return res.status(409).json({
+          success: false,
+          code:    'ALREADY_VERIFIED',
+          message:
+            'Akaunti yako tayari imethibitishwa. Ingia kwa nambari yako ya simu ' +
+            'na nenosiri ulilotumiwa kwa SMS. / Your account is already verified. ' +
+            'Sign in with your phone number and the password you were sent by SMS.',
+        });
+      }
+    }
+
     // ── 2. Rate-limit: max 3 OTP requests per phone per 10 minutes ──────────
     const [[{ recentCount }]] = await db.execute(
       `SELECT COUNT(*) AS recentCount
@@ -419,10 +480,16 @@ exports.requestPhoneOTP = async (req, res, next) => {
     //   unreachable branch that still reads like policy is how a later reader
     //   concludes unknown numbers are served. Removed rather than left.
     //
-    // ⚠ This still resets the member's password on every request, which is
-    //   what /dashboard/uthibitisho warns about in its own comment. Unchanged
-    //   deliberately: it is the login-by-SMS behaviour the parish has, and
-    //   altering it is not what was asked for.
+    // ⚠ This rewrites the member's password, and that is now CORRECT rather
+    //   than a bug, because of the gate at 1c: a member who has verified
+    //   before cannot reach this line at all unless they explicitly asked for
+    //   a reset. So the only requests that get here are a first verification —
+    //   where there is no saved password to lose — and a deliberate "I forgot
+    //   my password", where replacing it is the entire point.
+    //
+    //   Before that gate existed this ran on EVERY request, which is what
+    //   /dashboard/uthibitisho warns about: a member asking for a second code
+    //   destroyed the password they already had.
     const plainPassword  = generatePassword();
     const hashedPassword = await bcrypt.hash(plainPassword, 12);
 

@@ -86,6 +86,23 @@ import { TEHAMA_SUPPORT, telHref } from '../../lib/parishContacts';
  * the member can clear themselves by filling it in.
  */
 const REFUSALS = {
+  /* ── Already verified (BSS-KKKT-2026-068) ───────────────────────────────
+   * Verification happens ONCE. After that this screen is the wrong door:
+   * the member signs in with their phone number and the password they were
+   * sent. Sending another code would cost the parish an SMS and — worse —
+   * overwrite the password they are holding, because the request handler
+   * generates a new one every time it sends.
+   *
+   * So this is not an error. It is a redirection, and it says what to do
+   * next and offers the one thing that genuinely does need a new code. */
+  ALREADY_VERIFIED: {
+    tone:  'info',
+    title: 'Akaunti yako tayari imethibitishwa',
+    body:  'Hauhitaji nambari ya uthibitisho tena. Ingia kwa nambari yako ya '
+         + 'simu na nenosiri ulilotumiwa kwa SMS kutoka KANISASMS.',
+    signIn: true,
+    forgot: true,
+  },
   NOT_IN_REGISTER: {
     title: 'Hujasajiliwa kwenye daftari la usharika',
     body:  'Namba ya ahadi uliyoweka haipo kwenye daftari letu. Tafadhali fika '
@@ -179,6 +196,20 @@ const PO_CSS = `
     border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
     border-left: 3px solid var(--danger);
   }
+  /* An "already verified" is a redirection, not a failure — it must not be
+     dressed in the danger colour. */
+  .po-refusal-info {
+    background: var(--gold-subtle, var(--surface-page));
+    border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+    border-left-color: var(--gold);
+  }
+  .po-refusal-info .po-refusal-title { color: var(--navy); }
+  .po-signin {
+    font-size: 0.875rem; font-weight: 800; color: var(--navy);
+    text-decoration: underline; text-underline-offset: 2px;
+  }
+  .po-signin:hover { color: var(--gold-dark); }
+
   .po-refusal-title { margin: 0 0 6px; font-size: 0.875rem; font-weight: 700; color: var(--danger); line-height: 1.35; }
   .po-refusal-body  { margin: 0; font-size: 0.8125rem; line-height: 1.6; color: var(--text-secondary); }
   .po-refusal-calls { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--danger) 20%, transparent); }
@@ -356,11 +387,35 @@ function Heading({ title, children }) {
  * phone, and asking them to walk to the office is a worse answer than letting
  * them tap a number.
  */
-function RefusalBlock({ refusal }) {
+function RefusalBlock({ refusal, onForgot, forgotBusy }) {
   return (
-    <div className="po-refusal" role="alert">
+    <div className={`po-refusal${refusal.tone === 'info' ? ' po-refusal-info' : ''}`} role="alert">
       <p className="po-refusal-title">{refusal.title}</p>
       <p className="po-refusal-body">{refusal.body}</p>
+
+      {/* The ordinary way in, for someone who is simply at the wrong door. */}
+      {refusal.signIn && (
+        <div className="po-refusal-calls">
+          <a href="/auth/login" className="po-signin">Nenda kuingia →</a>
+        </div>
+      )}
+
+      {/* ⚠ The ONLY route past the server's gate, and deliberately a separate,
+          deliberate press. It asks for a new password by SMS, which replaces
+          the one the member already has — so it must never be something they
+          can trigger by retrying. */}
+      {refusal.forgot && (
+        <div className="po-refusal-calls">
+          <p className="po-refusal-calls-label">Umesahau nenosiri?</p>
+          <button type="button" className="po-link" onClick={onForgot} disabled={forgotBusy}>
+            {forgotBusy ? 'Inatuma…' : 'Nitumie nenosiri jipya kwa SMS'}
+          </button>
+          <p className="po-refusal-body" style={{ marginTop: 6 }}>
+            Nenosiri lako la sasa litabadilishwa.
+          </p>
+        </div>
+      )}
+
       {refusal.callTehama && (
         <div className="po-refusal-calls">
           <p className="po-refusal-calls-label">Piga simu Tehama</p>
@@ -419,6 +474,7 @@ export default function PhoneLogin() {
   // A refusal is held apart from `error`: `error` is "fix what you typed",
   // this is "nothing here will work until somebody is spoken to".
   const [refusal,   setRefusal]   = useState(null);
+  const [forgotBusy, setForgotBusy] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
   const ahadiRef = useRef(null);
@@ -454,12 +510,40 @@ export default function PhoneLogin() {
    *   somebody who simply left an optional box alone. Absent and blank mean
    *   different things here, so blank is not sent.
    */
-  async function requestOTP(phoneNumber) {
+  async function requestOTP(phoneNumber, { reset = false } = {}) {
     const trimmed = ahadi.trim();
     return authApi.requestPhoneOTP({
       phone: phoneNumber,
       ...(trimmed ? { ahadi_number: trimmed } : {}),
+      // ⚠ Only ever set from the explicit "send me a new password" press.
+      //   The server skips its already-verified gate on this, so sending it
+      //   by default would put the parish straight back to an SMS and a fresh
+      //   password on every sign-in.
+      ...(reset ? { purpose: 'reset' } : {}),
     });
+  }
+
+  /**
+   * "I have forgotten my password."
+   *
+   * The one request allowed past the server's gate, and the only place `reset`
+   * is set. It replaces the member's password with a new one sent by SMS, so
+   * it is a button of its own rather than anything a retry can reach.
+   */
+  async function handleForgot() {
+    if (forgotBusy || loading) return;
+    setForgotBusy(true);
+    setError('');
+    try {
+      await requestOTP(phone.trim(), { reset: true });
+      setRefusal(null);
+      setStep('otp');
+      setCountdown(RESEND_COOLDOWN);
+    } catch (err) {
+      handleFailure(err);
+    } finally {
+      setForgotBusy(false);
+    }
   }
 
   async function verifyOTP(phoneNumber, otpCode) {
@@ -552,6 +636,10 @@ export default function PhoneLogin() {
     setRefusal(null);
     setLoading(true);
     try {
+      // ⚠ No reset flag. "Tuma tena" resends the code for a verification that
+      //   is already in flight; it is not a password reset, and passing the
+      //   flag here would make every impatient second press rewrite the
+      //   member's password.
       await requestOTP(phone.trim());
       setCountdown(RESEND_COOLDOWN);
     } catch (err) {
@@ -638,7 +726,7 @@ export default function PhoneLogin() {
             ni lipi kama kuingia kutashindikana.
           </p>
 
-          {refusal && <RefusalBlock refusal={refusal} />}
+          {refusal && <RefusalBlock refusal={refusal} onForgot={handleForgot} forgotBusy={forgotBusy} />}
           {error && <div className="po-error" role="alert">{error}</div>}
 
           <button
@@ -674,7 +762,7 @@ export default function PhoneLogin() {
           disabled={loading}
         />
 
-        {refusal && <RefusalBlock refusal={refusal} />}
+        {refusal && <RefusalBlock refusal={refusal} onForgot={handleForgot} forgotBusy={forgotBusy} />}
         {error && <div className="po-error" role="alert">{error}</div>}
 
         <button

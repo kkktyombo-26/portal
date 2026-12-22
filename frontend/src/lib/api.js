@@ -131,6 +131,13 @@ export const authApi = {
    *   simplest correct handling is to render err.response.data.message. Branch
    *   on `code` only when the screen wants to do something different per case:
    *
+   *     ALREADY_VERIFIED       409  this phone has verified before, so no
+   *                                 code is sent and the password is NOT
+   *                                 rewritten. Send them to /auth/login with
+   *                                 the password they were SMSed. Pass
+   *                                 { purpose: 'reset' } to get past this, and
+   *                                 ONLY from a deliberate "I forgot my
+   *                                 password" press — see below.
    *     PHONE_NOT_IN_REGISTER  404  no ahadi number was given and the phone
    *                                 is unknown, so both faults below are still
    *                                 possible. Ask for the pledge number rather
@@ -148,12 +155,24 @@ export const authApi = {
    *     RATE_LIMITED           429  3 requests for this phone in 10 minutes.
    *     SMS_FAILED             502  the gateway refused; retrying is sensible.
    *
-   * ⚠ No screen in this repo calls this yet — grep requestPhoneOTP and this
-   *   file is the only hit. The screen that will is /auth/register, which the
-   *   login page links to. Whoever builds it should handle the four codes
-   *   above; they are listed here so that is not guesswork. The bilingual
-   *   copy is already in lib/i18n.js as otp_help_*, otp_not_in_register_* and
-   *   otp_account_pending_*, so the screen needs no new strings.
+   * ⚠ VERIFICATION HAPPENS ONCE (BSS-KKKT-2026-068). This endpoint is a
+   *   first-time step, not a way to sign in, and a verified member is refused
+   *   with ALREADY_VERIFIED. Two reasons:
+   *
+   *     • each send is a long, multi-segment SMS the parish pays for, when
+   *       the member's password already works;
+   *     • each send REWRITES that password. Before the refusal existed, a
+   *       member asking for a second code destroyed the one they had saved.
+   *
+   *   `purpose: 'reset'` skips the refusal and is the forgotten-password
+   *   path. ⚠ Send it ONLY from an explicit press, never from a retry or a
+   *   resend: it replaces the member's password with a new one by SMS, so a
+   *   default-on flag puts both faults above straight back.
+   *
+   *   /app/pata-akaunti is the screen that calls this, and /app/auth/login
+   *   carries the note telling members their password came by SMS from
+   *   KANISASMS. The bilingual copy is in lib/i18n.js as otp_help_*,
+   *   otp_not_in_register_* and otp_account_pending_*.
    *
    * ⚠ TELLING "WRONG NUMBER ON FILE" APART FROM "NOT A MEMBER" NEEDS A SECOND
    *   IDENTIFIER, AND THIS ENDPOINT HAS NONE.

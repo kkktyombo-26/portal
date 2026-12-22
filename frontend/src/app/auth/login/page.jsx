@@ -170,6 +170,9 @@ const LG_CSS = `
   }
   .lg-eye:hover { color: var(--navy); }
 
+  .lg-hint { margin: 7px 0 0; font-size: 0.75rem; line-height: 1.55; color: var(--text-tertiary); }
+  .lg-sender { font-weight: 800; letter-spacing: 0.04em; color: var(--navy); }
+
   .lg-error {
     padding: 10px 14px; border-radius: 8px; font-size: 0.8125rem; line-height: 1.5;
     color: var(--danger); background: var(--danger-bg);
@@ -389,12 +392,17 @@ export default function LoginPage() {
               <label className="lg-label" htmlFor="login-password">
                 {sw ? 'Nenosiri' : 'Password'}
               </label>
+              {/* ⚠ This sends them to /pata-akaunti, where a member who has
+                  already verified is now told to come back here and use their
+                  password — with a separate, deliberate button for a genuine
+                  reset. Before that, this link quietly issued a new code AND
+                  a new password to anyone who pressed it out of curiosity. */}
               <button
                 type="button"
                 onClick={() => router.push('/pata-akaunti')}
                 className="lg-text-btn"
               >
-                {sw ? 'Umesahau?' : 'Forgot?'}
+                {sw ? 'Umesahau nenosiri?' : 'Forgot password?'}
               </button>
             </div>
             <div style={{ position: 'relative' }}>
@@ -411,6 +419,27 @@ export default function LoginPage() {
               />
               <EyeToggle show={showPass} onToggle={() => setShowPass(p => !p)} sw={sw} />
             </div>
+
+            {/* ── Where the password came from (BSS-KKKT-2026-068) ───────────
+                Members do not choose this password: it is generated and sent
+                by SMS alongside their verification code, from the sender ID
+                KANISASMS. Nothing on this screen said so, so somebody who had
+                verified once and come back a week later had no idea what to
+                type here, and the only thing on the page that looked like
+                help — "Umesahau?" — sends them to request another code, which
+                costs an SMS and replaces the password they are hunting for.
+
+                Naming the sender is the useful part: it is what they scroll
+                for in a phone full of messages. */}
+            <p className="lg-hint">
+              {sw
+                ? 'Nenosiri lako lilitumwa kwa SMS kutoka '
+                : 'Your password was sent to you by SMS from '}
+              <strong className="lg-sender">KANISASMS</strong>
+              {sw
+                ? '. Litafute kwenye ujumbe wako.'
+                : '. Look for it in your messages.'}
+            </p>
           </div>
 
           <button
@@ -434,56 +463,7 @@ export default function LoginPage() {
           </Link>
         </p>
 
-        <details style={{ marginTop: 22 }}>
-          <summary
-            className="font-mono"
-            style={{
-              fontSize: 10, fontWeight: 700, color: 'var(--text-tertiary)',
-              textTransform: 'uppercase', letterSpacing: '0.14em',
-              cursor: 'pointer', userSelect: 'none', listStyle: 'none', textAlign: 'center',
-            }}
-          >
-            {sw ? '▾ Akaunti za Majaribio' : '▾ Demo Accounts'}
-          </summary>
-          <div style={{
-            marginTop: 12, padding: '12px 10px',
-            background: 'var(--surface-page)', borderRadius: 8, border: '1px solid var(--border-default)',
-          }}>
-            <div className="font-mono" style={{ display: 'grid', gap: 2 }}>
-              {[
-                ['711000001', 'pastor123', 'Mchungaji'],
-                ['722000002', 'elder123',  'Mzee'],
-                ['711000003', 'choir123',  'Kwaya'],
-                ['733000004', 'member123', 'Mwanakamati'],
-              ].map(([digits, pass, role]) => (
-                <button
-                  key={digits}
-                  type="button"
-                  className="lg-demo-row"
-                  onClick={() => {
-                    // These are phone numbers, so switch the selector too —
-                    // filling the box while Pledge is ticked would submit a
-                    // 9-digit phone number as a pledge number and fail.
-                    setIdMode('phone');
-                    setInputVal(formatLocal(digits));
-                    setPassword(pass);
-                    setError(null);
-                  }}
-                >
-                  <span style={{ color: 'var(--navy)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <span aria-hidden="true">🇹🇿</span>
-                    <span>+255 {formatLocal(digits)}</span>
-                  </span>
-                  <span>{pass}</span>
-                  <span className="lg-demo-role">{role}</span>
-                </button>
-              ))}
-            </div>
-            <p style={{ margin: '8px 0 0', fontSize: 10, color: 'var(--text-tertiary)', textAlign: 'center' }}>
-              {sw ? 'Bonyeza mstari ili ujaze fomu otomatiki' : 'Click a row to auto-fill'}
-            </p>
-          </div>
-        </details>
+     
       </div>
     </div>
   );
