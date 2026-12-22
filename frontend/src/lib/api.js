@@ -99,7 +99,7 @@ api.interceptors.response.use(
  * or just look at this constant in the file on disk.
  */
 export const API_REVISION = {
-  ref: 'BSS-KKKT-2026-053',
+  ref: 'BSS-KKKT-2026-067',
   includes: [
     'BSS-KKKT-2026-030  pledgeApi moved in from lib/pledgeApi.js',
     'BSS-KKKT-2026-041  pledgeApi.previewMemberSms / sendMemberSms (pledge SMS)',
@@ -107,6 +107,7 @@ export const API_REVISION = {
     'BSS-KKKT-2026-046  userApi.previewMemberSms / sendMemberSms (member SMS)',
     'BSS-KKKT-2026-050  authApi.getPending / approveUser / rejectUser',
     'BSS-KKKT-2026-053  own pledges need no sadaka grant (notes below)',
+    'BSS-KKKT-2026-067  requestPhoneOTP refuses a number not in the register',
   ],
 };
 
@@ -114,7 +115,88 @@ export const authApi = {
   login:           (data) => api.post('/auth/login', data),
   register:        (data) => api.post('/auth/register', data),
   me:              ()     => api.get('/auth/me'),
+  /**
+   * Ask for a login/verification code by SMS.  { phone }
+   *
+   * Body: { phone, ahadi_number? }
+   *
+   * ⚠ A CALLER WHO RESOLVES TO NOBODY GETS NO CODE (BSS-KKKT-2026-067). The
+   *   server sends no SMS at all in that case, instead of sending one and
+   *   leaving the person waiting on a code that can never let them in.
+   *
+   *   `ahadi_number` is optional but worth asking for: it is what lets the
+   *   server say WHICH fault it is rather than naming both. See the codes.
+   *
+   *   Every response here carries a bilingual `message` ready to show, so the
+   *   simplest correct handling is to render err.response.data.message. Branch
+   *   on `code` only when the screen wants to do something different per case:
+   *
+   *     PHONE_NOT_IN_REGISTER  404  no ahadi number was given and the phone
+   *                                 is unknown, so both faults below are still
+   *                                 possible. Ask for the pledge number rather
+   *                                 than retrying the same phone.
+   *     PHONE_MISMATCH         409  the ahadi number is on file but not
+   *                                 against this phone. ⚠ Show
+   *                                 otp_mismatch_* and nothing more — the
+   *                                 matched record may belong to a different
+   *                                 parishioner, so never word this as "we
+   *                                 have another number for you".
+   *     NOT_IN_REGISTER        404  the ahadi number is on file nowhere; they
+   *                                 must be added by the parish office first.
+   *     ACCOUNT_PENDING        403  in the register, awaiting a leader's
+   *                                 approval.
+   *     RATE_LIMITED           429  3 requests for this phone in 10 minutes.
+   *     SMS_FAILED             502  the gateway refused; retrying is sensible.
+   *
+   * ⚠ No screen in this repo calls this yet — grep requestPhoneOTP and this
+   *   file is the only hit. The screen that will is /auth/register, which the
+   *   login page links to. Whoever builds it should handle the four codes
+   *   above; they are listed here so that is not guesswork. The bilingual
+   *   copy is already in lib/i18n.js as otp_help_*, otp_not_in_register_* and
+   *   otp_account_pending_*, so the screen needs no new strings.
+   *
+   * ⚠ TELLING "WRONG NUMBER ON FILE" APART FROM "NOT A MEMBER" NEEDS A SECOND
+   *   IDENTIFIER, AND THIS ENDPOINT HAS NONE.
+   *
+   *   The parish asked for those two answers separately. They cannot be
+   *   separated from a phone number: an absent number is absent either way.
+   *   PHONE_NOT_IN_REGISTER therefore names both possibilities and sends the
+   *   person to the parish office, which is the one place that resolves it.
+   *
+   *   What would separate them: accept an optional `ahadi_number` alongside
+   *   `phone`. Every member has one, it is printed on their pledge card, and
+   *   users.ahadi_number is UNIQUE — it is the parish's own identifier for a
+   *   person, which no other field here is. Then:
+   *
+   *     ahadi found, phone matches   → send the OTP as now
+   *     ahadi found, phone different → "the office has another number for
+   *                                     you" — a member, wrong number
+   *     ahadi not found              → "you are not in the register yet" — and
+   *                                     this one can honestly say "register
+   *                                     first"
+   *
+   *   Roughly what it takes: one optional field on the /auth/register form,
+   *   one extra lookup and two new codes in requestPhoneOTP, and the matching
+   *   i18n keys. The route validator also lives in server.js rather than
+   *   routes/auth.js, so if it whitelists the body it needs the field adding
+   *   there too. Not built — it changes what the form asks of people, which is
+   *   the parish's call, not a tidy-up.
+   */
   requestPhoneOTP: (data) => api.post('/auth/phone-login/request', data),
+
+  /**
+   * Submit the code.  { phone, otp }
+   *
+   * Two shapes of success, both 200:
+   *   isRegistration: false  → { token, user }   normal login
+   *   isRegistration: true   → { verifiedToken } carry it to authApi.register
+   *
+   * Failure codes, all with a bilingual `message`:
+   *   OTP_INVALID        no unused, unexpired code for this phone
+   *   OTP_WRONG          the digits did not match
+   *   TOO_MANY_ATTEMPTS  five wrong tries; the code is now dead
+   *   ACCOUNT_INACTIVE   the account was deactivated after the code was sent
+   */
   verifyPhoneOTP:  (data) => api.post('/auth/phone-login/verify', data),
   adminCreate:     (data) => api.post('/auth/admin-create', data),
   adminBulkCreate: (data) => api.post('/auth/admin-bulk-create', data),

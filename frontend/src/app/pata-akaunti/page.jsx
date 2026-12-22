@@ -42,6 +42,73 @@ import { useRouter } from 'next/navigation';
 import { authApi }   from '../../lib/api';
 import { setAuth }   from '../../lib/auth';
 import { useAuth }   from '../../hooks/useAuth';
+import { TEHAMA_SUPPORT, telHref } from '../../lib/parishContacts';
+
+/* ─── Refusals, and why they are here (BSS-KKKT-2026-067) ─────────────────────
+ * This page used to post a phone number and nothing else, and the server used
+ * to send a code to ANY number — its own comment said a missing user "is NOT an
+ * error here — we still send the OTP". So a person not in the register got a
+ * code, typed it in, and the verify step had nowhere to send them. The parish
+ * has watched people do this.
+ *
+ * The server now refuses, and the refusal says which of two things went wrong:
+ *
+ *   NOT_IN_REGISTER        the pledge number is on file nowhere → not a member
+ *                          yet, register at the parish office.
+ *   PHONE_MISMATCH         the pledge number is on file, the phone is not the
+ *                          one recorded against it.
+ *   PHONE_NOT_IN_REGISTER  no pledge number was given, so the two cannot be
+ *                          told apart — ask for it and try again.
+ *
+ * ⚠ THE MISMATCH WORDING IS DELIBERATE AND MUST NOT BE "TIDIED".
+ *   It does NOT say "the parish has a different number for you". The parish
+ *   has seen members quote a pledge number belonging to SOMEBODY ELSE — off a
+ *   card they were handed, or misread. For those people that sentence is false
+ *   about their own record and true about a stranger's. The wording below
+ *   holds whichever has happened, and says nothing at all about the record
+ *   that matched: no name, no masked number, nothing that narrows down whose
+ *   it is.
+ *
+ * ⚠ The pledge number is OPTIONAL. Most members' phones are on file and they
+ *   never need it. It is asked for because it is the only thing that tells the
+ *   two failures apart — so it earns its place only when something goes wrong,
+ *   and it must not become a second hurdle in front of everyone else.
+ *
+ * ⚠ Copy is Swahili, as the rest of this page is. lib/i18n.js carries the same
+ *   strings as bilingual otp_* keys for the day this page learns to switch
+ *   language; see the note at the head of the file about that.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * What the member is told, per refusal.
+ *
+ * `needsAhadi` focuses the pledge-number box, because that refusal is the one
+ * the member can clear themselves by filling it in.
+ */
+const REFUSALS = {
+  NOT_IN_REGISTER: {
+    title: 'Hujasajiliwa kwenye daftari la usharika',
+    body:  'Namba ya ahadi uliyoweka haipo kwenye daftari letu. Tafadhali fika '
+         + 'ofisi ya usharika ili uandikishwe kwanza.',
+    callTehama: true,
+  },
+  PHONE_MISMATCH: {
+    title: 'Namba hizi mbili hazilingani',
+    body:  'Namba ya ahadi na nambari ya simu ulizoweka haziendani kwenye '
+         + 'kumbukumbu zetu. Labda nambari ya simu tuliyo nayo imepitwa na '
+         + 'wakati, au namba ya ahadi si yako. Piga simu Tehama hapa chini na '
+         + 'watakagua.',
+    callTehama: true,
+  },
+  PHONE_NOT_IN_REGISTER: {
+    title: 'Nambari hii ya simu haipo kwenye daftari',
+    body:  'Huenda hujasajiliwa bado, au nambari tuliyo nayo si hii. Weka namba '
+         + 'yako ya ahadi hapo juu kisha ujaribu tena, nasi tutakuambia ni lipi '
+         + 'kati ya hayo mawili.',
+    needsAhadi: true,
+    callTehama: true,
+  },
+};
 
 const OTP_TTL_MINUTES = 5;
 const RESEND_COOLDOWN  = 60;
@@ -104,6 +171,26 @@ const PO_CSS = `
     color: var(--text-tertiary); transition: color var(--dur-fast);
   }
   .po-back:hover { color: var(--navy); }
+
+  /* A refusal is not a validation error — see RefusalBlock. */
+  .po-refusal {
+    margin-bottom: 1.25rem; padding: 14px 16px; border-radius: 8px;
+    background: var(--danger-bg);
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+    border-left: 3px solid var(--danger);
+  }
+  .po-refusal-title { margin: 0 0 6px; font-size: 0.875rem; font-weight: 700; color: var(--danger); line-height: 1.35; }
+  .po-refusal-body  { margin: 0; font-size: 0.8125rem; line-height: 1.6; color: var(--text-secondary); }
+  .po-refusal-calls { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--danger) 20%, transparent); }
+  .po-refusal-calls-label { margin: 0 0 6px; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-tertiary); }
+  .po-call {
+    display: inline-block; margin-right: 10px; font-size: 0.875rem; font-weight: 700;
+    color: var(--navy); text-decoration: underline; text-underline-offset: 2px;
+  }
+  .po-call:hover { color: var(--gold-dark); }
+
+  /* The standing note, before anything has gone wrong. */
+  .po-note { margin: 0 0 1.25rem; font-size: 0.75rem; line-height: 1.6; color: var(--text-tertiary); }
 
   .po-page :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   .po-page .po-input:focus-visible, .po-page .po-otp:focus-visible { outline: none; }
@@ -260,6 +347,34 @@ function Heading({ title, children }) {
   );
 }
 
+/**
+ * A refusal, with Tehama's numbers under it.
+ *
+ * Louder than .po-error on purpose: this is not "you mistyped something", it
+ * is "nothing you do on this screen will work until somebody is spoken to".
+ * The numbers are tel: links — a person stuck at a login screen is holding a
+ * phone, and asking them to walk to the office is a worse answer than letting
+ * them tap a number.
+ */
+function RefusalBlock({ refusal }) {
+  return (
+    <div className="po-refusal" role="alert">
+      <p className="po-refusal-title">{refusal.title}</p>
+      <p className="po-refusal-body">{refusal.body}</p>
+      {refusal.callTehama && (
+        <div className="po-refusal-calls">
+          <p className="po-refusal-calls-label">Piga simu Tehama</p>
+          {TEHAMA_SUPPORT.map((c) => (
+            <a key={c.tel} href={telHref(c)} className="po-call font-mono">
+              {c.display}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Minimal inline spinner ─────────────────────────────────────────────────
 function Spinner() {
   return (
@@ -297,10 +412,16 @@ export default function PhoneLogin() {
 
   const [step,      setStep]      = useState('phone');
   const [phone,     setPhone]     = useState('');
+  const [ahadi,     setAhadi]     = useState('');
   const [otp,       setOtp]       = useState('');
   const [loading,   setLoading]   = useState(false);
   const [error,     setError]     = useState('');
+  // A refusal is held apart from `error`: `error` is "fix what you typed",
+  // this is "nothing here will work until somebody is spoken to".
+  const [refusal,   setRefusal]   = useState(null);
   const [countdown, setCountdown] = useState(0);
+
+  const ahadiRef = useRef(null);
 
   // ── Public-route guard ───────────────────────────────────────────────────
   // Wait for AuthProvider to finish validating the stored token before
@@ -326,25 +447,62 @@ export default function PhoneLogin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [otp]);
 
+  /**
+   * ⚠ ahadi_number is sent ONLY when it has been filled in.
+   *   Posting an empty string would reach the server as a pledge number that
+   *   matches nobody, which is NOT_IN_REGISTER — "you are not a member" — for
+   *   somebody who simply left an optional box alone. Absent and blank mean
+   *   different things here, so blank is not sent.
+   */
   async function requestOTP(phoneNumber) {
-    return authApi.requestPhoneOTP({ phone: phoneNumber });
+    const trimmed = ahadi.trim();
+    return authApi.requestPhoneOTP({
+      phone: phoneNumber,
+      ...(trimmed ? { ahadi_number: trimmed } : {}),
+    });
   }
 
   async function verifyOTP(phoneNumber, otpCode) {
     return authApi.verifyPhoneOTP({ phone: phoneNumber, otp: otpCode });
   }
 
+  /**
+   * Turn a failure into either a refusal block or an ordinary error line.
+   *
+   * ⚠ Branches on err.code, never on err.message. lib/api.js's interceptor
+   *   carries status, code and details onto the Error for exactly this reason
+   *   — its own note says screens were left string-matching the message,
+   *   "which breaks as soon as wording changes or the message is in Swahili".
+   *   The server's message is bilingual in one string ("sw / en"), so showing
+   *   it raw would print both languages at a Swahili-speaking member.
+   */
+  function handleFailure(err) {
+    const known = REFUSALS[err.code];
+    if (known) {
+      setRefusal(known);
+      setError('');
+      if (known.needsAhadi) {
+        // The one refusal the member can clear themselves.
+        setTimeout(() => ahadiRef.current?.focus(), 0);
+      }
+      return;
+    }
+    setRefusal(null);
+    setError(err.message);
+  }
+
   async function handleRequest(e) {
     e?.preventDefault();
     if (!phone.trim()) { setError('Tafadhali weka nambari ya simu.'); return; }
     setError('');
+    setRefusal(null);
     setLoading(true);
     try {
       await requestOTP(phone.trim());
       setStep('otp');
       setCountdown(RESEND_COOLDOWN);
     } catch (err) {
-      setError(err.message);
+      handleFailure(err);
     } finally {
       setLoading(false);
     }
@@ -391,12 +549,16 @@ export default function PhoneLogin() {
     if (countdown > 0 || loading) return;
     setOtp('');
     setError('');
+    setRefusal(null);
     setLoading(true);
     try {
       await requestOTP(phone.trim());
       setCountdown(RESEND_COOLDOWN);
     } catch (err) {
-      setError(err.message);
+      // ⚠ A resend can now be refused too — a member's record can change
+      //   between the first send and the second. Same handling, so the
+      //   Tehama numbers appear here as well instead of a bare error line.
+      handleFailure(err);
     } finally {
       setLoading(false);
     }
@@ -430,13 +592,53 @@ export default function PhoneLogin() {
               inputMode="tel"
               placeholder="0712 345 678"
               value={phone}
-              onChange={e => { setPhone(e.target.value); setError(''); }}
+              onChange={e => { setPhone(e.target.value); setError(''); setRefusal(null); }}
               autoFocus
               autoComplete="tel"
               required
             />
           </div>
 
+          {/* ── Namba ya ahadi — optional ─────────────────────────────────
+              Optional, and it stays optional. A member whose phone is on
+              file never needs it, and making it required would put a card
+              nobody carries in front of everyone who signs in. It is here
+              because it is the only thing that can tell "not in the register
+              at all" from "that is not the number we have" — so it pays for
+              itself exactly when something has gone wrong, and costs nothing
+              the rest of the time.
+
+              Digits only: config/ahadiNumber.js canonicalises on the server
+              and a letter would simply fail to match anything. */}
+          <div style={{ marginBottom: '1rem' }}>
+            <label className="po-label" htmlFor="ahadi-input">
+              Namba ya ahadi <span style={{ fontWeight: 600, textTransform: 'none', letterSpacing: 0 }}>(si lazima)</span>
+            </label>
+            <input
+              id="ahadi-input"
+              ref={ahadiRef}
+              className="po-input font-mono"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              placeholder="mf. 421"
+              value={ahadi}
+              onChange={e => {
+                setAhadi(e.target.value.replace(/[^0-9]/g, '').slice(0, 32));
+                setError('');
+                setRefusal(null);
+              }}
+              autoComplete="off"
+            />
+          </div>
+
+          <p className="po-note">
+            Unaweza kuingia tu kwa nambari ya simu ambayo usharika umeiandika
+            kwa jina lako. Ukiweka namba yako ya ahadi, tutakuambia haswa tatizo
+            ni lipi kama kuingia kutashindikana.
+          </p>
+
+          {refusal && <RefusalBlock refusal={refusal} />}
           {error && <div className="po-error" role="alert">{error}</div>}
 
           <button
@@ -472,6 +674,7 @@ export default function PhoneLogin() {
           disabled={loading}
         />
 
+        {refusal && <RefusalBlock refusal={refusal} />}
         {error && <div className="po-error" role="alert">{error}</div>}
 
         <button
@@ -508,7 +711,7 @@ export default function PhoneLogin() {
         <button
           type="button"
           className="po-back"
-          onClick={() => { setStep('phone'); setOtp(''); setError(''); }}
+          onClick={() => { setStep('phone'); setOtp(''); setError(''); setRefusal(null); }}
         >
           ← Badilisha nambari
         </button>

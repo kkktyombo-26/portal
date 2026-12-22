@@ -10,8 +10,14 @@
  * Flow:
  *   POST /api/auth/phone-login/request
  *     1. Normalise phone to 255XXXXXXXXX (NextSMS format)
- *     2. Check phone exists in users (is_active = 1)
- *        — queries all stored formats simultaneously
+ *     2. REQUIRE the caller to resolve to somebody in users, is_active = 1
+ *        — queries all stored formats of the phone simultaneously
+ *        — body may also carry `ahadi_number`, which is what lets the two
+ *          failures be told apart. Nothing is sent in any of them:
+ *            PHONE_MISMATCH        409  ahadi on file, phone does not match
+ *            NOT_IN_REGISTER       404  ahadi not on file at all
+ *            PHONE_NOT_IN_REGISTER 404  no ahadi given; both still possible
+ *          (BSS-KKKT-2026-067; see the block in requestPhoneOTP)
  *     3. Rate-limit: max 3 OTP requests per phone per 10 minutes
  *     4. Invalidate any previous unused OTPs
  *     5. Generate 6-digit OTP, bcrypt-hash and store it
@@ -25,6 +31,11 @@
  *     4. Mark OTP used, issue verifiedToken (registration) or JWT (login)
  *     5. If user exists and is active → login path (JWT)
  *        If no user found → registration path (verifiedToken only)
+ *        ⚠ That second case is no longer reachable through /request: an
+ *          unknown number never gets an OTP, so no OTP row exists to verify.
+ *          The branch is left in place because it is also reached by rows
+ *          created before BSS-KKKT-2026-067, and removing it would strand
+ *          anyone mid-flow at deploy time.
  *
  * ── BSS-KKKT-2026-017: what "verified" means here ──────────────────────────
  * A successful verify stamps phone_login_otps.verified_at, .user_id and
@@ -41,8 +52,12 @@
  *   • OTP stored as bcrypt hash — never plain text
  *   • 5-minute OTP expiry
  *   • Max 5 wrong attempts before OTP invalidated
- *   • Max 3 OTP requests per phone per 10 minutes
- *   • IP-level rate limiting at the route layer (express-rate-limit)
+ *   • Max 3 OTP requests per phone per 10 minutes (counted in SQL, below)
+ *   ⚠ This list used to claim "IP-level rate limiting at the route layer
+ *     (express-rate-limit)". There is no express-rate-limit in this repo —
+ *     grep it. The per-phone count below is the only throttle there has ever
+ *     been. Corrected rather than left, because a security note that promises
+ *     a control nobody implemented is worse than no note.
  *   • Password stored as bcrypt hash — plain text only appears in SMS
  *   • verifiedToken is a 32-byte random hex, expires in 15 minutes
  *
@@ -70,6 +85,11 @@ const { sendSMS } = require('../services/smsService');
 // file mints its own token, so it has to load them too or a member who signs
 // in by phone silently loses every role but their primary.
 const { listExtraRoles } = require('../services/userRoles');
+// The register's own spelling of a pledge number. Not re-implemented here:
+// clearanceController, userController and pledgeImportController all compare
+// against config/ahadiNumber.canonical(), and a second copy of those rules is
+// how '0421' stops matching '421'.
+const ahadi = require('../config/ahadiNumber');
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const OTP_LENGTH            = 6;
@@ -206,8 +226,8 @@ exports.requestPhoneOTP = async (req, res, next) => {
     const variants = phoneVariants(phone);
 
     // ── 1. Look up user — match against all stored formats ───────────────────
-    // A missing user is NOT an error here — the phone may belong to a new
-    // registrant. We still send the OTP; the verify step decides the path.
+    // A missing user IS an error now — see the block below the lookup. The
+    // number has to be in the register before anything is sent to it.
     const placeholders = variants.map(() => '?').join(', ');
 
     const [rows] = await db.execute(
@@ -219,6 +239,122 @@ exports.requestPhoneOTP = async (req, res, next) => {
     );
 
     const existingUser = rows[0] ?? null;
+
+    /**
+     * ── The caller must resolve to somebody in the register ────────────────
+     * Ref: BSS-KKKT-2026-067
+     *
+     * ⚠ WHAT THIS REPLACES. The comment above the lookup used to read:
+     *
+     *     "A missing user is NOT an error here — the phone may belong to a new
+     *      registrant. We still send the OTP; the verify step decides the path."
+     *
+     *   So an unknown number was sent a code and the person then waited on
+     *   something that could never let them in. Both faults the parish hit on
+     *   the first Sunday of OTP sign-ups looked identical from the outside:
+     *   the office had a different number recorded for them, or they were not
+     *   in the register at all. Either way: type a number, get a code, nothing
+     *   happens.
+     *
+     * ⚠ THE AHADI NUMBER IS WHAT TELLS THOSE TWO APART.
+     *
+     *   From a phone number alone they cannot be separated — an absent number
+     *   is absent whether the caller is a stranger or a member whose number was
+     *   mistyped. users.ahadi_number is the parish's own identifier for a
+     *   person and is UNIQUE, so asking for it alongside the phone turns one
+     *   unanswerable question into two answerable ones:
+     *
+     *     ahadi found, phone matches    → send the code, as before
+     *     ahadi found, phone different  → PHONE_MISMATCH. The two do not go
+     *                                     together — see the note there for
+     *                                     why it says no more than that.
+     *     ahadi not found               → NOT_IN_REGISTER. Not in the system;
+     *                                     the office has to add them.
+     *     no ahadi given                → PHONE_NOT_IN_REGISTER, which names
+     *                                     both possibilities, because without
+     *                                     the ahadi number that is all that is
+     *                                     honestly known.
+     *
+
+     * ⚠ Answering plainly rather than staying vague is the parish's own
+     *   decision, taken knowing it tells an unauthenticated caller whether a
+     *   number is on file. Chosen, not overlooked.
+     *
+     *   Consequence, also accepted: signing yourself up with a number the
+     *   parish has never seen is no longer possible. New people are added by
+     *   the office. The email path (POST /auth/verify-email-otp) still mints a
+     *   verifiedToken that register() accepts.
+     */
+    if (!existingUser) {
+      const canonicalAhadi = ahadi.canonical(req.body.ahadi_number);
+
+      if (canonicalAhadi) {
+        const [ahadiRows] = await db.execute(
+          `SELECT id FROM users WHERE ahadi_number = ? LIMIT 1`,
+          [canonicalAhadi]
+        );
+
+        if (ahadiRows.length > 0) {
+          /**
+           * ⚠ DO NOT SAY "we have a different number recorded for YOU".
+           *
+           *   That asserts the found record is the caller's, which this
+           *   endpoint does not know and which is sometimes false: the parish
+           *   has already seen members quote an ahadi number that turned out
+           *   to belong to a different parishioner — misread off a card, or
+           *   written down wrongly by whoever passed it on. Telling that
+           *   person "we have another number for you" is a statement about
+           *   somebody else's record, delivered as a fact about their own.
+           *
+           *   So the answer says only that the two do not go together, which
+           *   is true in both cases — their phone is stale on file, or the
+           *   ahadi number is not theirs — and lets Tehama establish which.
+           *
+           * ⚠ AND IT CARRIES NOTHING ABOUT THE RECORD THAT MATCHED. No name,
+           *   no masked number, no "ends in 806", no count. Anyone can read an
+           *   ahadi number off a pledge card left on a bench; none of them may
+           *   learn anything about whose it is from this reply.
+           */
+          console.log(
+            `[PhoneOTP] Refused — ahadi ${canonicalAhadi} does not match the ` +
+            `phone given (${phone})`
+          );
+          return res.status(409).json({
+            success: false,
+            code:    'PHONE_MISMATCH',
+            message:
+              'Namba ya ahadi na nambari ya simu hazilingani kwenye kumbukumbu ' +
+              'zetu. Tafadhali piga simu kwa Tehama ili kuhakiki taarifa zako. ' +
+              '/ The pledge number and phone number do not match our records. ' +
+              'Please call Tehama to have your details checked.',
+          });
+        }
+
+        console.log(`[PhoneOTP] Refused — ahadi ${canonicalAhadi} not in register`);
+        return res.status(404).json({
+          success: false,
+          code:    'NOT_IN_REGISTER',
+          message:
+            'Hujasajiliwa kwenye daftari la usharika. Tafadhali fika ofisi ya ' +
+            'usharika ili uandikishwe kwanza. / You are not in the parish ' +
+            'register. Please visit the parish office to be registered first.',
+        });
+      }
+
+      console.log(`[PhoneOTP] Refused — phone not in register: ${phone}`);
+      return res.status(404).json({
+        success: false,
+        code:    'PHONE_NOT_IN_REGISTER',
+        message:
+          'Nambari hii ya simu haipo kwenye daftari la usharika. Huenda bado ' +
+          'hujasajiliwa, au nambari iliyoandikwa kwa jina lako ni tofauti na ' +
+          'hii. Weka namba yako ya ahadi ili tukueleze kwa usahihi, au fika ' +
+          'ofisi ya usharika. / This phone number is not in the parish ' +
+          'register. Either you are not registered yet, or the number recorded ' +
+          'for you is different from this one. Enter your pledge number so we ' +
+          'can tell you which, or visit the parish office.',
+      });
+    }
 
     // If a user exists but their account is inactive (pending approval),
     // block the OTP request so they can't bypass the approval gate.
@@ -276,46 +412,40 @@ exports.requestPhoneOTP = async (req, res, next) => {
     );
 
     // ── 5. Build SMS ──────────────────────────────────────────────────────────
-    // For existing users: include a refreshed password (original behaviour).
-    // For new registrants: OTP only — they'll set their password in the form.
-    let message;
+    //
+    // ⚠ Was `if (existingUser) { … } else { … }`, the else branch composing an
+    //   OTP-only message for a new registrant. Past the register gate above
+    //   existingUser cannot be null, so that branch became unreachable — and an
+    //   unreachable branch that still reads like policy is how a later reader
+    //   concludes unknown numbers are served. Removed rather than left.
+    //
+    // ⚠ This still resets the member's password on every request, which is
+    //   what /dashboard/uthibitisho warns about in its own comment. Unchanged
+    //   deliberately: it is the login-by-SMS behaviour the parish has, and
+    //   altering it is not what was asked for.
+    const plainPassword  = generatePassword();
+    const hashedPassword = await bcrypt.hash(plainPassword, 12);
 
-    if (existingUser) {
-      // Regenerate password for existing user (keeps original login-via-SMS UX)
-      const plainPassword  = generatePassword();
-      const hashedPassword = await bcrypt.hash(plainPassword, 12);
+    await db.execute(
+      `UPDATE users SET password = ? WHERE id = ?`,
+      [hashedPassword, existingUser.id]
+    );
 
-      await db.execute(
-        `UPDATE users SET password = ? WHERE id = ?`,
-        [hashedPassword, existingUser.id]
-      );
-
-      const firstName = existingUser.full_name.split(' ')[0];
-      message =
-        `Habari ${firstName},\n` +
-        `Nambari yako ya uthibitisho (OTP): ${otp}\n` +
-        `Inaisha baada ya dakika ${OTP_TTL_MINUTES}.\n\n` +
-        `Unaweza pia kuingia kwa nambari yako ya simu na nenosiri hili:\n` +
-        `Simu: ${canonicalPhone}\n` +
-        `Nenosiri: ${plainPassword}\n` +
-        `Tovuti: ${LOGIN_URL}\n\n` +
-        `Usimwambie mtu yeyote nenosiri hili.`;
-    } else {
-      // New registrant — OTP only
-      message =
-        `Habari,\n` +
-        `Nambari yako ya uthibitisho (OTP) kwa ajili ya usajili: ${otp}\n` +
-        `Inaisha baada ya dakika ${OTP_TTL_MINUTES}.\n\n` +
-        `KKKT Yombo DMP — ${LOGIN_URL}`;
-    }
+    const firstName = existingUser.full_name.split(' ')[0];
+    const message =
+      `Habari ${firstName},\n` +
+      `Nambari yako ya uthibitisho (OTP): ${otp}\n` +
+      `Inaisha baada ya dakika ${OTP_TTL_MINUTES}.\n\n` +
+      `Unaweza pia kuingia kwa nambari yako ya simu na nenosiri hili:\n` +
+      `Simu: ${canonicalPhone}\n` +
+      `Nenosiri: ${plainPassword}\n` +
+      `Tovuti: ${LOGIN_URL}\n\n` +
+      `Usimwambie mtu yeyote nenosiri hili.`;
 
     // ── 6. Send via NextSMS ──────────────────────────────────────────────────
     await sendSMS(canonicalPhone, message);
 
-    console.log(
-      `[PhoneOTP] OTP sent → phone=${canonicalPhone} ` +
-      `(${existingUser ? `userId=${existingUser.id}` : 'new registrant'})`
-    );
+    console.log(`[PhoneOTP] OTP sent → phone=${canonicalPhone} userId=${existingUser.id}`);
 
     return res.json({
       success: true,

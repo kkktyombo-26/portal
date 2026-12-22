@@ -24,6 +24,59 @@ export const translations = {
     no_account:     "Don't have an account?",
     have_account:   'Already have an account?',
 
+    /* ── Getting an account: what to do when it will not work ──────────────
+     * Ref: BSS-KKKT-2026-067
+     *
+     * Two things went wrong during the first Sunday of OTP registration, and
+     * both looked identical to the person trying: the parish had a different
+     * number recorded for them, or they were not in the register at all.
+     * Either way they typed a number, received a code, and nothing happened.
+     *
+     * ⚠ From a phone number alone the server CANNOT tell those two apart — a
+     *   number that is absent from users.phone is absent whether the person is
+     *   a stranger or a member whose number was mistyped. So there is one
+     *   honest message, and it names both possibilities rather than guessing.
+     *   Splitting it needs a second identifier on the form; see the note on
+     *   requestPhoneOTP in lib/api.js.
+     */
+    otp_help_title:   'Having trouble getting an account?',
+    otp_help_body:    'You can only register with the phone number the parish '
+                      + 'has recorded for you. If it does not work, the office '
+                      + 'may have a different number for you, or you may not be '
+                      + 'in the register yet. Enter your pledge number and we '
+                      + 'will tell you which it is. Visit the parish office to '
+                      + 'check your number or to be added.',
+    otp_not_in_register_title: 'This number is not in the parish register',
+    otp_not_in_register_body:  'Either you are not registered yet, or the number '
+                      + 'recorded for you is different from this one. Please '
+                      + 'visit the parish office to check your number or to '
+                      + 'register. The wazee of your jumuiya can also confirm '
+                      + 'which number the parish holds.',
+    /* The two failures told apart by the ahadi number (BSS-KKKT-2026-067). */
+    otp_ahadi_label:  'Pledge number (namba ya ahadi)',
+    otp_ahadi_hint:   'From your pledge card. It lets us tell you exactly what '
+                      + 'is wrong if sign-in fails.',
+    /* ⚠ Deliberately does NOT say "we have a different number for you". The
+     * parish has seen members quote an ahadi number belonging to someone else,
+     * so that sentence is sometimes a false statement about the caller's own
+     * record — and a true one about a stranger's. This wording holds either
+     * way and gives away nothing about whose record matched. */
+    otp_mismatch_title: 'These two do not match our records',
+    otp_mismatch_body:  'The pledge number and phone number you entered do not '
+                      + 'go together in our records. Either the number we have '
+                      + 'for you is out of date, or the pledge number is not '
+                      + 'yours. Call Tehama below and they will check.',
+    otp_unregistered_title: 'You are not in the parish register yet',
+    otp_unregistered_body:  'Visit the parish office to be registered first. '
+                      + 'Once the office has added you, sign in with the phone '
+                      + 'number they recorded.',
+    otp_call_tehama:  'Trouble signing in? Call Tehama',
+
+    otp_account_pending_title: 'Your account is waiting for approval',
+    otp_account_pending_body:  'Your number is in the register. A leader still '
+                      + 'has to approve the account before you can sign in.',
+    parish_office:    'Parish office',
+
     // ── Roles ────────────────────────────────────────────────────
     pastor:         'Pastor',
     elder:          'Elder',
@@ -706,6 +759,41 @@ pledges_view_payments: 'Angalia malipo',
     no_account:     'Huna akaunti?',
     have_account:   'Una akaunti tayari?',
 
+    /* Mirrors the English block above — see the note there. */
+    otp_help_title:   'Unapata shida kupata akaunti?',
+    otp_help_body:    'Unaweza kujisajili kwa nambari ya simu ambayo usharika '
+                      + 'umeiandika kwa jina lako pekee. Kama haifanyi kazi, '
+                      + 'huenda ofisi ina nambari tofauti, au bado hujaandikwa '
+                      + 'kwenye daftari. Weka namba yako ya ahadi nasi '
+                      + 'tutakueleza ni lipi. Tafadhali fika ofisi ya usharika '
+                      + 'kuhakiki nambari yako au kuandikishwa.',
+    otp_not_in_register_title: 'Nambari hii haipo kwenye daftari la usharika',
+    otp_not_in_register_body:  'Huenda bado hujasajiliwa, au nambari '
+                      + 'iliyoandikwa kwa jina lako ni tofauti na hii. '
+                      + 'Tafadhali fika ofisi ya usharika kuhakiki nambari '
+                      + 'yako au kujisajili. Wazee wa jumuiya yako pia '
+                      + 'wanaweza kuthibitisha nambari iliyoandikwa.',
+    /* Mirrors the English block — see the note there. */
+    otp_ahadi_label:  'Namba ya ahadi',
+    otp_ahadi_hint:   'Iko kwenye kadi yako ya ahadi. Inatusaidia kukueleza '
+                      + 'hasa tatizo ni nini kama kuingia kutashindikana.',
+    /* Mirrors the English block — see the note there. */
+    otp_mismatch_title: 'Hivi viwili havilingani kwenye kumbukumbu zetu',
+    otp_mismatch_body:  'Namba ya ahadi na nambari ya simu ulizoweka '
+                      + 'hazilingani kwenye kumbukumbu zetu. Huenda nambari '
+                      + 'tuliyonayo imepitwa na wakati, au namba ya ahadi si '
+                      + 'yako. Piga simu kwa Tehama hapa chini watahakiki.',
+    otp_unregistered_title: 'Bado hujaandikwa kwenye daftari la usharika',
+    otp_unregistered_body:  'Tafadhali fika ofisi ya usharika ili uandikishwe '
+                      + 'kwanza. Baada ya ofisi kukuandika, ingia kwa nambari '
+                      + 'ya simu waliyoiandika.',
+    otp_call_tehama:  'Unapata shida kuingia? Piga simu kwa Tehama',
+
+    otp_account_pending_title: 'Akaunti yako inasubiri idhini',
+    otp_account_pending_body:  'Nambari yako ipo kwenye daftari. Kiongozi bado '
+                      + 'anapaswa kuidhinisha akaunti kabla hujaingia.',
+    parish_office:    'Ofisi ya usharika',
+
     // ── Roles ────────────────────────────────────────────────────
     pastor:         'Mchungaji',
     elder:          'Mzee',
@@ -998,7 +1086,7 @@ rp_all_campaigns:    'Kampeni zote',
 rp_all_groups:       'Vikundi vyote',
 rp_all_statuses:     'Hali zote',
 rp_total_pledged:    'Jumla Iliyoahidiwa',
-rp_total_paid:       'Jumla Iliyotolewa',
+rp_total_paid:       'Jumla Iliyolipwa',
 rp_outstanding:      'Iliyobaki',
 rp_overall_progress: 'Maendeleo ya Jumla',
 rp_pledges:          'ahadi',
@@ -1091,7 +1179,7 @@ pledges_title:            'Sadaka na Ahadi Zangu',
 pledges_subtitle:         'Fuatilia ahadi na maendeleo ya malipo',
 pledges_active:           'Zinazofanya Kazi',
 pledges_total_pledged:    'Jumla Ahadi',
-pledges_total_paid:       'Jumla Iliyotolewa',
+pledges_total_paid:       'Jumla Iliyolipwa',
 
 // ── Payments tab ─────────────────────────────────────────────
 py_title:                       'Malipo',
