@@ -433,6 +433,12 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           badgeTitleEn: 'awaiting approval',
           badgeTitleSw: 'wanaosubiri kuidhinishwa',
         },
+        access.isSuperAdmin && {
+  href:    '/dashboard/leaders',
+  labelEn: 'Leaders',
+  labelSw: 'Viongozi',
+  icon:    ICONS.verified,
+},
         access.canManageOthers && { href: '/dashboard/groups',          labelEn: 'Groups',           labelSw: 'Vikundi',     icon: ICONS.groups  },
 
         // ── Phone-verification register (BSS-KKKT-2026-017) ────────────────
