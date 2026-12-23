@@ -614,7 +614,66 @@ function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
  */
 
 
+// ── Desktop hero: whole posters, 2–3 across ──────────────────────────────────
+function HeroPosters({ slides }) {
+  const [vw, setVw] = useState(1280);
+  const [pos, setPos] = useState(0);
+  const [hover, setHover] = useState(false);
 
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    on();
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+
+  const perView = Math.min(vw >= 1280 ? 3 : 2, slides.length);
+  const maxPos = slides.length - perView;
+  const current = Math.min(pos, maxPos);
+  const gap = 20;
+
+  const move = (step) => setPos(current + step > maxPos ? 0 : current + step < 0 ? maxPos : current + step);
+
+  // Auto-advance, paused while the mouse is over the posters.
+  useEffect(() => {
+    if (maxPos <= 0 || hover) return undefined;
+    const t = setInterval(() => setPos(p => (p >= maxPos ? 0 : p + 1)), 7000);
+    return () => clearInterval(t);
+  }, [maxPos, hover]);
+
+  const arrow = { width: 44, height: 44, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.3)', background: 'transparent', color: '#fff', fontSize: 20, cursor: 'pointer' };
+
+  return (
+    <section id="home" style={{ background: 'var(--navy-dark)', padding: '88px clamp(28px,5vw,72px) 32px' }}
+      onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <div style={{ overflow: 'hidden' }}>
+        <div style={{ display: 'flex', gap, transition: 'transform 0.6s ease',
+          transform: `translateX(calc(${-current} * (100% + ${gap}px) / ${perView}))` }}>
+          {slides.map((s) => (
+            <div key={s.id} style={{ flex: `0 0 calc((100% - ${(perView - 1) * gap}px) / ${perView})`, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+              <img src={s.bg} alt={s.titleLines.join(' ')}
+                style={{ width: '100%', height: 'min(72vh, 640px)', objectFit: 'contain' }} />
+              {!s.posterOnly && (
+                <p className="font-display" style={{ fontSize: 18, fontWeight: 700, textAlign: 'center' }}>
+                  {s.titleLines.join(' ')}
+                </p>
+              )}
+              {s.cta && (s.cta.external
+                ? <a href={s.cta.href} target="_blank" rel="noopener noreferrer" className="btn btn-primary" style={{ borderRadius: 99 }}>{s.cta.label}</a>
+                : <Link href={s.cta.href} className="btn btn-primary" style={{ borderRadius: 99 }}>{s.cta.label}</Link>)}
+            </div>
+          ))}
+        </div>
+      </div>
+      {maxPos > 0 && (
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginTop: 24 }}>
+          <button type="button" aria-label="Previous" style={arrow} onClick={() => move(-1)}>‹</button>
+          <button type="button" aria-label="Next" style={arrow} onClick={() => move(1)}>›</button>
+        </div>
+      )}
+    </section>
+  );
+}
 
 
 // ── Hero ──────────────────────────────────────────────────────────────────────
@@ -702,6 +761,8 @@ function HeroCarousel({ lang, isMob, dbSlides }) {
       </section>
     );
   }
+
+  if (!isMob) return <HeroPosters slides={slides} />;
 
   const s = slides[active] ?? slides[0];
   // Desktop keeps the former look (cover + words); poster-only hiding is mobile only.
