@@ -148,6 +148,40 @@ const buildHeroSlides = (lang, countdown, dbSlides) => {
   }));
 };
 
+// ── Schedule: weekly rows and dated rows ──────────────────────────────────────
+// A row without `date` repeats weekly. A row with `date` (YYYY-MM-DD) is a
+// one-off service and is hidden once that day has passed in Dar es Salaam.
+const todayInDar = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Dar_es_Salaam' }).format(new Date());
+
+/** Upcoming dated services first, in date order, then the weekly ones. */
+const buildSchedule = (rows) => {
+  const today = todayInDar();
+  const dated = rows.filter(r => r.date && r.date >= today)
+                    .sort((a, b) => a.date.localeCompare(b.date));
+  return [...dated, ...rows.filter(r => !r.date)];
+};
+
+/** '2026-12-24' → '24 DEC' / '24 DES' */
+const shortDate = (iso, lang) =>
+  new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-GB', {
+    day: 'numeric', month: 'short', timeZone: 'UTC',
+  }).format(new Date(`${iso}T12:00:00Z`)).toUpperCase();
+
+// ── Swahili hours ─────────────────────────────────────────────────────────────
+// Swahili time counts from 6 o'clock: 7:00 AM is "1:00 Asubuhi" and 7:00 PM is
+// "1:00 Usiku". Every AM/PM time in the text is converted, so ranges work too.
+// Text without AM/PM is returned as it is.
+const toSwahiliTime = (text) =>
+  String(text ?? '').replace(/(\d{1,2}):(\d{2})\s*([AP])\.?M\.?/gi, (_, h, m, ap) => {
+    const h24 = (Number(h) % 12) + (ap.toUpperCase() === 'P' ? 12 : 0);
+    const period = h24 >= 5 && h24 < 12 ? 'Asubuhi'
+                 : h24 >= 12 && h24 < 16 ? 'Mchana'
+                 : h24 >= 16 && h24 < 19 ? 'Jioni'
+                 : 'Usiku';
+    return `${(h24 + 6) % 12 || 12}:${m} ${period}`;
+  });
+
 // ── SVG atoms (using CSS vars) ────────────────────────────────────────────────
 const LutherRose = ({ size = 80 }) => (
   <img src="/luther.webp" alt="Luther Rose" width={size} height={size} style={{ objectFit: 'contain', display: 'block' }}/>
@@ -1082,7 +1116,17 @@ export default function LandingPage() {
   // Live data. Every one of these is whatever site_content holds and nothing
   // else; a section whose list is empty is not drawn (BSS-KKKT-2026-055).
   const arr = (v) => (Array.isArray(v) ? v : []);
-  const schedule      = arr(db.schedule);
+  const schedule      = buildSchedule(arr(db.schedule));
+  // Weekly / festive switch. Until the visitor picks one, festive is shown
+  // while there are upcoming dated services. With none left, the buttons go
+  // away and the weekly list shows on its own.
+  const [picked, setPicked] = useState(null);
+  const festive = schedule.filter(s => s.date);
+  const weekly  = schedule.filter(s => !s.date);
+  const view = festive.length === 0 ? 'weekly'
+             : weekly.length === 0  ? 'festive'
+             : (picked ?? 'festive');
+  const shown = view === 'festive' ? festive : weekly;
   const pastorHours   = arr(db.pastor_hours);
   const gallerySlides = arr(db.gallery_slides);
   const dbHeroSlides  = arr(db.hero_slides);
@@ -1295,10 +1339,14 @@ export default function LandingPage() {
           }}>
             <div>
               <Eyebrow n={num('schedule')}>{t.nav_schedule}</Eyebrow>
-              <Display>{t.schedule_title}</Display>
+              <Display>{view === 'festive'
+                ? (lang === 'sw' ? 'Ratiba ya Sikukuu' : 'Festive Timetable')
+                : t.schedule_title}</Display>
               <Rule style={{ margin: '16px 0 18px' }} />
               <p style={{ fontSize: isMob ? 14 : 15.5, color: 'rgba(255,255,255,0.6)', lineHeight: 1.8, maxWidth: '38ch' }}>
-                {t.schedule_sub}
+                {view === 'festive'
+                  ? (lang === 'sw' ? 'Ibada za msimu huu wa sikukuu.' : 'Services for this festive season.')
+                  : t.schedule_sub}
               </p>
               <p className="font-mono" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.38)', fontStyle: 'italic', lineHeight: 1.7, marginTop: 16 }}>
                 * {t.schedule_note}
@@ -1306,9 +1354,28 @@ export default function LandingPage() {
             </div>
 
             <div>
-              {schedule.map((s, i) => (
+              {festive.length > 0 && weekly.length > 0 && (
+                <div className="tabs-pill" style={{ marginBottom: 14 }}>
+                  {[
+                    ['festive', lang === 'sw' ? 'Sikukuu' : 'Festive'],
+                    ['weekly',  lang === 'sw' ? 'Kila Wiki' : 'Weekly'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setPicked(key)}
+                      aria-pressed={view === key}
+                      className={`tab-pill${view === key ? ' active' : ''}`}
+                      style={{ flex: 1, textAlign: 'center', fontSize: 12 }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {shown.map((s, i) => (
                 <div
-                  key={i}
+                  key={`${view}-${i}`}
                   style={{
                     display: 'flex', alignItems: 'center', gap: isMob ? 14 : 20,
                     padding: isMob ? '12px 0' : '14px 0',
@@ -1328,10 +1395,10 @@ export default function LandingPage() {
                     <p className="font-mono" style={{
                       fontSize: 9.5, fontWeight: 700, letterSpacing: '0.1em',
                       color: s.highlight ? 'var(--gold)' : 'rgba(255,255,255,0.5)', marginBottom: 2,
-                    }}>{dayShort(s.dayKey)}</p>
+                    }}>{s.date ? shortDate(s.date, lang) : dayShort(s.dayKey)}</p>
                     <p className="font-mono" style={{
                       fontSize: isMob ? 11 : 12, fontWeight: 800, color: '#fff', lineHeight: 1.1, whiteSpace: 'nowrap',
-                    }}>{String(s.time ?? '').split(' ')[0]}</p>
+                    }}>{toSwahiliTime(s.time || s.timeSw).split(' ')[0]}</p>
                   </div>
 
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -1342,7 +1409,7 @@ export default function LandingPage() {
                       {lang === 'sw' ? s.serviceSw : s.serviceEn}
                     </p>
                     <p className="font-mono" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', marginTop: 4, letterSpacing: '0.06em' }}>
-                      {t.days[s.dayKey]} · {s.time}
+                      {t.days[s.dayKey]} · {toSwahiliTime(s.time || s.timeSw)}
                     </p>
                   </div>
 
@@ -1442,7 +1509,7 @@ export default function LandingPage() {
                       }}>
                         <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--navy)' }}>{t.days[h.dayKey]}</span>
                         <span className="font-mono" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                          {lang === 'sw' ? h.timeSw : h.timeEn}
+                          {toSwahiliTime(h.timeEn || h.timeSw)}
                         </span>
                       </div>
                     ))}
