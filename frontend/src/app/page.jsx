@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { isAuthenticated } from '../lib/auth';
 import api, { siteContentApi } from '../lib/api';
 
+
+
 // ── Translations (hardcoded defaults — DB values overlay these) ───────────────
 const T = {
   en: {
@@ -317,6 +319,19 @@ function useYouTubeVideos() {
       .finally(() => setLoading(false));
   }, []);
   return { videos, loading, error };
+}
+
+function useLive() {
+  const [live, setLive] = useState(null);
+  useEffect(() => {
+    const check = () => api.get('/youtube/live')
+      .then(res => { if (res.data?.success) setLive(res.data.data); })
+      .catch(() => {}); // keep the last known state
+    check();
+    const t = setInterval(check, 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return live?.isLive && live.videoId ? live : null;
 }
 
 /**
@@ -1047,46 +1062,127 @@ function StaffTile({ member, lang, isMob, wide }) {
 }
 
 // ── Video Card ────────────────────────────────────────────────────────────────
-function VideoCard({ video }) {
+/** The 11-character YouTube ID, from the URL or from video.id. */
+const getVideoId = (v) =>
+  v.url?.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/)?.[1]
+  ?? (/^[\w-]{11}$/.test(v.id) ? v.id : null);
+
+function VideoCard({ video, playing, onPlay, lang }) {
+  const videoId = getVideoId(video);
+
+  const play = () => {
+    // No usable ID: open YouTube instead of showing a broken player.
+    if (!videoId) { window.open(video.url, '_blank', 'noopener,noreferrer'); return; }
+    onPlay();
+  };
+
+
+// ── Live banner: sits above the hero, only while a stream is live ─────────────
+function LiveBanner({ live, lang, isMob }) {
+  const sw = lang === 'sw';
   return (
-    <a href={video.url} target="_blank" rel="noopener noreferrer" style={{ display: 'block', textDecoration: 'none', color: 'inherit' }}>
-      <div style={{ position: 'relative', aspectRatio: '16/9', background: 'var(--navy)', overflow: 'hidden', marginBottom: 12 }}>
-        {video.thumbnail
-          ? <img src={video.thumbnail} alt={video.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>
-          : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.3)' }}><YTIcon size={34}/></div>
-        }
-        <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'rgba(6,13,26,0.15)', transition: 'background var(--dur-base)',
-        }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'rgba(6,13,26,0.42)'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'rgba(6,13,26,0.15)'; }}
-        >
-          <div style={{
-            width: 44, height: 44, borderRadius: '50%', background: 'var(--gold)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--navy-dark)"><path d="M8 5v14l11-7z"/></svg>
-          </div>
-        </div>
-        {video.duration && (
-          <span className="font-mono" style={{
-            position: 'absolute', bottom: 7, right: 7, background: 'rgba(6,13,26,0.9)',
-            color: '#fff', fontSize: 10, padding: '3px 6px', fontWeight: 600,
-          }}>{parseDuration(video.duration)}</span>
+    <section id="live" style={{ background: '#000', paddingTop: 64 }}>
+      {/* paddingTop clears the fixed nav bar */}
+      <div style={{
+        position: 'relative', width: '100%', aspectRatio: '16/9',
+        maxWidth: isMob ? undefined : 1280, margin: '0 auto',
+      }}>
+        <iframe
+          key={live.videoId}
+          src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(live.videoId)}?autoplay=1&mute=1&playsinline=1&rel=0`}
+          title={live.title}
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+        />
+      </div>
+
+      <div style={{
+        ...PAD(isMob), paddingTop: 12, paddingBottom: 14,
+        maxWidth: isMob ? undefined : 1280, margin: '0 auto',
+        display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+      }}>
+        <span className="font-mono" style={{
+          display: 'inline-flex', alignItems: 'center', gap: 7,
+          background: '#FF0000', color: '#fff', borderRadius: 3,
+          padding: '3px 9px', fontSize: 10, fontWeight: 800,
+          letterSpacing: '0.14em', textTransform: 'uppercase',
+        }}>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff' }} />
+          {sw ? 'Mubashara' : 'Live now'}
+        </span>
+        <span className="font-display" style={{ fontSize: isMob ? 14 : 16, fontWeight: 700, flex: 1, minWidth: 0 }}>
+          {live.title}
+        </span>
+        {live.viewerCount > 0 && (
+          <span className="font-mono" style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)' }}>
+            {fmt(live.viewerCount)} {sw ? 'wanaangalia' : 'watching'}
+          </span>
         )}
       </div>
-      <p className="font-display" style={{
-        fontSize: 14.5, fontWeight: 700, color: '#fff', lineHeight: 1.4, letterSpacing: '-0.01em', marginBottom: 6,
+    </section>
+  );
+}
+
+  return (
+    <div>
+      <div style={{ position: 'relative', aspectRatio: '16/9', background: 'var(--navy)', overflow: 'hidden', marginBottom: 12 }}>
+        {playing && videoId ? (
+          <iframe
+            src={`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1`}
+            title={video.title}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={play}
+            aria-label={`${lang === 'sw' ? 'Cheza' : 'Play'}: ${video.title}`}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, background: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.3)' }}
+          >
+            {video.thumbnail
+              ? <img src={video.thumbnail} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>
+              : <YTIcon size={34}/>}
+
+            <span
+              style={{
+                position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'rgba(6,13,26,0.15)', transition: 'background var(--dur-base)',
+              }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'rgba(6,13,26,0.42)'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'rgba(6,13,26,0.15)'; }}
+            >
+              <span style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--gold)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--navy-dark)"><path d="M8 5v14l11-7z"/></svg>
+              </span>
+            </span>
+
+            {video.duration && (
+              <span className="font-mono" style={{ position: 'absolute', bottom: 7, right: 7, background: 'rgba(6,13,26,0.9)', color: '#fff', fontSize: 10, padding: '3px 6px', fontWeight: 600 }}>
+                {parseDuration(video.duration)}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+
+      <a href={video.url} target="_blank" rel="noopener noreferrer" className="font-display" style={{
+        fontSize: 14.5, fontWeight: 700, color: '#fff', textDecoration: 'none', lineHeight: 1.4, letterSpacing: '-0.01em', marginBottom: 6,
         display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-      }}>{video.title}</p>
+      }}>{video.title}</a>
+
       <div className="font-mono" style={{ display: 'flex', gap: 12, fontSize: 10, color: 'rgba(255,255,255,0.45)', fontWeight: 600, letterSpacing: '0.06em' }}>
         {video.viewCount != null && <span>{fmt(video.viewCount)} views</span>}
         {video.publishedAt && <span>{timeAgo(video.publishedAt)}</span>}
       </div>
-    </a>
+    </div>
   );
 }
+
 
 function VideoSkeleton() {
   return (
@@ -1104,6 +1200,7 @@ export default function LandingPage() {
   const [authed,     setAuthed]     = useState(false);
   const [navSolid,   setNavSolid]   = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [playingId, setPlayingId] = useState(null);
   const isMob = useIsMobile();
   const { videos, loading: ytLoading, error: ytError } = useYouTubeVideos();
   const { db } = useSiteContent();
@@ -1168,6 +1265,8 @@ export default function LandingPage() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  const live=useLive();
 
   const switchLang = (l) => { setLang(l); localStorage.setItem('church_lang', l); };
 
@@ -1325,9 +1424,11 @@ export default function LandingPage() {
           )}
         </div>
       </nav>
+{/* ══ LIVE — above the hero, only while streaming ══ */}
+{live && <LiveBanner live={live} lang={lang} isMob={isMob} />}
 
-      {/* ══ HERO ═════════════════════════════════════════════════════════════ */}
-      <HeroCarousel lang={lang} isMob={isMob} dbSlides={dbHeroSlides}/>
+{/* ══ HERO ══ */}
+<HeroCarousel lang={lang} isMob={isMob} dbSlides={dbHeroSlides}/>
 
       {/* ══ SCHEDULE — a dense dated list, like a what's-on panel ═══════════ */}
       {schedule.length > 0 && (
@@ -1563,7 +1664,15 @@ export default function LandingPage() {
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: isMob ? '1fr' : 'repeat(auto-fill,minmax(260px,1fr))', gap: isMob ? 24 : 26 }}>
-              {videos.map((v) => <VideoCard key={v.id} video={v}/>)}
+             {videos.map((v) => (
+  <VideoCard
+    key={v.id}
+    video={v}
+    lang={lang}
+    playing={playingId === v.id}
+    onPlay={() => setPlayingId(v.id)}
+  />
+))}
             </div>
           )}
         </div>
