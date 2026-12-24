@@ -1128,17 +1128,8 @@ const getVideoId = (v) =>
   v.url?.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/)?.[1]
   ?? (/^[\w-]{11}$/.test(v.id) ? v.id : null);
 
-function VideoCard({ video, playing, onPlay, lang }) {
-  const videoId = getVideoId(video);
 
-  const play = () => {
-    // No usable ID: open YouTube instead of showing a broken player.
-    if (!videoId) { window.open(video.url, '_blank', 'noopener,noreferrer'); return; }
-    onPlay();
-  };
-
-
-// ── Live banner: sits above the hero, only while a stream is live ─────────────
+  // ── Live banner: sits above the hero, only while a stream is live ─────────────
 function LiveBanner({ live, lang, isMob }) {
   const sw = lang === 'sw';
   return (
@@ -1185,6 +1176,18 @@ function LiveBanner({ live, lang, isMob }) {
     </section>
   );
 }
+
+function VideoCard({ video, playing, onPlay, lang }) {
+  const videoId = getVideoId(video);
+
+  const play = () => {
+    // No usable ID: open YouTube instead of showing a broken player.
+    if (!videoId) { window.open(video.url, '_blank', 'noopener,noreferrer'); return; }
+    onPlay();
+  };
+
+
+
 
   return (
     <div>
