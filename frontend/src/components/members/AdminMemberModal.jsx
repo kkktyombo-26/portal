@@ -1060,6 +1060,13 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     }
   };
 
+    // ADD: save from the first step with only the basics
+  const handleQuickAdd = () => {
+    const e = validateStep(STEP.account);
+    if (Object.keys(e).length) { setErrors(e); return; }
+    handleSingleSubmit();
+  };
+
   /**
    * Copy the temporary password.
    *
@@ -1836,6 +1843,13 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                 </button>
               )}
               <button onClick={onClose} className="btn btn-secondary">Cancel</button>
+                {/* ADD */}
+              {step === STEP.account && (
+                <button onClick={handleQuickAdd} disabled={saving} className="btn btn-secondary">
+                  {saving ? 'Adding…' : 'Add now'}
+                </button>
+              )}
+             
               {step < LAST_STEP ? (
                 <button onClick={goNext} className="btn btn-primary">
                   Next

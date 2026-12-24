@@ -10,6 +10,7 @@ import { JUMUIYA_LIST } from '../../../lib/constants';
 import RoleBadge from '../../../components/ui/RoleBadge';
 import AdminAddMemberModal from '../../../components/members/AdminMemberModal';
 import MemberPledges from '../../../components/members/MemberPledges';
+import MemberFilters, { useMemberFilters } from '../../../components/members/MemberFilters';
 import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../../lib/permissions';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -38,6 +39,7 @@ const MARITAL_OPTIONS = [
   { value: 'Mgane',       label: 'Mgane (Widow ♀)' },
   { value: 'Talikiwa',    label: 'Talikiwa (Divorced)' },
   { value: 'Tengana',     label: 'Tengana (Separated)' },
+  { value: 'Anaishi na mtu', label: 'Anaishi na mtu (Living with partner)' },
 ];
 const MARRIAGE_TYPE_OPTIONS = [
   { value: 'Kikristo',      label: 'Kikristo (Christian)' },
@@ -1345,6 +1347,12 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selecta
               )}
               {!m.is_active && <span className="badge badge-warning">Inactive</span>}
             </div>
+            {(m.phone || m.ahadi_number) && (
+              <div className="text-xs" style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 4, color: 'var(--text-tertiary)' }}>
+                {m.phone && <a href={`tel:${m.phone}`} style={{ color: 'inherit' }}>{m.phone}</a>}
+                {m.ahadi_number && <span>Ahadi {m.ahadi_number}</span>}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1383,27 +1391,6 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selecta
   );
 }
 
-// ─── Filter Chip ─────────────────────────────────────────────────────────────
-// Uses .filter-chip / .filter-chip--active classes (defined in the <style> block below).
-// No inline styles — all appearance is driven by CSS utility classes.
-function FilterChip({ label, active, onClear, children }) {
-  return (
-    <div className={`filter-chip${active ? ' filter-chip--active' : ''}`}>
-      <span className="filter-chip__label">{label}</span>
-      {children}
-      {active && (
-        <button
-          onClick={onClear}
-          className="btn btn-ghost btn-icon filter-chip__clear"
-          aria-label={`Clear ${label} filter`}
-        >
-          ×
-        </button>
-      )}
-    </div>
-  );
-}
-
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function MembersPage() {
   const { user, lang, access } = useAuth();
@@ -1417,11 +1404,7 @@ export default function MembersPage() {
   // Status filter (pill row)
   const [statusFilter, setStatusFilter] = useState('all');
 
-  // Prominent field filters
-  const [jumuiyaFilter,    setJumuiyaFilter]    = useState('');
-  const [ministryFilter,   setMinistryFilter]   = useState('');
-  const [genderFilter,     setGenderFilter]     = useState('');
-  const [occupationFilter, setOccupationFilter] = useState('');
+  const filters = useMemberFilters(members, ministries, lang);
 
   /**
    * Members ticked for a message. Ref: BSS-KKKT-2026-046.
@@ -1486,19 +1469,6 @@ export default function MembersPage() {
     } catch (err) { showToast(err.message, 'error'); }
   };
 
-  // Derived unique values for dropdowns (from live member data)
-  const jumuiyaOptions    = [...new Set(members.map(m => m.jumuiya).filter(Boolean))].sort();
-  const occupationOptions = [...new Set(members.map(m => m.occupation).filter(Boolean))].sort();
-
-  const hasActiveFieldFilters = jumuiyaFilter || ministryFilter || genderFilter || occupationFilter;
-
-  const clearAllFieldFilters = () => {
-    setJumuiyaFilter('');
-    setMinistryFilter('');
-    setGenderFilter('');
-    setOccupationFilter('');
-  };
-
   // ── Stats ─────────────────────────────────────────────────────────────────
   // These count over the rows this caller received, so an elder's figures are
   // their jumuiya's and a member's are their own. That is the intended
@@ -1517,7 +1487,6 @@ export default function MembersPage() {
   const fieldAvailable = (f) => members.some(m => Object.prototype.hasOwnProperty.call(m, f));
   const hasStatusField = fieldAvailable('member_status');
   const hasVolunteer   = fieldAvailable('willing_to_volunteer');
-  const hasGender      = fieldAvailable('gender');
   const hasOccupation  = fieldAvailable('occupation');
 
   const STATUS_PILLS = [
@@ -1530,7 +1499,7 @@ export default function MembersPage() {
       show: fieldAvailable('is_active') },
   ].filter(p => p.show);
 
-  const displayed = members.filter(m => {
+  const displayed = filters.filtered.filter(m => {
     const q = search.toLowerCase();
     // Optional chaining already handles absent keys, so a tier that withholds
     // email simply never matches on it. The placeholder is adjusted below so
@@ -1549,13 +1518,7 @@ export default function MembersPage() {
       statusFilter === 'inactive' ? !m.is_active :
       m.member_status === statusFilter;
 
-    const matchJumuiya    = !jumuiyaFilter    || m.jumuiya === jumuiyaFilter;
-    const matchGender     = !genderFilter     || m.gender  === genderFilter;
-    const matchOccupation = !occupationFilter || m.occupation === occupationFilter;
-    const matchMinistry   = !ministryFilter   ||
-      (m.ministries || []).some(mn => String(mn.ministry_id) === String(ministryFilter));
-
-    return matchSearch && matchStatus && matchJumuiya && matchGender && matchOccupation && matchMinistry;
+    return matchSearch && matchStatus;
   });
 
   // ── Selection ─────────────────────────────────────────────────────────────
@@ -1722,76 +1685,8 @@ export default function MembersPage() {
           )}
         </div>
 
-        {/* ── Prominent Filter Bar ── */}
-        <div className="filter-bar members-pad">
-          {/* Header row: label + clear-all */}
-          <div className="flex items-center justify-between filter-bar__header">
-            <span className="filter-bar__title">Filter members</span>
-            {hasActiveFieldFilters && (
-              <button onClick={clearAllFieldFilters} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)', fontSize: 11 }}>
-                Clear all
-              </button>
-            )}
-          </div>
-
-          {/* Chip row */}
-          <div className="flex items-center gap-2 flex-wrap">
-
-            {/* Jumuiya */}
-            <FilterChip label="Jumuiya" active={!!jumuiyaFilter} onClear={() => setJumuiyaFilter('')}>
-              <select
-                value={jumuiyaFilter}
-                onChange={(e) => setJumuiyaFilter(e.target.value)}
-                className={`filter-chip__select${jumuiyaFilter ? ' filter-chip__select--active' : ''}`}
-              >
-                <option value="">All jumuiya</option>
-                {jumuiyaOptions.map(j => <option key={j} value={j}>{j}</option>)}
-              </select>
-            </FilterChip>
-
-            {/* Ministry */}
-            <FilterChip label="Ministry" active={!!ministryFilter} onClear={() => setMinistryFilter('')}>
-              <select
-                value={ministryFilter}
-                onChange={(e) => setMinistryFilter(e.target.value)}
-                className={`filter-chip__select${ministryFilter ? ' filter-chip__select--active' : ''}`}
-              >
-                <option value="">All ministries</option>
-                {ministries.map(mn => <option key={mn.id} value={mn.id}>{mn.name}</option>)}
-              </select>
-            </FilterChip>
-
-            {/* Gender — hidden when the tier does not send it, since a
-                filter that can only ever match nothing is a trap. */}
-            {hasGender && (
-            <FilterChip label="Gender" active={!!genderFilter} onClear={() => setGenderFilter('')}>
-              <select
-                value={genderFilter}
-                onChange={(e) => setGenderFilter(e.target.value)}
-                className={`filter-chip__select${genderFilter ? ' filter-chip__select--active' : ''}`}
-              >
-                <option value="">All genders</option>
-                <option value="Male">Male ♂</option>
-                <option value="Female">Female ♀</option>
-              </select>
-            </FilterChip>
-            )}
-
-            {/* Occupation / Profession */}
-            {hasOccupation && (
-            <FilterChip label="Occupation" active={!!occupationFilter} onClear={() => setOccupationFilter('')}>
-              <select
-                value={occupationFilter}
-                onChange={(e) => setOccupationFilter(e.target.value)}
-                className={`filter-chip__select${occupationFilter ? ' filter-chip__select--active' : ''}`}
-              >
-                <option value="">All occupations</option>
-                {occupationOptions.map(o => <option key={o} value={o}>{o}</option>)}
-              </select>
-            </FilterChip>
-            )}
-
-          </div>
+        <div className="members-pad">
+          <MemberFilters {...filters} shown={displayed.length} />
         </div>
 
         {/* ── Status pills ── */}
@@ -1999,86 +1894,7 @@ export default function MembersPage() {
         .member-row { transition: background 120ms ease; }
         .member-row:hover { background: var(--surface-page); }
 
-        /* ── Filter bar container ───────────────────────────── */
-        .filter-bar {
-          padding-top: 14px;
-          padding-bottom: 14px;
-          border-bottom: 1px solid var(--border-default);
-        }
-        .filter-bar__header {
-          margin-bottom: 10px;
-        }
-        .filter-bar__title {
-          font-size: 10px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          color: var(--text-tertiary);
-        }
-
-        /* ── Individual filter chip ─────────────────────────── */
-        .filter-chip {
-          display: inline-flex;
-          align-items: center;
-          height: 36px;
-          padding: 0 6px 0 12px;
-          border-radius: 8px;
-          border: 1.5px solid var(--border-default);
-          background: var(--surface-page);
-          gap: 0;
-          transition: border-color 0.12s ease, background 0.12s ease;
-        }
-        .filter-chip--active {
-          border-color: var(--navy);
-          background: color-mix(in srgb, var(--navy) 7%, transparent);
-        }
-
-        /* Label inside chip */
-        .filter-chip__label {
-          font-size: 10px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          color: var(--text-tertiary);
-          white-space: nowrap;
-          margin-right: 6px;
-          pointer-events: none;
-          user-select: none;
-        }
-        .filter-chip--active .filter-chip__label {
-          color: var(--navy);
-        }
-
-        /* × clear button */
-        .filter-chip__clear {
-          width: 22px !important;
-          height: 22px !important;
-          font-size: 14px !important;
-          flex-shrink: 0;
-          margin-left: 2px;
-          color: var(--navy) !important;
-          opacity: 0.7;
-        }
-        .filter-chip__clear:hover { opacity: 1; }
-
-        /* Select inside chip — borderless, transparent */
-        .filter-chip__select {
-          height: 24px;
-          border: none !important;
-          background: transparent !important;
-          box-shadow: none !important;
-          outline: none !important;
-          font-size: 12px;
-          font-weight: 400;
-          color: var(--text-secondary);
-          padding: 0 24px 0 2px;
-          min-width: 110px;
-          cursor: pointer;
-        }
-        .filter-chip__select--active {
-          font-weight: 600;
-          color: var(--navy);
-        }
+        @media (max-width: 560px) { .member-row { flex-wrap: wrap; } }
       `}</style>
     </div>
   );

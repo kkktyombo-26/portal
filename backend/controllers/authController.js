@@ -372,6 +372,7 @@ exports.register = async (req, res, next) => {
 // Creates a fully active member, bypassing the OTP flow.
 // Handles all profile fields + dependants + ministries.
 // ═══════════════════════════════════════════════════════════
+
 exports.adminCreateUser = async (req, res, next) => {
   try {
     // BSS-KKKT-2026-016. The Add Member screen can post a date picked by a
@@ -491,17 +492,7 @@ exports.adminCreateUser = async (req, res, next) => {
     }
 
     // ── Pledge number (BSS-KKKT-2026-007) ─────────────────────
-    // This field was collected by the Add Member screen, posted, and then
-    // dropped on the floor: it was in neither the destructure above nor the
-    // INSERT below, so every member added one at a time arrived with no
-    // pledge number while the screen reported success. The bulk uploader has
-    // always saved it, which is why the register has 982 numbered members and
-    // the single-add path produced none.
-    //
-    // Gated on the same grant userController.updateUser uses. In practice
-    // every USAJILI:write holder also holds this one, but writing the gate
-    // down keeps the two from drifting apart if usajili is ever granted to a
-    // role that has no business issuing pledge numbers.
+    // Gated on the same grant userController.updateUser uses.
     const ahadiRaw = String(ahadi_number ?? '').trim();
     let ahadiCanon = null;
 
@@ -538,101 +529,36 @@ exports.adminCreateUser = async (req, res, next) => {
     const rawPassword = suppliedPassword || generateTempPassword();
     const hashed      = await bcrypt.hash(rawPassword, 12);
 
-    // ── INSERT user ───────────────────────────────────────────
+      // ── INSERT user ───────────────────────────────────────────
+    const fields = {
+      full_name, email, password: hashed, role, department, group_id,
+      phone, namba_ya_usharika, ahadi_number: ahadiCanon, profile_photo_url, cv_url,
+
+      gender, date_of_birth, place_of_birth, member_since, member_status,
+      willing_to_volunteer: toBit(willing_to_volunteer),
+
+      marital_status, marriage_type, marriage_date, marriage_place,
+      spouse_name, spouse_phone, cohabiting_partner_name,
+
+      occupation, workplace, education, profession,
+
+      street, district, region, postal_code, area_name, block_no, jumuiya, slp,
+      previous_church, neighbour_member_name, neighbour_member_phone,
+      elder_name, elder_phone,
+
+      baptism_date, confirmation_date,
+      takes_communion: toBit(takes_communion),
+
+      is_active: 1,
+      is_verified: 1,
+    };
+
+    // Leave empty fields out so the database applies its own defaults.
+    const columns = Object.keys(fields).filter(k => fields[k] != null && fields[k] !== '');
+
     const [result] = await db.execute(
-      `INSERT INTO users (
-        full_name, email, password, role, department, group_id,
-        phone, namba_ya_usharika, ahadi_number, profile_photo_url, cv_url,
-
-        gender, date_of_birth, place_of_birth,
-        member_since, member_status, willing_to_volunteer,
-
-        marital_status, marriage_type, marriage_date, marriage_place,
-        spouse_name, spouse_phone, cohabiting_partner_name,
-
-        occupation, workplace, education, profession,
-
-        street, district, region, postal_code,
-        area_name, block_no, jumuiya, slp,
-        previous_church, neighbour_member_name, neighbour_member_phone,
-        elder_name, elder_phone,
-
-        baptism_date, confirmation_date, takes_communion,
-
-        is_active, is_verified
-      ) VALUES (
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?,
-
-        ?, ?, ?,
-        ?, ?, ?,
-
-        ?, ?, ?, ?,
-        ?, ?, ?,
-
-        ?, ?, ?, ?,
-
-        ?, ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?, ?,
-        ?, ?,
-
-        ?, ?, ?,
-
-        1, 1
-      )`,
-      [
-        full_name,
-        email                    || null,
-        hashed,
-        role,
-        department,
-        group_id                 || null,
-
-        phone                    || null,
-        namba_ya_usharika        || null,
-        ahadiCanon,
-        profile_photo_url        || null,
-        cv_url                   || null,
-
-        gender                   || null,
-        date_of_birth            || null,
-        place_of_birth           || null,
-        member_since             || null,
-        member_status            || null,
-        toBit(willing_to_volunteer),
-
-        marital_status           || null,
-        marriage_type            || null,
-        marriage_date            || null,
-        marriage_place           || null,
-        spouse_name              || null,
-        spouse_phone             || null,
-        cohabiting_partner_name  || null,
-
-        occupation               || null,
-        workplace                || null,
-        education                || null,
-        profession               || null,
-
-        street                   || null,
-        district                 || null,
-        region                   || null,
-        postal_code              || null,
-        area_name                || null,
-        block_no                 || null,
-        jumuiya                  || null,
-        slp                      || null,
-        previous_church          || null,
-        neighbour_member_name    || null,
-        neighbour_member_phone   || null,
-        elder_name               || null,
-        elder_phone              || null,
-
-        baptism_date             || null,
-        confirmation_date        || null,
-        toBit(takes_communion),
-      ]
+      `INSERT INTO users (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      columns.map(k => fields[k])
     );
 
     const newUserId = result.insertId;
@@ -658,18 +584,8 @@ exports.adminCreateUser = async (req, res, next) => {
     await syncMinistries(newUserId, ministries);
 
     // ── Additional roles (BSS-KKKT-2026-027) ──────────────────
-    // AFTER the insert, because they are rows in user_roles pointing at a
-    // member who has to exist first.
-    //
-    // ⚠ Same gate as the primary role: only a super_admin may hand out
-    // anything. resolveAssignedRole() already refused a registry admin who
-    // tried to set `role`, and without this they could simply have passed the
-    // same value in extra_roles instead — the second lock on the same door.
-    //
-    // A refused entry does NOT undo the member. They are created with their
-    // primary role and the refusals are reported, because the alternative is
-    // losing a complete member record over a role that can be added in one
-    // click afterwards.
+    // Same gate as the primary role: only a super_admin may hand these out.
+    // A refused entry does not undo the member; it is reported instead.
     const roleResults = [];
     const wantedExtra = Array.isArray(extra_roles) ? extra_roles.slice(0, 10) : [];
     if (wantedExtra.length && !isSuperAdmin(req.user)) {
@@ -690,8 +606,6 @@ exports.adminCreateUser = async (req, res, next) => {
     }
 
     // ── Church-wide campaigns (BSS-KKKT-2026-010) ──────────────
-    // A member created WITH a pledge number is subscribed at once. Created
-    // without one, they join the moment Fedha issues it — see updateUser.
     let enrolled = 0;
     if (ahadiCanon) enrolled = await enrolMember(newUserId, req.user.id);
 
@@ -720,13 +634,11 @@ exports.adminCreateUser = async (req, res, next) => {
       userId:            newUserId,
       ahadi_number:      ahadiCanon,
       ...(ahadiCanon ? { enrolled_campaigns: enrolled } : {}),
-      // Per-entry, so a refused role is visible rather than quietly dropped.
       ...(roleResults.length ? { extra_roles: roleResults } : {}),
       temporaryPassword: isGenerated ? rawPassword : undefined,
     });
   } catch (err) {
-    // 1062 = duplicate key. The guards above catch the common cases, but two
-    // clerks adding the same member at the same moment get past them.
+    // 1062 = duplicate key, e.g. two clerks adding the same member at once.
     if (err.errno === 1062) {
       return res.status(409).json({
         success: false,
@@ -741,198 +653,132 @@ exports.adminCreateUser = async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════
 // POST /api/auth/admin-bulk-create  — pastor / elder only
 // ═══════════════════════════════════════════════════════════
+
 exports.adminBulkCreateUsers = async (req, res, next) => {
   try {
     const { users } = req.body;
 
     if (!Array.isArray(users) || users.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'A non-empty "users" array is required.',
-      });
+      return res.status(400).json({ success: false, message: 'A non-empty "users" array is required.' });
     }
     if (users.length > 1200) {
-      return res.status(400).json({
-        success: false,
-        message: 'Maximum 1200 members per bulk upload.',
-      });
+      return res.status(400).json({ success: false, message: 'Maximum 1200 members per bulk upload.' });
     }
 
-    const results = [];
-
-    const seenPhones  = new Set();
-    const seenAhadis  = new Set();
-    const seenNames   = new Set();
+    const results    = [];
+    const seenPhones = new Set();
+    const seenEmails = new Set();
+    const seenAhadis = new Set();
+    const seenNames  = new Set();
 
     for (let i = 0; i < users.length; i++) {
-      const row = i + 1;
-      const {
-        full_name,
-        phone,
-        ahadi_number,
-        gender,
-        marital_status,
-        occupation,
-        jumuiya,
-        role: wantedRole,
-        department: wantedDepartment,
-        group_id,
-        password: suppliedPassword,
-      } = users[i];
+      const row  = i + 1;
+      const name = String(users[i]?.full_name ?? '').trim();
+      const skip = (reason) => results.push({ row, status: 'skipped', name, reason });
 
-      if (!full_name || !String(full_name).trim()) {
-        results.push({ row, status: 'skipped', reason: 'Missing full_name.' });
-        continue;
-      }
+      if (!name) { skip('Missing full_name.'); continue; }
 
-      // Same gate as adminCreateUser, per row. A spreadsheet of 1200 rows
-      // is the easiest place to slip a role:'super_admin' past a reviewer,
-      // so the row is skipped with a reason rather than silently downgraded.
-      const assigned = resolveAssignedRole(req.user, wantedRole, wantedDepartment);
-      if (assigned.error) {
-        results.push({
-          row,
-          status: 'skipped',
-          name:   String(full_name).trim(),
-          reason: assigned.error,
-        });
-        continue;
-      }
+      const { body: data, invalid: badDates } = normaliseDates(users[i]);
+      if (badDates.length) { skip(`Invalid date: ${badDates.join(', ')}`); continue; }
+
+      // Only a Super Admin may assign a role above member.
+      const assigned = resolveAssignedRole(req.user, data.role, data.department);
+      if (assigned.error) { skip(assigned.error); continue; }
       const { role, department } = assigned;
 
-      // ── Canonicalise the pledge number ONCE, before it is used for the
-      // required-field check, the in-batch dedupe, the existence check and
-      // the INSERT.
-      //
-      // ⚠ The dedupe below compared raw strings. A plain number stored as
-      // text means '0421' and '421' are two strings for one pledge, so a
-      // spreadsheet carrying both passed the batch check, passed the
-      // existence check, and created TWO member rows for one person — each
-      // with a pledge number the other spelling cannot find. One canonical
-      // form closes all four at once. See config/ahadiNumber.js.
-      const ahadiRaw   = ahadi_number == null ? '' : String(ahadi_number).trim();
+      const phone = String(data.phone ?? '').trim() || null;
+      const email = String(data.email ?? '').trim() || null;
+
+      // '0421' and '421' are the same pledge, so compare the canonical form.
+      const ahadiRaw   = String(data.ahadi_number ?? '').trim();
       const ahadiCanon = ahadiRaw === '' ? null : ahadi.canonical(ahadiRaw);
 
       if (ahadiRaw !== '' && !ahadiCanon) {
-        results.push({
-          row,
-          status: 'skipped',
-          name:   String(full_name).trim(),
-          reason: `Invalid ahadi_number "${ahadiRaw}" — ${ahadi.INVALID_MESSAGE}`,
-        });
-        continue;
+        skip(`Invalid ahadi_number "${ahadiRaw}": ${ahadi.INVALID_MESSAGE}`); continue;
+      }
+      if (ahadiCanon && !can(req.user, MODULES.AHADI_NUMBER, 'write')) {
+        skip('You may not issue pledge numbers. Remove the ahadi number.'); continue;
+      }
+      if (!phone && !email && !ahadiCanon) {
+        skip('Phone, email or ahadi_number is required.'); continue;
       }
 
-      if (!phone && !ahadiCanon) {
-        results.push({
-          row,
-          status: 'skipped',
-          name:   full_name,
-          reason: 'Phone or ahadi_number is required.',
-        });
-        continue;
-      }
+      const nameKey  = name.toLowerCase();
+      const emailKey = email?.toLowerCase();
 
-      const cleanName = String(full_name).trim();
-
-      if (phone && seenPhones.has(phone)) {
-        results.push({ row, status: 'skipped', name: cleanName, reason: `Duplicate phone in batch: "${phone}".` });
-        continue;
-      }
-      if (ahadiCanon && seenAhadis.has(ahadiCanon)) {
-        // Reports both spellings when they differ, so whoever fixes the
-        // spreadsheet can see why two rows that look different collided.
-        results.push({
-          row, status: 'skipped', name: cleanName,
-          reason: ahadiCanon === ahadiRaw
-            ? `Duplicate ahadi_number in batch: "${ahadiCanon}".`
-            : `Duplicate ahadi_number in batch: "${ahadiRaw}" is the same pledge as "${ahadiCanon}".`,
-        });
-        continue;
-      }
-      if (seenNames.has(cleanName.toLowerCase())) {
-        results.push({ row, status: 'skipped', name: cleanName, reason: `Duplicate full_name in batch: "${cleanName}".` });
-        continue;
-      }
+      if (phone && seenPhones.has(phone))           { skip(`Duplicate phone in batch: "${phone}".`); continue; }
+      if (emailKey && seenEmails.has(emailKey))     { skip(`Duplicate email in batch: "${email}".`); continue; }
+      if (ahadiCanon && seenAhadis.has(ahadiCanon)) { skip(`Duplicate ahadi_number in batch: "${ahadiCanon}".`); continue; }
+      if (seenNames.has(nameKey))                   { skip(`Duplicate full_name in batch: "${name}".`); continue; }
 
       if (phone)      seenPhones.add(phone);
+      if (emailKey)   seenEmails.add(emailKey);
       if (ahadiCanon) seenAhadis.add(ahadiCanon);
-      seenNames.add(cleanName.toLowerCase());
+      seenNames.add(nameKey);
 
       try {
-        if (phone) {
-          const [dupPhone] = await db.execute(
-            'SELECT id FROM users WHERE phone = ?', [phone]
-          );
-          if (dupPhone.length > 0) {
-            results.push({ row, status: 'skipped', name: cleanName, reason: `Phone "${phone}" already exists in database.` });
-            continue;
-          }
+        const checks = [
+          [phone,      'phone',        'Phone'],
+          [email,      'email',        'Email'],
+          [ahadiCanon, 'ahadi_number', 'Ahadi number'],
+        ];
+        let taken = null;
+        for (const [value, column, label] of checks) {
+          if (!value) continue;
+          const [dup] = await db.execute(`SELECT id FROM users WHERE ${column} = ?`, [value]);
+          if (dup.length) { taken = `${label} "${value}" already exists in database.`; break; }
         }
-
-        if (ahadiCanon) {
-          const [dupAhadi] = await db.execute(
-            'SELECT id FROM users WHERE ahadi_number = ?', [ahadiCanon]
-          );
-          if (dupAhadi.length > 0) {
-            results.push({ row, status: 'skipped', name: cleanName, reason: `Ahadi number "${ahadiCanon}" already exists in database.` });
-            continue;
-          }
-        }
+        if (taken) { skip(taken); continue; }
 
         const [dupName] = await db.execute(
-          'SELECT id FROM users WHERE LOWER(full_name) = LOWER(?) AND role = ?',
-          [cleanName, role]
+          'SELECT id FROM users WHERE LOWER(full_name) = LOWER(?) AND role = ?', [name, role]
         );
-        if (dupName.length > 0) {
-          results.push({ row, status: 'skipped', name: cleanName, reason: `A member named "${cleanName}" already exists in database.` });
-          continue;
-        }
+        if (dupName.length) { skip(`A member named "${name}" already exists in database.`); continue; }
 
-        const isGenerated = !suppliedPassword;
-        const rawPassword = suppliedPassword || generateTempPassword();
-        const hashed      = await bcrypt.hash(rawPassword, 12);
+        const isGenerated = !data.password;
+        const rawPassword = data.password || generateTempPassword();
 
+        const fields = {
+          full_name:         name,
+          email,
+          phone,
+          ahadi_number:      ahadiCanon,
+          namba_ya_usharika: data.namba_ya_usharika,
+          gender:            data.gender,
+          date_of_birth:     data.date_of_birth,
+          place_of_birth:    data.place_of_birth,
+          marital_status:    data.marital_status,
+          spouse_name:       data.spouse_name,
+          spouse_phone:      data.spouse_phone,
+          occupation:        data.occupation,
+          jumuiya:           data.jumuiya,
+          role,
+          department,
+          group_id:          data.group_id,
+          password:          await bcrypt.hash(rawPassword, 12),
+          is_active:         1,
+          is_verified:       1,
+        };
+
+        // Leave empty fields out so the database applies its own defaults.
+        const columns = Object.keys(fields).filter(k => fields[k] != null && fields[k] !== '');
         const [result] = await db.execute(
-          `INSERT INTO users (
-            full_name, phone, ahadi_number,
-            gender, marital_status, occupation, jumuiya,
-            role, department, group_id, password,
-            is_active, is_verified
-          ) VALUES (
-            ?, ?, ?,
-            ?, ?, ?, ?,
-            ?, ?, ?, ?,
-            1, 1
-          )`,
-          [
-            cleanName,
-            phone          || null,
-            ahadiCanon,
-            gender         || null,
-            marital_status || null,
-            occupation     || null,
-            jumuiya        || null,
-            role,
-            department,
-            group_id       || null,
-            hashed,
-          ]
+          `INSERT INTO users (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+          columns.map(k => fields[k])
         );
 
         results.push({
           row,
           status:            'created',
-          name:              cleanName,
-          phone:             phone        || null,
+          name,
+          phone,
           ahadi_number:      ahadiCanon,
           userId:            result.insertId,
           temporaryPassword: isGenerated ? rawPassword : undefined,
         });
-
       } catch (rowErr) {
         console.error(`Bulk create row ${row} error:`, rowErr.message);
-        results.push({ row, status: 'error', name: cleanName, reason: rowErr.message });
+        results.push({ row, status: 'error', name, reason: rowErr.message });
       }
     }
 
@@ -940,12 +786,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     const skipped = results.filter(r => r.status === 'skipped');
     const errored = results.filter(r => r.status === 'error');
 
-    // ── Church-wide campaigns (BSS-KKKT-2026-010) ──────────────
-    // One statement per 500 members rather than one per member: a bulk upload
-    // of the whole register is 982 rows in a single request, and a query each
-    // would be a thousand round trips inside one HTTP call.
-    //
-    // Only those created WITH a number. The rest join when one is issued.
+    // Members with a pledge number join the church-wide campaigns.
     const numberedIds = created.filter(r => r.ahadi_number).map(r => r.userId);
     const enrolledCount = numberedIds.length
       ? await enrolMembers(numberedIds, req.user.id)
@@ -956,10 +797,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         count:   created.length,
         addedBy: req.user.name,
         members: created.map(r => ({
-          id:           r.userId,
-          full_name:    r.name,
-          phone:        r.phone,
-          ahadi_number: r.ahadi_number,
+          id: r.userId, full_name: r.name, phone: r.phone, ahadi_number: r.ahadi_number,
         })),
       });
     }
@@ -982,7 +820,6 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     });
   } catch (err) { next(err); }
 };
-
 
 // ═══════════════════════════════════════════════════════════
 // POST /api/auth/login
