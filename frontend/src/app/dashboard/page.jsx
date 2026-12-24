@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useAuth }        from '../../hooks/useAuth';
 import { useTranslation } from '../../lib/i18n';
@@ -412,17 +412,19 @@ function EmptyState({ text }) {
  *   survives being moved from one end of the strip to the other.
  */
 function KpiStrip({ cells }) {
+  const cols = cells.length > 4 ? Math.ceil(cells.length / 2) : cells.length;
   return (
     <div className="kpi-band" style={{
       display: 'grid',
-      gridTemplateColumns: `repeat(${cells.length}, 1fr)`,
+      gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
       background: 'var(--navy-dark)',
       borderBottom: '1px solid var(--border-nav, var(--navy-mid))',
     }}>
       {cells.map((c, i) => (
         <div key={i} style={{
           padding: '1.5rem 1.5rem 1.375rem',
-          borderRight: i < cells.length - 1 ? '1px solid rgba(255,255,255,.08)' : 'none',
+          borderRight: (i + 1) % cols ? '1px solid rgba(255,255,255,.08)' : 'none',
+          borderTop: i >= cols ? '1px solid rgba(255,255,255,.08)' : 'none',
           position: 'relative',
           minWidth: 0,
         }}>
@@ -430,14 +432,14 @@ function KpiStrip({ cells }) {
             {c.label}
           </div>
           <div className="font-display" style={{
-            fontSize: c.primary ? 36 : 30,
+            fontSize: c.primary ? 'clamp(24px, 2.6vw, 34px)' : 'clamp(22px, 2.2vw, 28px)',
             fontWeight: 700,
             letterSpacing: '-0.02em',
             lineHeight: 1,
             marginTop: 10,
             fontVariantNumeric: 'tabular-nums',
             color: c.primary ? 'var(--gold)' : 'var(--text-inverse)',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            overflowWrap: 'break-word',
           }}>
             {c.value}
           </div>
@@ -524,166 +526,119 @@ function YearSelect({ year, years, onChange, lang }) {
   );
 }
 
-// ─── Announcement banner ──────────────────────────────────────────────────────
-/**
- * The hero of this page: a photograph with the parish's news over it.
- *
- * `greeting` is rendered at the TOP of the band, over the same image. On the
- * member dashboard the welcome used to sit in a white strip of its own above
- * this one — two bands stacked, the first of them text on white with nothing
- * else in it, which is exactly the emptiness that got called out on the
- * landing page. One band, one image, the greeting and the news sharing it.
- *
- * @param {object}    p
- * @param {object[]}  p.announcements
- * @param {string}    p.lang
- * @param {import('react').ReactNode} [p.greeting]
- * @param {number}   [p.minHeight]
- */
-function AnnouncementsBanner({ announcements, lang, greeting, minHeight = 240 }) {
+// ─── Announcement posters ────────────────────────────────────────────────────
+// Whole posters, never cropped: 1 on phones, 2 on tablets, 3 on wide screens.
+function PosterStrip({ announcements, lang, loading }) {
+  const ref = useRef(null);
+  const paused = useRef(false);
+  const sw = lang === 'sw';
 
-  const [active, setActive] = useState(0);
+  const move = dir => {
+    const el = ref.current;
+    if (!el || !el.firstElementChild) return;
+    const end = el.scrollWidth - el.clientWidth;
+    if (dir > 0 && el.scrollLeft >= end - 5) el.scrollTo({ left: 0, behavior: 'smooth' });
+    else el.scrollBy({ left: dir * (el.firstElementChild.offsetWidth + 16), behavior: 'smooth' });
+  };
+
   useEffect(() => {
-    if (announcements.length < 2) return;
-    const id = setInterval(() => setActive(a => (a + 1) % announcements.length), 5500);
-    return () => clearInterval(id);
+    if (announcements.length < 2) return undefined;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const t = setInterval(() => { if (!paused.current) move(1); }, 7000);
+    return () => clearInterval(t);
   }, [announcements.length]);
 
-  // ⚠ A rotating index outliving a shorter list would read past its end. The
-  //   list is refetched on grant change, so this is reachable.
-  const ev = announcements.length ? announcements[active % announcements.length] : null;
-
-  if (!ev) {
-    return (
-      <div style={{
-        minHeight, display: 'flex', flexDirection: 'column',
-        alignItems: 'flex-start', justifyContent: greeting ? 'space-between' : 'center',
-        background: 'linear-gradient(135deg, var(--navy-dark) 0%, var(--navy-mid) 100%)',
-        padding: greeting ? '26px 2.5rem 24px' : 0,
-      }}>
-        {greeting}
-        <span style={{ fontSize: 12, color: 'rgba(255,255,255,.3)', alignSelf: greeting ? 'flex-start' : 'center' }}>
-          {lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'}
-        </span>
-      </div>
-    );
-  }
-
-  const title = lang === 'sw' ? ev.title_sw : ev.title_en;
-  const body  = lang === 'sw' ? ev.body_sw  : ev.body_en;
+  if (loading) return <Loading pad={48} />;
+  if (!announcements.length) return <EmptyState text={sw ? 'Hakuna matangazo' : 'No announcements'} />;
 
   return (
-    <div className="prose-full" style={{ position: 'relative', background: 'var(--navy-dark)', overflow: 'hidden', minHeight, userSelect: 'none' }}>
-      {ev.image_url && (
-        <div style={{
-          position: 'absolute', inset: 0,
-          backgroundImage: `url(${ev.image_url})`,
-          backgroundSize: 'cover', backgroundPosition: 'center',
-        }} />
-      )}
-      <div style={ev.image_url
-        ? scrim()
-        : { position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(135deg, var(--navy-dark) 0%, var(--navy-mid) 100%)' }
-      } />
-      <div className="gold-bar-h" style={{ position: 'absolute', top: 0, left: 0, right: 0, borderRadius: 0 }} />
-
-      <div style={{
-        position: 'relative', display: 'flex', flexDirection: 'column',
-        justifyContent: 'space-between', minHeight,
-        padding: '26px 2.5rem 24px',
-      }}>
-        {greeting ?? <span />}
-
-        <div style={{ maxWidth: '52ch' }}>
-          <div>
-            <span className="hero-tag">
-              <span className="status-dot pending" style={{ width: 4, height: 4 }} />
-              {lang === 'sw' ? 'Tangazo' : 'Announcement'}
-            </span>
-          </div>
-          <p className="font-display" style={{ fontSize: 'clamp(22px, 2.6vw, 30px)', fontWeight: 700, color: 'var(--text-inverse)', lineHeight: 1.2, letterSpacing: '-0.02em', marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{title}</p>
-          <p style={{ fontSize: 13, color: 'rgba(255,255,255,.6)', lineHeight: 1.65, marginBottom: 16, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</p>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 10, color: 'rgba(255,255,255,.4)', fontVariantNumeric: 'tabular-nums' }}>
-                {new Date(ev.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-              </span>
-              {ev.author_name && <><span style={{ color: 'rgba(255,255,255,.2)' }}>·</span><span style={{ fontSize: 10, color: 'rgba(255,255,255,.4)' }}>{ev.author_name}</span></>}
-            </div>
-            {announcements.length > 1 && (
-              <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                {announcements.map((_, i) => (
-                  <button key={i} onClick={() => setActive(i)} aria-label={`${i + 1}`} style={{
-                    width: i === active ? 20 : 4, height: 4, borderRadius: 99, border: 'none', cursor: 'pointer',
-                    paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0,
-                    background: i === active ? 'var(--gold)' : 'rgba(255,255,255,.3)',
-                    transition: 'width .3s ease, background .3s ease',
-                  }} />
-                ))}
+    <div className="ps"
+      onPointerEnter={() => { paused.current = true; }}
+      onPointerLeave={() => { paused.current = false; }}>
+      <style>{`
+        .ps { background: var(--navy-dark); padding: 12px; }
+        .ps-track { display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+        .ps-card { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; }
+        .ps-img { aspect-ratio: 4 / 5; background: var(--navy); display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; }
+        .ps-img img { width: 100%; height: 100%; object-fit: contain; }
+        @media (min-width: 769px) {
+          .ps { padding: 20px; }
+          .ps-card { flex-basis: calc((100% - 16px) / 2); }
+          .ps-img { aspect-ratio: auto; height: min(60vh, 520px); }
+        }
+        @media (min-width: 1280px) { .ps-card { flex-basis: calc((100% - 32px) / 3); } }
+      `}</style>
+      <div className="ps-track" ref={ref}>
+        {announcements.map(a => {
+          const title = sw ? a.title_sw : a.title_en;
+          return (
+            <Link key={a.id} href="/dashboard/announcements" className="ps-card" style={{ textDecoration: 'none' }}>
+              <div className="ps-img">
+                {a.image_url
+                  ? <img src={a.image_url} alt={title} />
+                  : <p className="font-display" style={{ padding: 24, textAlign: 'center', fontSize: 24, color: 'var(--text-inverse)' }}>{title}</p>}
               </div>
-            )}
-          </div>
-        </div>
+              <p className="font-display" style={{ marginTop: 10, fontSize: 17, fontWeight: 700, color: 'var(--text-inverse)' }}>{title}</p>
+              <p style={{ fontSize: 13, color: 'rgba(255,255,255,.65)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{sw ? a.body_sw : a.body_en}</p>
+              <p style={{ fontSize: 11, marginTop: 4, color: 'rgba(255,255,255,.45)' }}>{fmtDate(a.created_at)}</p>
+            </Link>
+          );
+        })}
       </div>
+      {announcements.length > 1 && (
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginTop: 10 }}>
+          {[[-1, '‹', sw ? 'Iliyotangulia' : 'Previous'], [1, '›', sw ? 'Inayofuata' : 'Next']].map(([d, icon, label]) => (
+            <button key={d} type="button" aria-label={label} onClick={() => move(d)}
+              style={{ width: 36, height: 36, borderRadius: '50%', border: '1px solid rgba(255,255,255,.3)', background: 'transparent', color: 'var(--text-inverse)', fontSize: 18, cursor: 'pointer' }}>{icon}</button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-// ─── Announcement card ────────────────────────────────────────────────────────
-/**
- * ⚠ THE WASHED PHOTOGRAPH (BSS-KKKT-2026-060).
- *
- *   {a.image_url && <div style={{ …, opacity: 0.22 }} />}
- *
- * The card carried its image at 22% over a dark ground, which is the one thing
- * that went wrong on the landing page too: not a picture, not a texture, just
- * a grey smear that made the card look like it had failed to paint. A parish
- * posting a photograph of a baptism to the noticeboard gets a grey rectangle.
- *
- * The image now runs at full strength with a scrim over it, and the card grows
- * a minimum height so there is room for the picture to be a picture. Cards
- * WITHOUT an image are unchanged — they stay compact, so a text notice does
- * not pretend to be a photograph by reserving space for one.
- */
-function AnnouncementCard({ a, lang, t }) {
-  const title    = lang === 'sw' ? a.title_sw : a.title_en;
-  const body     = lang === 'sw' ? a.body_sw  : a.body_en;
-  const isChurch = a.scope === 'church';
-  const rail     = isChurch ? 'var(--gold)' : 'var(--navy-light)';
-  const hasImage = !!a.image_url;
+// ─── Phone-only figures, one group at a time ─────────────────────────────────
+function TopStats({ groups }) {
+  const [pick, setPick] = useState(null);
+  const shown = groups.filter(g => g.cells.length);
+  const active = shown.find(g => g.key === pick) ?? shown[0];
 
   return (
-    <div className="card card-navy prose-full" style={{
-      position: 'relative',
-      overflow: 'hidden',
-      minHeight: hasImage ? 164 : undefined,
-      display: 'flex',
-      flexDirection: 'column',
-      justifyContent: 'flex-end',
-    }}>
-      {hasImage && (
-        <div style={{
-          position: 'absolute', inset: 0,
-          backgroundImage: `url(${a.image_url})`,
-          backgroundSize: 'cover', backgroundPosition: 'center',
-        }} />
-      )}
-      {hasImage && <div style={scrim()} />}
-      <div style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: 2, background: rail, zIndex: 1 }} />
-      <div style={{ padding: '14px 16px 14px 20px', position: 'relative' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
-          <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: rail }}>
-            {isChurch ? (lang === 'sw' ? 'Kanisa Lote' : 'Church-wide') : (a.group_name || (lang === 'sw' ? 'Kikundi' : 'Group'))}
-          </span>
-          <span style={{ fontSize: 9, color: 'rgba(255,255,255,.4)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
-            {new Date(a.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' })}
-          </span>
+    <>
+      <style>{`
+        .phone-stats { display: none; }
+        @media (max-width: 768px) {
+          .desk-stats { display: none; }
+          .phone-stats { display: block; background: var(--navy-dark); padding: 0 12px 12px; }
+          .page-header { padding: 16px !important; }
+          .page-header-title { font-size: 22px !important; }
+          .page-header-subtitle { display: none; }
+          .banner-warning { padding: 10px 16px !important; }
+        }
+      `}</style>
+      {active && (
+        <div className="phone-stats">
+          <div role="tablist" style={{ display: 'flex', borderBottom: '1px solid rgba(255,255,255,.12)' }}>
+            {shown.map(g => (
+              <button key={g.key} type="button" role="tab" aria-selected={g === active} onClick={() => setPick(g.key)}
+                style={{ flex: 1, padding: '10px 0', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
+                  color: g === active ? 'var(--gold)' : 'rgba(255,255,255,.55)',
+                  borderBottom: g === active ? '2px solid var(--gold)' : '2px solid transparent' }}>
+                {g.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+            {active.cells.map(([label, value]) => (
+              <div key={label} style={{ padding: '10px 4px 2px' }}>
+                <div style={{ fontSize: 11, color: 'rgba(255,255,255,.5)' }}>{label}</div>
+                <div className="font-display" style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-inverse)' }}>{value}</div>
+              </div>
+            ))}
+          </div>
         </div>
-        <p className="font-display" style={{ fontSize: hasImage ? 16 : 13, fontWeight: 600, color: 'var(--text-inverse)', lineHeight: 1.3, letterSpacing: hasImage ? '-0.01em' : undefined, marginBottom: 4 }}>{title}</p>
-        <p style={{ fontSize: 11, color: 'rgba(255,255,255,.55)', lineHeight: 1.6, marginBottom: a.author_name ? 8 : 0, display: '-webkit-box', WebkitLineClamp: hasImage ? 2 : 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</p>
-        {a.author_name && <span style={{ fontSize: 10, color: 'rgba(255,255,255,.35)' }}>{t('posted_by')} {a.author_name}</span>}
-      </div>
-    </div>
+      )}
+    </>
   );
 }
 
@@ -972,7 +927,7 @@ function MobileTabs({ tab, setTab, tabs }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 function MemberDashboard({ user, lang, t, access, year, announcements, videos, groups, upcomingEvents, memberPledges, loading }) {
   const firstName     = user.full_name?.split(' ')[0] ?? '';
-  const [tab, setTab] = useState('announcements');
+  const [tab, setTab] = useState(access.has('sadaka') ? 'pledges' : 'videos');
 
   // Not every role that lands here holds a sadaka grant, so "My Pledges"
   // cannot be unconditional — the page would show an empty panel for data
@@ -980,7 +935,6 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
   const seesPledges = access.has('sadaka');
 
   const mobileTabs = [
-    { key: 'announcements', label: lang === 'sw' ? 'Matangazo' : 'Announcements' },
     seesPledges && { key: 'pledges', label: lang === 'sw' ? 'Ahadi' : 'Pledges' },
     { key: 'videos',        label: 'YouTube' },
     { key: 'groups',        label: lang === 'sw' ? 'Vikundi' : 'Groups' },
@@ -1055,76 +1009,36 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
         }
       `}</style>
 
+      <div style={{ background: 'var(--navy-dark)', padding: '16px 20px 4px' }}>{greeting}</div>
+      <PosterStrip announcements={announcements} lang={lang} loading={loading} />
+
       {/* ── MOBILE layout ── */}
       <div className="member-mobile">
-        {loading
-          ? <div style={{ minHeight: 240, background: 'var(--navy-dark)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '26px 2.5rem 24px' }}>
-              {greeting}
-              <Spinner />
-            </div>
-          : <AnnouncementsBanner announcements={announcements} lang={lang} greeting={greeting} />
-        }
         <MobileTabs tab={tab} setTab={setTab} tabs={mobileTabs} />
         <div className="flush-col">
-
-          {tab === 'announcements' && (
-            loading
-              ? <Loading pad={40} />
-              : !announcements.length
-                ? <EmptyState text={lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'} />
-                : <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
-                    {announcements.map(a => <AnnouncementCard key={a.id} a={a} lang={lang} t={t} />)}
-                  </div>
-          )}
-
           {tab === 'pledges' && seesPledges && (
             <Panel>
               <PanelHead title={lang === 'sw' ? 'Ahadi Zangu' : 'My Pledges'} subtitle={String(year)} actionHref="/dashboard/pledges" action={lang === 'sw' ? 'Zote →' : 'All →'} />
               {loading
                 ? <Loading />
                 : !activePledges.length
-                  ? <EmptyState text={lang === 'sw' ? `Huna ahadi za mwaka ${year}` : `You have no pledges for ${year}`} />
-                  : activePledges.map((p, i) => <MemberPledgeRow key={p.id ?? i} p={p} lang={lang} isLast={i === activePledges.length - 1} />)
-              }
+                  ? <EmptyState text={lang === 'sw' ? `Huna ahadi za mwaka ${year}` : `No pledges for ${year}`} />
+                  : activePledges.map((p, i) => <MemberPledgeRow key={p.id ?? i} p={p} lang={lang} isLast={i === activePledges.length - 1} />)}
             </Panel>
           )}
-
           {tab === 'videos' && (
             <Panel>
-              <PanelHead title={lang === 'sw' ? 'Hivi Karibuni' : 'Latest Videos'} />
-              {videos.slice(0, 6).map((v, i) => (
-                <VideoThumb key={v.id} v={v} lang={lang}
-                  style={{ borderBottom: i === videoCount - 1 ? 'none' : '1px solid var(--border-subtle)' }} />
-              ))}
+              {videos.slice(0, 6).map(v => <VideoThumb key={v.id} v={v} lang={lang} />)}
               {!videos.length && <EmptyState text={lang === 'sw' ? 'Hakuna video' : 'No videos yet'} />}
             </Panel>
           )}
-
           {tab === 'groups' && (
-            <div className="flush-col">
-              <Panel><PanelHead title={lang === 'sw' ? 'Vikundi' : 'Groups'} /><GroupsList groups={groups} lang={lang} /></Panel>
-              <Panel><SocialLinks lang={lang} /></Panel>
-            </div>
+            <Panel><GroupsList groups={groups} lang={lang} /><SocialLinks lang={lang} /></Panel>
           )}
-
           {tab === 'events' && (
-            <Panel>
-              <PanelHead title={lang === 'sw' ? 'Ratiba' : 'Schedule'} action={lang === 'sw' ? 'Zote →' : 'See all →'} actionHref="/dashboard/events" />
-              <EventsList events={upcomingEvents} lang={lang} loading={loading} />
-            </Panel>
+            <Panel><EventsList events={upcomingEvents} lang={lang} loading={loading} /></Panel>
           )}
         </div>
-      </div>
-
-      {/* ── DESKTOP banner (above grid) ── */}
-      <div className="desktop-banner">
-        {loading
-          ? <div style={{ minHeight: 300, background: 'var(--navy-dark)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '26px 2.5rem 24px' }}>
-              {greeting}
-              <Spinner />
-            </div>
-          : <AnnouncementsBanner announcements={announcements} lang={lang} greeting={greeting} minHeight={300} />
-        }
       </div>
 
       {/* ── DESKTOP two-column grid ── */}
@@ -1169,18 +1083,6 @@ function MemberDashboard({ user, lang, t, access, year, announcements, videos, g
               }
             </Panel>
           )}
-
-          <Panel>
-            <PanelHead title={lang === 'sw' ? 'Matangazo' : 'Announcements'} />
-            {loading
-              ? <Loading />
-              : !announcements.length
-                ? <EmptyState text={lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'} />
-                : <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px' }}>
-                    {announcements.map(a => <AnnouncementCard key={a.id} a={a} lang={lang} t={t} />)}
-                  </div>
-            }
-          </Panel>
 
           <Panel>
             <PanelHead title={lang === 'sw' ? 'Vikundi' : 'Groups'} action={lang === 'sw' ? 'Zote →' : 'All →'} actionHref="/dashboard/groups" />
@@ -1240,7 +1142,7 @@ function ElevatedDashboard({ user, lang, t, access, year, availableYears, onYear
   const firstTab = seesProjects ? 'projects'
                  : seesVikao    ? 'resolutions'
                  : seesPledges  ? 'pledges'
-                 : 'announcements';
+                 : 'none';
   const [activeTab, setActiveTab] = useState(firstTab);
 
   // KPI cells — admin sees member counts, finance sees pledge figures
@@ -1292,7 +1194,6 @@ function ElevatedDashboard({ user, lang, t, access, year, availableYears, onYear
     seesVikao    && { key: 'resolutions', label: lang === 'sw' ? 'Maamuzi' : 'Resolutions' },
     seesPledges  && { key: 'pledges',     label: lang === 'sw' ? 'Ahadi' : 'Pledges',
                       badge: managesPledges ? (pledgeTotals.pendingCount || null) : null },
-    { key: 'announcements', label: lang === 'sw' ? 'Matangazo' : 'Announcements' },
   ].filter(Boolean);
 
   return (
@@ -1330,6 +1231,29 @@ function ElevatedDashboard({ user, lang, t, access, year, availableYears, onYear
         )}
       </PageHeader>
 
+      <TopStats groups={[
+        { key: 'pledges', label: lang === 'sw' ? 'Ahadi' : 'Pledges', cells: seesPledges ? [
+          [lang === 'sw' ? 'Iliyoahidiwa' : 'Pledged', fmtMoney(pledgeTotals.totalPledged)],
+          [lang === 'sw' ? 'Imethibitishwa' : 'Confirmed', fmtMoney(pledgeTotals.confirmedPaid)],
+          [lang === 'sw' ? 'Iliyobaki' : 'Balance', fmtMoney(pledgeTotals.balanceDue)],
+          [lang === 'sw' ? 'Zinasubiri' : 'Pending', pledgeTotals.pendingCount],
+        ] : [] },
+        { key: 'people', label: lang === 'sw' ? 'Washarika' : 'Members', cells: seesMembers && stats ? [
+          [lang === 'sw' ? 'Jumla' : 'Total', stats.totalMembers ?? '—'],
+          [lang === 'sw' ? 'Makundi' : 'Groups', stats.totalGroups ?? '—'],
+          [lang === 'sw' ? 'Wanaume' : 'Men', stats.men ?? '—'],
+          [lang === 'sw' ? 'Wanawake' : 'Women', stats.women ?? '—'],
+          [lang === 'sw' ? 'Vijana' : 'Youth', stats.youth ?? '—'],
+          [lang === 'sw' ? 'Watoto' : 'Children', stats.children ?? '—'],
+          [lang === 'sw' ? 'Wazee' : 'Elders', stats.elders ?? '—'],
+        ] : [] },
+        { key: 'work', label: lang === 'sw' ? 'Kazi' : 'Work', cells: [
+          ...(seesProjects && stats ? [[lang === 'sw' ? 'Miradi' : 'Projects', stats.activeProjects ?? '—']] : []),
+          ...(seesVikao ? [[lang === 'sw' ? 'Maamuzi Wazi' : 'Open Resolutions', resolutions.length]] : []),
+          ...(seesContracts && stats ? [[lang === 'sw' ? 'Mikataba' : 'Contracts', stats.activeContracts ?? '—']] : []),
+        ] },
+      ]} />
+      <div className="desk-stats">
       {kpiCells.length > 0 && <KpiStrip cells={kpiCells} />}
 
       {/* Member breakdown sub-strip (admin only) */}
@@ -1358,8 +1282,11 @@ function ElevatedDashboard({ user, lang, t, access, year, availableYears, onYear
         </div>
       )}
 
-      <div>
+      </div>
 
+      <PosterStrip announcements={announcements} lang={lang} loading={loading} />
+
+      <div>
         {/* Pending payments alert — .banner is the system's inline alert.
             Full-bleed now, with no margin under it: it sits directly on the
             band below, which is what makes it read as part of this screen
@@ -1493,18 +1420,6 @@ function ElevatedDashboard({ user, lang, t, access, year, availableYears, onYear
                   : !pendingPayments.length
                     ? <EmptyState text={lang === 'sw' ? 'Hakuna malipo yanayosubiri idhini' : 'No payments awaiting confirmation'} />
                     : pendingPayments.map((p, i) => <PendingPaymentRow key={p.id ?? i} p={p} lang={lang} isLast={i === pendingPayments.length - 1} />)
-                }
-              </div>
-            )}
-
-            {/* Tab: Announcements */}
-            {activeTab === 'announcements' && (
-              <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {loading
-                  ? <Loading />
-                  : !announcements.length
-                    ? <EmptyState text={lang === 'sw' ? 'Hakuna matangazo' : 'No announcements'} />
-                    : announcements.map(a => <AnnouncementCard key={a.id} a={a} lang={lang} t={t} />)
                 }
               </div>
             )}
