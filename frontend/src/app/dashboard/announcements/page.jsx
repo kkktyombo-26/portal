@@ -653,7 +653,7 @@ function AnnouncementPosters({ items, lang, user, canManageAny, onDelete, onEdit
   return (
     <div
       className="mb-8"
-      style={{ background: 'var(--navy-dark)', borderRadius: 12, padding: 20 }}
+      style={{ background: 'var(--navy-dark)', padding: 20 }}
       // Mouse only, so a tap on a tablet cannot leave it stuck on pause.
       onPointerEnter={e => { if (e.pointerType === 'mouse') setHover(true); }}
       onPointerLeave={() => { setHover(false); dragRef.current = null; }}
@@ -873,6 +873,8 @@ export default function AnnouncementsPage() {
     <div className="an-page">
       <style>{AN_CSS}</style>
 
+      
+
       <PageHeader
         breadcrumb={lang === 'sw' ? 'Mawasiliano' : 'Communication'}
         title={t('announcements')}
@@ -883,6 +885,17 @@ export default function AnnouncementsPage() {
           </button>
         )}
       />
+
+         {!loading && items.length > 0 && (
+        <AnnouncementShowcase
+          items={carouselItems}
+          lang={lang}
+          user={user}
+          canManageAny={canManageAny}
+          onDelete={setDeleteId}
+          onEdit={openEdit}
+        />
+      )}
 
       <div className="px-6 py-6 max-w-content">
         {loading ? (
@@ -899,14 +912,7 @@ export default function AnnouncementsPage() {
           </div>
         ) : (
           <>
-             <AnnouncementShowcase      
-              items={carouselItems}
-              lang={lang}
-              user={user}
-              canManageAny={canManageAny}
-              onDelete={setDeleteId}
-              onEdit={openEdit}
-            />
+       
 
             {listItems.length > 0 && (
               <>
