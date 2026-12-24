@@ -624,7 +624,7 @@ function AnnouncementPosters({ items, lang, user, canManageAny, onDelete, onEdit
   const dragRef = useRef(null);
   const sw = lang === 'sw';
 
-  const perView = Math.min(vw >= 1280 ? 3 : 2, items.length);
+    const perView = Math.min(vw >= 1280 ? 3 : vw > 768 ? 2 : 1, items.length);
   const maxPos  = items.length - perView;
   const current = Math.min(pos, maxPos);   // stays valid after a delete
   const gap = 20;
@@ -653,7 +653,7 @@ function AnnouncementPosters({ items, lang, user, canManageAny, onDelete, onEdit
   return (
     <div
       className="mb-8"
-      style={{ background: 'var(--navy-dark)', padding: 20 }}
+      style={{ background: 'var(--navy-dark)', padding: vw > 768 ? 20 : 12 }}
       // Mouse only, so a tap on a tablet cannot leave it stuck on pause.
       onPointerEnter={e => { if (e.pointerType === 'mouse') setHover(true); }}
       onPointerLeave={() => { setHover(false); dragRef.current = null; }}
@@ -676,8 +676,9 @@ function AnnouncementPosters({ items, lang, user, canManageAny, onDelete, onEdit
                 // Off-screen cards are kept out of keyboard focus.
                 visibility: visible ? 'visible' : 'hidden', transition: 'visibility 0.6s',
               }}>
-                <div style={{
-                  height: 'min(60vh, 520px)', background: 'var(--navy)', borderRadius: 8,
+                              <div style={{
+                  ...(vw > 768 ? { height: 'min(60vh, 520px)' } : { aspectRatio: '4 / 5' }),
+                  background: 'var(--navy)', borderRadius: 8,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
                 }}>
                   {it.image_url ? (
@@ -742,9 +743,7 @@ function AnnouncementShowcase(props) {
   }, []);
 
   if (vw === null) return null;
-  return vw > 768
-    ? <AnnouncementPosters {...props} vw={vw} />
-    : <AnnouncementCarousel {...props} />;
+   return <AnnouncementPosters {...props} vw={vw} />;
 }
 
 
