@@ -612,6 +612,143 @@ function itemToForm(item) {
   };
 }
 
+
+// ── Large screens: whole posters, 2–3 across ──────────────────────
+// Paste into the announcements page.js, just above "// ── List row".
+// It uses useState/useEffect/useRef, scopeOf, scopeKey and fmtDate,
+// which that file already has. No new imports.
+
+function AnnouncementPosters({ items, lang, user, canManageAny, onDelete, onEdit, vw }) {
+  const [pos, setPos]     = useState(0);
+  const [hover, setHover] = useState(false);
+  const dragRef = useRef(null);
+  const sw = lang === 'sw';
+
+  const perView = Math.min(vw >= 1280 ? 3 : 2, items.length);
+  const maxPos  = items.length - perView;
+  const current = Math.min(pos, maxPos);   // stays valid after a delete
+  const gap = 20;
+
+  const move = step =>
+    setPos(current + step > maxPos ? 0 : current + step < 0 ? maxPos : current + step);
+
+  // Auto-advance. Restarts after manual moves; pauses under the mouse.
+  useEffect(() => {
+    if (maxPos <= 0 || hover) return undefined;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const t = setTimeout(() => setPos(current >= maxPos ? 0 : current + 1), 7000);
+    return () => clearTimeout(t);
+  }, [current, maxPos, hover]);
+
+  const onPointerDown = e => { dragRef.current = e.clientX; };
+  const onPointerUp = e => {
+    if (dragRef.current === null) return;
+    const delta = e.clientX - dragRef.current;
+    dragRef.current = null;
+    if (maxPos > 0 && Math.abs(delta) > 40) move(delta < 0 ? 1 : -1);
+  };
+
+  const arrow = { position: 'static', transform: 'none' };
+
+  return (
+    <div
+      className="mb-8"
+      style={{ background: 'var(--navy-dark)', borderRadius: 12, padding: 20 }}
+      // Mouse only, so a tap on a tablet cannot leave it stuck on pause.
+      onPointerEnter={e => { if (e.pointerType === 'mouse') setHover(true); }}
+      onPointerLeave={() => { setHover(false); dragRef.current = null; }}
+    >
+      <div style={{ overflow: 'hidden', touchAction: 'pan-y' }} onPointerDown={onPointerDown} onPointerUp={onPointerUp}>
+        <div style={{
+          display: 'flex', gap, alignItems: 'stretch', transition: 'transform 0.6s ease',
+          transform: `translateX(calc(${-current} * (100% + ${gap}px) / ${perView}))`,
+        }}>
+          {items.map((it, i) => {
+            const sc      = scopeOf(it);
+            const title   = sw ? it.title_sw : it.title_en;
+            const canAct  = canManageAny || it.author_id === user?.id;
+            const visible = i >= current && i < current + perView;
+
+            return (
+              <article key={it.id} style={{
+                flex: `0 0 calc((100% - ${(perView - 1) * gap}px) / ${perView})`,
+                minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10,
+                // Off-screen cards are kept out of keyboard focus.
+                visibility: visible ? 'visible' : 'hidden', transition: 'visibility 0.6s',
+              }}>
+                <div style={{
+                  height: 'min(60vh, 520px)', background: 'var(--navy)', borderRadius: 8,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+                }}>
+                  {it.image_url ? (
+                    <img src={it.image_url} alt={title} draggable={false}
+                      style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                  ) : (
+                    <p className="font-display" style={{ padding: 28, textAlign: 'center', fontSize: 26, fontWeight: 800, color: 'var(--text-inverse)' }}>
+                      {title}
+                    </p>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span className="an-badge" data-scope={scopeKey(it)}>{sc.icon}{sc.label[lang] || sc.label.en}</span>
+                  <span style={{ fontSize: 11, color: 'rgba(255,255,255,.6)' }}>{fmtDate(it.created_at)}</span>
+                </div>
+
+                {it.image_url && (
+                  <h2 className="font-display" style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.3, color: 'var(--text-inverse)' }}>
+                    {title}
+                  </h2>
+                )}
+
+                <p style={{ fontSize: 13.5, lineHeight: 1.7, color: 'rgba(255,255,255,.75)', display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                  {sw ? it.body_sw : it.body_en}
+                </p>
+
+                <div style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,.55)' }}>{it.author_name}</span>
+                  {canAct && (
+                    <span style={{ display: 'flex', gap: 8 }}>
+                      <button type="button" className="an-act" onClick={() => onEdit(it)}>{sw ? 'Hariri' : 'Edit'}</button>
+                      <button type="button" className="an-act" data-kind="delete" onClick={() => onDelete(it.id)}>{sw ? 'Futa' : 'Delete'}</button>
+                    </span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {maxPos > 0 && (
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginTop: 20 }}>
+          <button type="button" className="an-arrow" style={arrow} aria-label={sw ? 'Iliyotangulia' : 'Previous'} onClick={() => move(-1)}>‹</button>
+          <button type="button" className="an-arrow" style={arrow} aria-label={sw ? 'Inayofuata' : 'Next'} onClick={() => move(1)}>›</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Picks the layout: posters above 768px, the existing carousel below.
+function AnnouncementShowcase(props) {
+  const [vw, setVw] = useState(null);
+
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    on();
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+
+  if (vw === null) return null;
+  return vw > 768
+    ? <AnnouncementPosters {...props} vw={vw} />
+    : <AnnouncementCarousel {...props} />;
+}
+
+
+
 export default function AnnouncementsPage() {
   const { user, lang, access } = useAuth();
   const { t }          = useTranslation(lang);
@@ -762,7 +899,7 @@ export default function AnnouncementsPage() {
           </div>
         ) : (
           <>
-            <AnnouncementCarousel
+             <AnnouncementShowcase      
               items={carouselItems}
               lang={lang}
               user={user}
