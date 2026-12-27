@@ -1196,15 +1196,15 @@ exports.listPhotos = async (req, res, next) => {
       [projectId]
     );
 
-    const [photos] = await db.execute(
-      `SELECT pph.*, u.full_name AS uploaded_by_name
-       FROM project_photos pph
-       LEFT JOIN users u ON u.id = pph.uploaded_by_id
-       WHERE pph.project_id = ?
-       ORDER BY pph.sort_order ASC, pph.taken_date DESC
-       LIMIT ? OFFSET ?`,
-      [projectId, limit, offset]
-    );
+  const [photos] = await db.execute(
+  `SELECT pph.*, u.full_name AS uploaded_by_name
+     FROM project_photos pph
+     LEFT JOIN users u ON u.id = pph.uploaded_by_id
+    WHERE pph.project_id = ?
+    ORDER BY pph.sort_order ASC, pph.taken_date DESC
+    LIMIT ${limit} OFFSET ${offset}`,
+  [projectId]
+);
 
     return res.json({
       success: true,
