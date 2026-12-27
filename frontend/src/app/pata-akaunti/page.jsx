@@ -698,7 +698,7 @@ export default function PhoneLogin() {
 
               Digits only: config/ahadiNumber.js canonicalises on the server
               and a letter would simply fail to match anything. */}
-          <div style={{ marginBottom: '1rem' }}>
+      {/*    <div style={{ marginBottom: '1rem' }}>
             <label className="po-label" htmlFor="ahadi-input">
               Namba ya ahadi <span style={{ fontWeight: 600, textTransform: 'none', letterSpacing: 0 }}>(si lazima)</span>
             </label>
@@ -719,6 +719,7 @@ export default function PhoneLogin() {
               autoComplete="off"
             />
           </div>
+          */}
 
           <p className="po-note">
             Unaweza kuingia tu kwa nambari ya simu ambayo usharika umeiandika

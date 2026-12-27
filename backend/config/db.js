@@ -13,7 +13,7 @@ const pool = mysql.createPool({
   database: process.env.DB_NAME     || 'church_portal',
 
   waitForConnections: true,
-  connectionLimit:    10,
+  connectionLimit:    30,
   queueLimit:         0,
 
   // ── Add these ──────────────────────────────────────
