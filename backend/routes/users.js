@@ -36,6 +36,9 @@ const {
   deleteUser,
   getStats,
   changePassword,
+  getRoleAccess,
+  removeExtraRole,
+  
   // Dependants (Feature 5)
   getDependants,
   addDependant,
@@ -84,6 +87,9 @@ router.get('/stats', requireMemberAccess('read'), getStats);
 
 // ── Users ────────────────────────────────────────────────────────────────────
 router.get('/',    requireMemberAccess('read'),  getUsers);
+
+router.get('/role-access', requireSuperAdmin, getRoleAccess);
+router.delete('/:id/roles', blockReadOnly, requireSuperAdmin, removeExtraRole);
 router.get('/:id', requireMemberAccess('read'),  getUser);
 
 router.put('/:id', blockReadOnly, requireMemberAccessOrSelf('write'), updateUser);

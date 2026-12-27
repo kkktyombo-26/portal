@@ -57,6 +57,8 @@ const { reachMember } = require('../config/memberReach');
 // One copy of that rule, shared with authController and pledgeController.
 const { enrolMember } = require('../services/pledgeEnrolment');
 
+const { listExtraRolesFor, removeRole } = require('../services/userRoles');
+
 const bcrypt = require('bcryptjs');
 
 const {
@@ -69,6 +71,10 @@ const {
   memberColumns,
   isSuperAdmin,
   isReadOnly,
+  keyFor,
+  canCombine,
+  serializeGrant,
+  allKeys,
 } = require('../config/permissions');
 const ahadi = require('../config/ahadiNumber');
 // A MySQL DATE column refuses an ISO timestamp outright and takes the whole
@@ -387,6 +393,17 @@ exports.updateUser = async (req, res, next) => {
           success: false,
           message: "Role 'admin' requires a department.",
         });
+      }
+
+      if (body.role !== undefined) {
+        const extraByUser = await listExtraRolesFor([targetId]);
+        const extra = extraByUser.get(Number(targetId)) || [];
+        const combo = canCombine([
+          keyFor(body.role, body.department),
+          ...extra.map(r => keyFor(r.role, r.department)),
+        ]);
+        if (!combo.ok)
+          return res.status(400).json({ success: false, message: combo.reason });
       }
 
       push(fields, params, 'role', body.role, ALLOWED.role);
@@ -759,5 +776,43 @@ exports.changePassword = async (req, res, next) => {
     await db.execute('UPDATE users SET password = ? WHERE id = ?', [hash, targetId]);
 
     res.json({ success: true, message: 'Password updated successfully.' });
+  } catch (err) { next(err); }
+};
+
+
+exports.getRoleAccess = async (req, res, next) => {
+  try {
+    const [users] = await db.execute(
+      `SELECT id, role, department FROM users
+        WHERE role <> 'member' OR id IN (SELECT user_id FROM user_roles)`
+    );
+    const extraByUser = await listExtraRolesFor(users.map(u => u.id));
+    const byUser = {};
+    for (const u of users) {
+      const roles = extraByUser.get(Number(u.id)) || [];
+      byUser[u.id] = {
+        roles,
+        access: serializeGrant({ role: u.role, department: u.department, roles }),
+      };
+    }
+    const catalog = Object.fromEntries(allKeys().map(key => {
+      const [role, department = null] = key.split(':');
+      return [key, serializeGrant({ role, department })];
+    }));
+    res.json({ success: true, data: { byUser, catalog } });
+  } catch (err) { next(err); }
+};
+
+exports.removeExtraRole = async (req, res, next) => {
+  try {
+    if (Number(req.params.id) === Number(req.user.id))
+      return res.status(400).json({ success: false, message: 'You cannot change your own role.' });
+
+    const { role, department } = req.body || {};
+    const result = await removeRole(req.params.id, role, department);
+    if (!result.ok)
+      return res.status(400).json({ success: false, code: result.code, message: result.reason });
+
+    res.json({ success: true, message: 'Role removed.' });
   } catch (err) { next(err); }
 };

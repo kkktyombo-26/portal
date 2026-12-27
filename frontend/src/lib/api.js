@@ -105,6 +105,7 @@ export const API_REVISION = {
     'BSS-KKKT-2026-041  pledgeApi.previewMemberSms / sendMemberSms (pledge SMS)',
     'BSS-KKKT-2026-042  projectApi.list* renamed to match the controller',
     'BSS-KKKT-2026-046  userApi.previewMemberSms / sendMemberSms (member SMS)',
+    'BSS-KKKT-2026-XXX  userApi.getRoleAccess / removeRole (leaders page)',
     'BSS-KKKT-2026-050  authApi.getPending / approveUser / rejectUser',
     'BSS-KKKT-2026-053  own pledges need no sadaka grant (notes below)',
     'BSS-KKKT-2026-067  requestPhoneOTP refuses a number not in the register',
@@ -291,6 +292,18 @@ export const userApi = {
   update:   (id, d)  => api.put(`/users/${id}`, d),
   delete:   (id)     => api.delete(`/users/${id}`),
   getStats: ()       => api.get('/users/stats'),
+
+    getStats: ()       => api.get('/users/stats'),
+
+  // ── Leaders page: roles and permissions ─────────────────────────────────
+  // Both are super_admin only; the server enforces it.
+
+  /** GET /api/users/role-access → { success, data: { byUser, catalog } } */
+  getRoleAccess: () => api.get('/users/role-access'),
+
+  /** DELETE /api/users/:id/roles — removes one EXTRA role, not the main one. */
+  removeRole: (id, role, department = null) =>
+    api.delete(`/users/${id}/roles`, { data: { role, department } }),
 
   /**
    * ⚠ This sent `limit: 500`, which express-validator rejects outright — so

@@ -6,7 +6,8 @@ import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
 import Toast from '../../../components/ui/Toast';
 import RoleBadge from '../../../components/ui/RoleBadge';
-import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../../lib/permissions';
+import RoleAccess from '../../../components/ui/RoleAccess';
+import { ROLE_LABELS, DEPARTMENT_LABELS, roleLabel } from '../../../lib/permissions';
 
 const pick = (map, key, lang) => map[key]?.[lang === 'sw' ? 'sw' : 'en'] ?? map[key]?.en ?? key;
 
@@ -27,11 +28,14 @@ function Avatar({ src, name }) {
 export default function LeadersPage() {
   const { user, lang, access } = useAuth();
   const sw = lang === 'sw';
+  const lc = sw ? 'sw' : 'en';
   const [people, setPeople] = useState([]);
+  const [info, setInfo] = useState({ byUser: {}, catalog: {} });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [edit, setEdit] = useState(null); // { person, role, department }
+  const [removing, setRemoving] = useState(null); // { person, role, department, primary }
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -42,8 +46,9 @@ export default function LeadersPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await userApi.getAll();
+      const [res, roles] = await Promise.all([userApi.getAll(), userApi.getRoleAccess()]);
       setPeople(res.data?.data ?? []);
+      setInfo(roles.data.data);
       setError('');
     } catch (e) {
       setError(e.message);
@@ -65,30 +70,43 @@ export default function LeadersPage() {
     );
   }
 
+  const isLeader = p => (p.role && p.role !== 'member') || info.byUser[p.id]?.roles.length > 0;
+
   // No search: leaders only. Searching looks through everyone, so a member can be appointed.
   const q = search.trim().toLowerCase();
-  const shown = people.filter(p =>
-    q ? p.full_name?.toLowerCase().includes(q) : p.role && p.role !== 'member'
-  );
+  const shown = people.filter(p => (q ? p.full_name?.toLowerCase().includes(q) : isLeader(p)));
 
-  // One section per role, in the order ROLE_LABELS defines them.
+  // One section per main role, in the order ROLE_LABELS defines them.
   const groups = Object.keys(ROLE_LABELS)
     .map(role => [role, shown.filter(p => (p.role || 'member') === role)])
     .filter(([, list]) => list.length);
 
-  const save = async () => {
-    const { person, role, department } = edit;
+  const run = async (action, done, message) => {
     try {
       setSaving(true);
-      await userApi.update(person.id, { role, department: role === 'admin' ? department : null });
-      setEdit(null);
-      notify(sw ? 'Cheo kimebadilishwa' : 'Role changed');
+      await action();
+      done(null);
+      notify(message);
       load();
     } catch (e) {
       notify(e.message, 'error');
     } finally {
       setSaving(false);
     }
+  };
+
+  const save = () => {
+    const { person, role, department } = edit;
+    run(() => userApi.update(person.id, { role, department: role === 'admin' ? department : null }),
+      setEdit, sw ? 'Cheo kimebadilishwa' : 'Role changed');
+  };
+
+  const remove = () => {
+    const { person, role, department, primary } = removing;
+    run(() => primary
+      ? userApi.update(person.id, { role: 'member', department: null })
+      : userApi.removeRole(person.id, role, department),
+    setRemoving, sw ? 'Cheo kimeondolewa' : 'Role removed');
   };
 
   const unchanged = edit && edit.role === (edit.person.role || 'member')
@@ -99,7 +117,7 @@ export default function LeadersPage() {
       <PageHeader
         breadcrumb={sw ? 'Watu' : 'People'}
         title={sw ? 'Viongozi' : 'Leaders'}
-        subtitle={`${people.filter(p => p.role && p.role !== 'member').length} ${sw ? 'viongozi' : 'leaders'}`}
+        subtitle={`${people.filter(isLeader).length} ${sw ? 'viongozi' : 'leaders'}`}
       />
 
       <div style={{ padding: '20px clamp(18px, 4vw, 40px)' }}>
@@ -124,28 +142,58 @@ export default function LeadersPage() {
             </h2>
             {list.map(p => {
               const isSelf = Number(p.id) === Number(user?.id);
+              const held = info.byUser[p.id];
+              const roles = held
+                ? [{ role: p.role, department: p.department, primary: true }, ...held.roles].filter(r => r.role && r.role !== 'member')
+                : [];
               return (
-                <div key={p.id} className="flex items-center justify-between" style={{ gap: 12, padding: '12px 0', borderBottom: '1px solid var(--border-subtle)' }}>
-                  <div className="flex items-center gap-3" style={{ minWidth: 0 }}>
-                  <Avatar src={p.profile_photo_url} name={p.full_name} />
-                  <div style={{ minWidth: 0 }}>
-                    <p className="text-sm font-semibold" style={{ margin: 0, color: 'var(--text-primary)' }}>{p.full_name}</p>
-                    <div className="flex items-center gap-2" style={{ flexWrap: 'wrap', marginTop: 3 }}>
-                      <RoleBadge role={p.role} lang={lang} />
-                      <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
-                        {[p.department && pick(DEPARTMENT_LABELS, p.department, lang), p.jumuiya, p.phone].filter(Boolean).join(', ')}
-                      </span>
+                <div key={p.id} style={{ padding: '12px 0', borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between" style={{ gap: 12 }}>
+                    <div className="flex items-center gap-3" style={{ minWidth: 0 }}>
+                      <Avatar src={p.profile_photo_url} name={p.full_name} />
+                      <div style={{ minWidth: 0 }}>
+                        <p className="text-sm font-semibold" style={{ margin: 0, color: 'var(--text-primary)' }}>{p.full_name}</p>
+                        <div className="flex items-center gap-2" style={{ flexWrap: 'wrap', marginTop: 3 }}>
+                          <RoleBadge role={p.role} lang={lang} />
+                          <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                            {[p.department && pick(DEPARTMENT_LABELS, p.department, lang), p.jumuiya, p.phone].filter(Boolean).join(', ')}
+                          </span>
+                        </div>
+                      </div>
                     </div>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={isSelf}
+                      title={isSelf ? (sw ? 'Huwezi kubadili cheo chako' : 'You cannot change your own role') : undefined}
+                      onClick={() => setEdit({ person: p, role: p.role || 'member', department: p.department || '' })}
+                    >
+                      {isSelf ? (sw ? 'Wewe' : 'You') : (sw ? 'Badili cheo' : 'Change role')}
+                    </button>
                   </div>
-                  </div>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={isSelf}
-                    title={isSelf ? (sw ? 'Huwezi kubadili cheo chako' : 'You cannot change your own role') : undefined}
-                    onClick={() => setEdit({ person: p, role: p.role || 'member', department: p.department || '' })}
-                  >
-                    {isSelf ? (sw ? 'Wewe' : 'You') : (sw ? 'Badili cheo' : 'Change role')}
-                  </button>
+
+                  {roles.length > 0 && (
+                    <details style={{ marginTop: 8 }}>
+                      <summary className="text-xs font-semibold" style={{ cursor: 'pointer', color: 'var(--navy)' }}>
+                        {sw ? 'Vyeo na ruhusa' : 'Roles and permissions'}
+                      </summary>
+                      {roles.map(r => (
+                        <div key={`${r.role}:${r.department || ''}`} className="flex items-center justify-between" style={{ gap: 12, marginTop: 8 }}>
+                          <span className="text-sm">
+                            {roleLabel(r, lc)} ({r.primary ? (sw ? 'cheo kikuu' : 'main role') : (sw ? 'cheo cha ziada' : 'extra role')})
+                          </span>
+                          {!isSelf && (
+                            <button className="btn btn-secondary btn-sm" onClick={() => setRemoving({ person: p, ...r })}>
+                              {sw ? 'Ondoa cheo' : 'Remove role'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      <p className="text-xs font-semibold" style={{ margin: '12px 0 0' }}>
+                        {sw ? 'Anachoweza kufanya (vyeo vyote)' : 'What they can do (all roles combined)'}
+                      </p>
+                      <RoleAccess grant={held.access} lang={lang} />
+                    </details>
+                  )}
                 </div>
               );
             })}
@@ -156,7 +204,7 @@ export default function LeadersPage() {
       <Modal isOpen={!!edit} onClose={() => setEdit(null)} title={edit?.person.full_name}>
         {edit && (
           <>
-            <label className="form-label">{sw ? 'Cheo' : 'Role'}</label>
+            <label className="form-label">{sw ? 'Cheo kikuu' : 'Main role'}</label>
             <select className="select" value={edit.role} onChange={e => setEdit({ ...edit, role: e.target.value, department: '' })}>
               {Object.keys(ROLE_LABELS).map(r => <option key={r} value={r}>{pick(ROLE_LABELS, r, lang)}</option>)}
             </select>
@@ -171,6 +219,15 @@ export default function LeadersPage() {
               </>
             )}
 
+            {(edit.role !== 'admin' || edit.department) && (
+              <>
+                <p className="text-xs font-semibold" style={{ margin: '14px 0 0' }}>
+                  {sw ? 'Cheo hiki kinaruhusu' : 'This role allows'}
+                </p>
+                <RoleAccess grant={info.catalog[edit.role === 'admin' ? `admin:${edit.department}` : edit.role]} lang={lang} />
+              </>
+            )}
+
             {edit.role === 'super_admin' && edit.person.role !== 'super_admin' && (
               <p className="text-xs" style={{ color: 'var(--danger)' }}>
                 {sw ? 'Mtu huyu atapata ruhusa zote.' : 'This person will get full access, including changing roles.'}
@@ -181,6 +238,27 @@ export default function LeadersPage() {
               <button className="btn btn-secondary" onClick={() => setEdit(null)}>{sw ? 'Ghairi' : 'Cancel'}</button>
               <button className="btn btn-primary" onClick={save} disabled={saving || unchanged || (edit.role === 'admin' && !edit.department)}>
                 {saving ? '…' : (sw ? 'Badili cheo' : 'Change role')}
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
+
+      <Modal isOpen={!!removing} onClose={() => setRemoving(null)} title={removing?.person.full_name}>
+        {removing && (
+          <>
+            <p className="text-sm">
+              {sw ? 'Ondoa cheo cha ' : 'Remove the role '}<strong>{roleLabel(removing, lc)}</strong>?
+            </p>
+            <p className="text-xs">
+              {removing.primary
+                ? (sw ? 'Cheo kikuu kitakuwa Msharika. Vyeo vya ziada vitabaki.' : 'Their main role becomes Member. Any extra roles stay.')
+                : (sw ? 'Vyeo vingine vitabaki.' : 'Their other roles stay.')}
+            </p>
+            <div className="flex gap-2 justify-end" style={{ marginTop: 20 }}>
+              <button className="btn btn-secondary" onClick={() => setRemoving(null)}>{sw ? 'Ghairi' : 'Cancel'}</button>
+              <button className="btn btn-primary" onClick={remove} disabled={saving}>
+                {saving ? '…' : (sw ? 'Ondoa cheo' : 'Remove role')}
               </button>
             </div>
           </>
