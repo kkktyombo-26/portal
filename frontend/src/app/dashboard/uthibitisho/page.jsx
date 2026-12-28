@@ -15,7 +15,8 @@
  * the operational list: a member who has never verified cannot sign in at
  * all, and nothing else in the system can tell you who they are. Both halves
  * come from one query, so showing only one would have cost the same and told
- * less.
+ * less. The screen opens on the verified half; the never-verified half has its
+ * own full download in the toolbar.
  *
  * ⚠ THIS SCREEN HAS NO ACTIONS, DELIBERATELY
  * No "resend code", no "verify for them", no row menu. Triggering an OTP
@@ -38,9 +39,9 @@
  * variables only.
  *
  * ⚠ STILL NO ACTIONS. The restyle adds nothing clickable to a row — the
- *   toolbar's refresh and CSV download and the incomplete-registrations toggle
- *   are the only controls, exactly as before. Nothing here should ever look
- *   like a row menu.
+ *   toolbar's refresh, its two CSV downloads and the incomplete-registrations
+ *   toggle are the only controls. Nothing here should ever look like a row
+ *   menu.
  *
  * ⚠ THE COVERAGE FIGURE IS DRAWN, NOT JUST PRINTED. A thin gold bar under the
  *   strip is filled to the verified percentage. It is the one number on this
@@ -82,6 +83,29 @@ const show = (row, key) => {
   const v = row?.[key];
   return v === undefined || v === null || v === '' ? '—' : String(v);
 };
+
+/** Turn rows into a CSV and hand it to the browser. cols = [[key, label]]. */
+const downloadCsv = (filename, cols, rows) => {
+  const esc = (v) => {
+    const s = v === undefined || v === null ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const head = cols.map(([, label]) => esc(label)).join(',');
+  const body = rows.map((r) => cols.map(([k]) => esc(r[k])).join(','));
+  const csv = [head, ...body].join('\n');
+
+  // A byte-order mark (written as an escape so it cannot be lost in an
+  // editor) so Excel opens the Swahili headers as UTF-8 rather than mojibake.
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+const today = () => new Date().toISOString().slice(0, 10);
 
 const TABS = [
   { key: 'all',      en: 'Everyone',       sw: 'Wote'              },
@@ -136,7 +160,7 @@ export default function VerificationRegisterPage() {
   const { t } = useTranslation(lang);
   const sw = lang !== 'en';
 
-  const [status, setStatus]   = useState('all');
+  const [status, setStatus]   = useState('verified');
   const [query, setQuery]     = useState('');
   const [search, setSearch]   = useState('');
   const [offset, setOffset]   = useState(0);
@@ -144,6 +168,7 @@ export default function VerificationRegisterPage() {
   const [data, setData]       = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState('');
+  const [exporting, setExporting] = useState(false);
 
   const [incomplete, setIncomplete]       = useState(null);
   const [showIncomplete, setShowIncomplete] = useState(false);
@@ -210,34 +235,67 @@ export default function VerificationRegisterPage() {
    */
   const exportCsv = () => {
     if (!rows.length) return;
-    const cols = [
-      ['ahadi_number',     sw ? 'Namba ya Ahadi' : 'Pledge No'],
-      ['full_name',        sw ? 'Jina'           : 'Name'],
-      ['phone',            sw ? 'Simu'           : 'Phone'],
-      ['jumuiya',          sw ? 'Jumuiya'        : 'Community'],
-      ['last_verified_at', sw ? 'Mara ya Mwisho' : 'Last Verified'],
-      ['verified_count',   sw ? 'Mara Ngapi'     : 'Times'],
-    ];
-    const esc = (v) => {
-      const s = v === undefined || v === null ? '' : String(v);
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const body = rows.map((r) => cols.map(([k]) => {
-      if (k === 'last_verified_at') return stamp(r[k]) ?? '';
-      if (k === 'verified_count')   return r[k] ?? 0;
-      return r[k] ?? '';
-    }).map(esc).join(','));
-    const csv = [cols.map(([, label]) => esc(label)).join(','), ...body].join('\n');
+    downloadCsv(
+      `uthibitisho-${status}-${today()}.csv`,
+      [
+        ['ahadi_number',     sw ? 'Namba ya Ahadi' : 'Pledge No'],
+        ['full_name',        sw ? 'Jina'           : 'Name'],
+        ['phone',            sw ? 'Simu'           : 'Phone'],
+        ['jumuiya',          sw ? 'Jumuiya'        : 'Community'],
+        ['last_verified_at', sw ? 'Mara ya Mwisho' : 'Last Verified'],
+        ['verified_count',   sw ? 'Mara Ngapi'     : 'Times'],
+      ],
+      rows.map((r) => ({
+        ...r,
+        last_verified_at: stamp(r.last_verified_at),
+        verified_count:   r.verified_count ?? 0,
+      })),
+    );
+  };
 
-    // A byte-order mark (written as an escape so it cannot be lost in an
-    // editor) so Excel opens the Swahili headers as UTF-8 rather than mojibake.
-    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url;
-    a.download = `uthibitisho-${status}-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  /**
+   * Download EVERY member who has never verified, whatever is on screen.
+   *
+   * Pages through the same list endpoint with status 'never', so it carries
+   * the caller's own field tier and cannot widen it. The file is written only
+   * after every page has arrived: a failed request gives an error, not a
+   * short list.
+   */
+  const exportNeverCsv = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      const all = [];
+      for (;;) {
+        const res = await verificationApi.list({
+          status: 'never', q: '', limit: VERIFICATIONS_PAGE_DEFAULT, offset: all.length,
+        });
+        const page = res.data?.data;
+        const got = page?.rows ?? [];
+        all.push(...got);
+        if (!got.length || all.length >= page?.total) break;
+      }
+      if (!all.length) {
+        setError(sw ? 'Hakuna anayesubiri kuthibitisha.' : 'No member is left to verify.');
+        return;
+      }
+      downloadCsv(
+        `hawajathibitisha-${today()}.csv`,
+        [
+          ['ahadi_number', sw ? 'Namba ya Ahadi' : 'Pledge No'],
+          ['full_name',    sw ? 'Jina'           : 'Name'],
+          ['phone',        sw ? 'Simu'           : 'Phone'],
+        ],
+        all,
+      );
+    } catch (err) {
+      setError(
+        err?.response?.data?.message ||
+        (sw ? 'Imeshindwa kupakua orodha.' : 'Could not download the list.')
+      );
+    } finally {
+      setExporting(false);
+    }
   };
 
   // Outside the header band on purpose: someone without the grant should not
@@ -392,6 +450,17 @@ export default function VerificationRegisterPage() {
                 title={sw ? 'Hupakua safu zilizoonyeshwa hapa pekee' : 'Downloads only the rows shown on this page'}
               >
                 {sw ? 'Pakua ukurasa huu (CSV)' : 'Download this page (CSV)'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={exportNeverCsv}
+                disabled={exporting}
+                title={sw ? 'Hupakua wote ambao hawajathibitisha' : 'Downloads every member who has never verified'}
+              >
+                {exporting
+                  ? (sw ? 'Inapakua…' : 'Downloading…')
+                  : (sw ? 'Pakua wasiothibitisha (CSV)' : 'Download never verified (CSV)')}
               </button>
               <button type="button" className="btn btn-secondary btn-sm" style={{ borderRadius: 99 }} onClick={load} disabled={loading}>
                 {loading ? (sw ? 'Inapakia…' : 'Loading…') : (sw ? 'Onyesha upya' : 'Refresh')}
