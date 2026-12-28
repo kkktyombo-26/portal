@@ -66,6 +66,12 @@ import { roleLabel } from '../../lib/permissions';
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 const ICONS = {
+    home: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 10.5L12 3l9 7.5"/>
+      <path d="M5 9v12h5v-6h4v6h5V9"/>
+    </svg>
+  ),
   dashboard: (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
@@ -797,6 +803,25 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
 
         {/* ── Navigation (accordion) ────────────────────────────── */}
         <nav className="flex-1 overflow-y-auto py-3 scrollbar-thin scrollbar-thumb-rounded scrollbar-thumb-border scrollbar-track-transparent">
+            {/* Public landing page: outside the accordion, so it never collapses */}
+          <Link
+            href="/"
+            onClick={onMobileClose}
+            className="block no-underline"
+            style={{
+              borderBottom: '1px solid rgba(255,255,255,.08)',
+              paddingBottom: '8px',
+              marginBottom: '8px',
+            }}
+          >
+            <NavItem
+              active={false}
+              icon={ICONS.home}
+              label={lang === 'sw' ? 'Home' : 'Home'}
+            />
+          </Link>
+          
+          
           {navSections.map((section) => {
             const sectionLabel = lang === 'sw' ? section.labelSw : section.labelEn;
             return (
