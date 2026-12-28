@@ -1,4 +1,8 @@
 import api from './api';
+import { isAuthenticated } from './auth';
+
+const save = (sub) => api.post(
+  isAuthenticated() ? '/push/subscribe' : '/push/subscribe-public', sub.toJSON());
 
 const KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 
@@ -18,7 +22,7 @@ const current = async () =>
 export async function syncPush() {
   const sub = await current();
   if (!sub || Notification.permission !== 'granted') return false;
-  await api.post('/push/subscribe', sub.toJSON());
+  await save(sub);
   return true;
 }
 
@@ -28,7 +32,7 @@ export async function enablePush() {
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription()
     || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(KEY) });
-  await api.post('/push/subscribe', sub.toJSON());
+  await save(sub);
   return true;
 }
 

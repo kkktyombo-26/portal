@@ -49,4 +49,12 @@ async function pushToRegistryAdmins(payload) {
   } catch (err) { console.error('[push]', err.message); }
 }
 
-module.exports = { hash, pushToUser, pushToRegistryAdmins };
+async function pushToAll(payload) {
+  if (!enabled) return;
+  try {
+    const [rows] = await db.execute('SELECT * FROM push_subscriptions');
+    await send(rows, payload);
+  } catch (err) { console.error('[push]', err.message); }
+}
+
+module.exports = { hash, pushToUser, pushToRegistryAdmins, pushToAll };
