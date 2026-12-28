@@ -45,7 +45,7 @@ export default function InstallButton({ lang = 'sw', className = 'btn btn-ghost-
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, ...style }}>
       <button type="button" onClick={install} className={className} style={{ width: '100%', borderRadius: 99 }}
         aria-expanded={ios ? help : undefined}>
-        {sw ? 'Sakinisha App' : 'Install App'}
+        {sw ? 'Download App' : 'Install App'}
       </button>
       {help && (
         <p style={{ fontSize: 13, lineHeight: 1.6, color: 'rgba(255,255,255,0.75)', textAlign: 'center', maxWidth: 320 }}>
