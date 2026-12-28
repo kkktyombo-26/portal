@@ -579,7 +579,7 @@ function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
             {authed ? t.go_portal : t.login}
           </Link>
 
-                    <InstallButton lang={lang} style={{ marginTop: 10 }} />
+                  
         </div>
       </div>
     </>
@@ -1825,7 +1825,7 @@ export default function LandingPage() {
               {t.portal_login}
             </Link>
 
-        <InstallButton lang={lang} style={isMob ? { width: '100%' } : undefined} />
+       
           </div>
         </div>
       </section>
