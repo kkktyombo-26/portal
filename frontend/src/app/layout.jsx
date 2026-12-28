@@ -1,5 +1,6 @@
 import './globals.css';
 import { AuthProvider } from '../hooks/useAuth';
+import RegisterSW from '../components/RegisterSW';
 
 export const metadata = {
   title: 'KKKT DMP Yombo | Kanisa La Kiinjili La Kilutheri',
@@ -41,8 +42,11 @@ export default function RootLayout({ children }) {
           href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;0,700;0,800;1,400;1,600&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
           rel="stylesheet"
         />
+        <link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#0b1437" />
       </head>
       <body>
+         <RegisterSW />
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

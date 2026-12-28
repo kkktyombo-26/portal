@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { isAuthenticated } from '../lib/auth';
 import api, { siteContentApi } from '../lib/api';
+import InstallButton from '../components/InstallButton';
 
 
 
@@ -577,6 +578,8 @@ function MobileDrawer({ open, onClose, lang, switchLang, authed, t }) {
           <Link href={authed ? '/dashboard' : '/auth/login'} onClick={onClose} className="btn btn-primary btn-lg" style={{ width: '100%', borderRadius: 99 }}>
             {authed ? t.go_portal : t.login}
           </Link>
+
+                    <InstallButton lang={lang} style={{ marginTop: 10 }} />
         </div>
       </div>
     </>
@@ -1821,6 +1824,8 @@ export default function LandingPage() {
             <Link href="/auth/login" style={{ fontSize: 13.5, fontWeight: 700, color: '#fff', textDecoration: 'none', borderBottom: '2px solid var(--gold)', paddingBottom: 2 }}>
               {t.portal_login}
             </Link>
+
+        <InstallButton lang={lang} style={isMob ? { width: '100%' } : undefined} />
           </div>
         </div>
       </section>
