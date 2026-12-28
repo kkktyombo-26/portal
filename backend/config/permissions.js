@@ -150,6 +150,11 @@ const FIELD_TIERS = {
     'u.is_confirmed', 'u.confirmation_date',
     'u.takes_communion',
     'u.cv_url',
+    // FIELD_TIERS.full: add
+'u.is_student', 'u.school_name', 'u.student_until',
+'u.pledge_holder_id', 'u.claimed_ahadi',
+
+
   ],
 
   // Pastoral tier. Carried over from LEADER_COLUMNS (BSS-KKKT-2026-001):
@@ -163,6 +168,11 @@ const FIELD_TIERS = {
     'u.gender', 'u.member_status',
     'u.occupation', 'u.workplace',
     'u.jumuiya', 'u.block_no', 'u.area_name',
+
+    // FIELD_TIERS.leader and FIELD_TIERS.basic: add
+'u.is_student', 'u.pledge_holder_id',
+
+
   ],
 
   // Administrative tier — the four fields named in the role spec, plus id
@@ -171,6 +181,7 @@ const FIELD_TIERS = {
     'u.id', 'u.ahadi_number', 'u.namba_ya_usharika',
     'u.full_name', 'u.phone',
     'u.jumuiya', 'u.area_name',
+    'u.is_student', 'u.pledge_holder_id',
   ],
 };
 
@@ -765,9 +776,12 @@ function memberColumns(user) {
   if (!view.canRead) return null;
 
   let cols = FIELD_TIERS[view.fields] || FIELD_TIERS.basic;
-  if (!can(user, MODULES.AHADI_NUMBER, 'read')) {
-    cols = cols.filter(c => c !== 'u.ahadi_number');
-  }
+ // memberColumns(): extend the existing ahadi filter, so a role that
+// can't see pledge numbers can't see a claimed one either
+if (!can(user, MODULES.AHADI_NUMBER, 'read')) {
+  cols = cols.filter(c => c !== 'u.ahadi_number' && c !== 'u.claimed_ahadi');
+}
+  
   return cols.join(', ');
 }
 

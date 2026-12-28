@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
-
+const { placeStudent, linkWaitingStudents } = require('../services/studentPledge');
 const { broadcast, notifyUser } = require('../socket/index');
 const { sendNotification, sendWelcomeEmail } = require('../services/emailService');
 const { requestPhoneOTP, verifyPhoneOTP } =
@@ -367,134 +367,107 @@ exports.register = async (req, res, next) => {
 };
 
 
-// ═══════════════════════════════════════════════════════════
-// POST /api/auth/admin-create  — pastor / elder only
-// Creates a fully active member, bypassing the OTP flow.
-// Handles all profile fields + dependants + ministries.
-// ═══════════════════════════════════════════════════════════
+// Spreadsheets say "Ndio" or "Yes" as often as true or 1.
+function isYes(val) {
+  return ['1', 'true', 'yes', 'ndio', 'ndiyo']
+    .includes(String(val ?? '').trim().toLowerCase());
+}
 
+// Linking must never turn a saved member into a reported failure.
+async function adoptStudents(holderId, canon) {
+  try {
+    await linkWaitingStudents(holderId, canon);
+  } catch (err) {
+    console.error(`[students] linking to holder ${holderId} failed:`, err.message);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+// POST /api/auth/admin-create
+// ═══════════════════════════════════════════════════════════
 exports.adminCreateUser = async (req, res, next) => {
   try {
-    // BSS-KKKT-2026-016. The Add Member screen can post a date picked by a
-    // browser as a full ISO timestamp; a DATE column refuses it and takes
-    // the INSERT with it. Normalised before anything is read off the body.
+    // BSS-KKKT-2026-016. Normalise dates before anything is read off the body.
     const { body: reqBody, invalid: badDates } = normaliseDates(req.body);
     if (badDates.length) return res.status(400).json(invalidDateResponse(badDates));
 
     const {
-      // ── Account ──────────────────────────────────────────
-      full_name,
-      email,
-      phone,
+      // Account
+      full_name, email, phone,
       role: wantedRole,
       department: wantedDepartment,
-      group_id,
-      namba_ya_usharika,
-      ahadi_number,
+      group_id, namba_ya_usharika, ahadi_number,
       password: suppliedPassword,
 
-      // ── Personal ─────────────────────────────────────────
-      gender,
-      date_of_birth,
-      place_of_birth,
-      member_since,
-      member_status,
-      willing_to_volunteer,
-      profile_photo_url,
-      cv_url,
+      // Personal
+      gender, date_of_birth, place_of_birth, member_since, member_status,
+      willing_to_volunteer, profile_photo_url, cv_url,
 
-      // ── Marital ──────────────────────────────────────────
-      marital_status,
-      marriage_type,
-      marriage_date,
-      marriage_place,
-      spouse_name,
-      spouse_phone,
-      cohabiting_partner_name,
+      // Marital
+      marital_status, marriage_type, marriage_date, marriage_place,
+      spouse_name, spouse_phone, cohabiting_partner_name,
 
-      // ── Professional ─────────────────────────────────────
-      occupation,
-      workplace,
-      education,
-      profession,
+      // Professional
+      occupation, workplace, education, profession,
 
-      // ── Residence ────────────────────────────────────────
-      street,
-      district,
-      region,
-      postal_code,
-      area_name,
-      block_no,
-      jumuiya,
-      slp,
-      previous_church,
-      neighbour_member_name,
-      neighbour_member_phone,
-      elder_name,
-      elder_phone,
+      // Student
+      is_student, school_name, student_until,
 
-      // ── Spiritual ────────────────────────────────────────
-      baptism_date,
-      confirmation_date,
+      // Residence
+      street, district, region, postal_code, area_name, block_no, jumuiya, slp,
+      previous_church, neighbour_member_name, neighbour_member_phone,
+      elder_name, elder_phone,
+
+      // Spiritual
+      is_baptized, baptism_date, is_confirmed, confirmation_date,
       takes_communion,
 
-      // ── Relations ────────────────────────────────────────
+      // Relations and additional roles
       dependants  = [],
       ministries  = [],
-
-      // ── Additional roles (BSS-KKKT-2026-027) ─────────────
-      // [{ role, department }]. The PRIMARY role is `role` above; these are
-      // the others, written to user_roles once the member exists.
       extra_roles = [],
-    } = reqBody;   // normalised above — dates are YYYY-MM-DD, not timestamps
+    } = reqBody;
 
     // ── Role assignment gate ──────────────────────────────────
-    // The route lets registry admins (admin:katibu, admin:tehama) through,
-    // but only a super_admin may hand out a role above 'member'. Without
-    // this, a registry admin could create themselves a super_admin account.
     const assigned = resolveAssignedRole(req.user, wantedRole, wantedDepartment);
     if (assigned.error) {
       return res.status(403).json({ success: false, message: assigned.error });
     }
     const { role, department } = assigned;
 
-    // ── Require at least email or phone ──────────────────────
-    if (!email && !phone) {
+    if (!email && !phone && !String(ahadi_number ?? '').trim()) {
       return res.status(400).json({
         success: false,
-        message: 'At least an email address or phone number is required.',
+        message: 'At least an email address, phone number, or Ahadi Number is required.',
       });
     }
 
     // ── Duplicate guards ──────────────────────────────────────
     if (email) {
-      const [dup] = await db.execute(
-        'SELECT id FROM users WHERE email = ?', [email]
-      );
+      const [dup] = await db.execute('SELECT id FROM users WHERE email = ?', [email]);
       if (dup.length > 0) {
         return res.status(409).json({
-          success: false,
-          message: 'A user with this email already exists.',
+          success: false, message: 'A user with this email already exists.',
         });
       }
     }
 
     if (phone) {
-      const [dupPhone] = await db.execute(
-        'SELECT id FROM users WHERE phone = ?', [phone]
-      );
+      const [dupPhone] = await db.execute('SELECT id FROM users WHERE phone = ?', [phone]);
       if (dupPhone.length > 0) {
         return res.status(409).json({
-          success: false,
-          message: 'A user with this phone number already exists.',
+          success: false, message: 'A user with this phone number already exists.',
         });
       }
     }
 
-    // ── Pledge number (BSS-KKKT-2026-007) ─────────────────────
-    // Gated on the same grant userController.updateUser uses.
-    const ahadiRaw = String(ahadi_number ?? '').trim();
-    let ahadiCanon = null;
+    // ── Pledge number ─────────────────────────────────────────
+    // An adult OWNS the number. A student only points at whoever holds it.
+    const isStudent = isYes(is_student);
+    const ahadiRaw  = String(ahadi_number ?? '').trim();
+    let ahadiCanon = null;   // stored on this row (adults only)
+    let holderId   = null;   // student: the adult they sit under
+    let claimed    = null;   // student: number still waiting for its adult
 
     if (ahadiRaw !== '') {
       if (!can(req.user, MODULES.AHADI_NUMBER, 'write')) {
@@ -505,22 +478,27 @@ exports.adminCreateUser = async (req, res, next) => {
         });
       }
 
-      ahadiCanon = ahadi.canonical(ahadiRaw);
-      if (!ahadiCanon) {
+      const canon = ahadi.canonical(ahadiRaw);
+      if (!canon) {
         return res.status(400).json({
           success: false, code: 'AHADI_INVALID', message: ahadi.INVALID_MESSAGE,
         });
       }
 
-      const [dupAhadi] = await db.execute(
-        'SELECT id, full_name FROM users WHERE ahadi_number = ?', [ahadiCanon]
-      );
-      if (dupAhadi.length > 0) {
-        return res.status(409).json({
-          success: false,
-          message: `Pledge number ${ahadiCanon} is already issued to ` +
-                   `${dupAhadi[0].full_name}.`,
-        });
+      if (isStudent) {
+        ({ holderId, claimed } = await placeStudent(canon));
+      } else {
+        const [dupAhadi] = await db.execute(
+          'SELECT id, full_name FROM users WHERE ahadi_number = ?', [canon]
+        );
+        if (dupAhadi.length > 0) {
+          return res.status(409).json({
+            success: false,
+            message: `Pledge number ${canon} is already issued to ` +
+                     `${dupAhadi[0].full_name}.`,
+          });
+        }
+        ahadiCanon = canon;
       }
     }
 
@@ -529,7 +507,7 @@ exports.adminCreateUser = async (req, res, next) => {
     const rawPassword = suppliedPassword || generateTempPassword();
     const hashed      = await bcrypt.hash(rawPassword, 12);
 
-      // ── INSERT user ───────────────────────────────────────────
+    // ── INSERT user ───────────────────────────────────────────
     const fields = {
       full_name, email, password: hashed, role, department, group_id,
       phone, namba_ya_usharika, ahadi_number: ahadiCanon, profile_photo_url, cv_url,
@@ -542,11 +520,17 @@ exports.adminCreateUser = async (req, res, next) => {
 
       occupation, workplace, education, profession,
 
+      is_student: isStudent ? 1 : 0,
+      school_name, student_until,
+      pledge_holder_id: holderId,
+      claimed_ahadi: claimed,
+
       street, district, region, postal_code, area_name, block_no, jumuiya, slp,
       previous_church, neighbour_member_name, neighbour_member_phone,
       elder_name, elder_phone,
 
-      baptism_date, confirmation_date,
+      is_baptized: toBit(is_baptized), baptism_date,
+      is_confirmed: toBit(is_confirmed), confirmation_date,
       takes_communion: toBit(takes_communion),
 
       is_active: 1,
@@ -580,12 +564,9 @@ exports.adminCreateUser = async (req, res, next) => {
       );
     }
 
-    // ── Ministries ────────────────────────────────────────────
     await syncMinistries(newUserId, ministries);
 
-    // ── Additional roles (BSS-KKKT-2026-027) ──────────────────
-    // Same gate as the primary role: only a super_admin may hand these out.
-    // A refused entry does not undo the member; it is reported instead.
+    // ── Additional roles ──────────────────────────────────────
     const roleResults = [];
     const wantedExtra = Array.isArray(extra_roles) ? extra_roles.slice(0, 10) : [];
     if (wantedExtra.length && !isSuperAdmin(req.user)) {
@@ -605,11 +586,12 @@ exports.adminCreateUser = async (req, res, next) => {
       }
     }
 
-    // ── Church-wide campaigns (BSS-KKKT-2026-010) ──────────────
-    let enrolled = 0;
-    if (ahadiCanon) enrolled = await enrolMember(newUserId, req.user.id);
+    // ── Students waiting on this number, then campaigns ───────
+    if (ahadiCanon) await adoptStudents(newUserId, ahadiCanon);
 
-    // ── Welcome email ─────────────────────────────────────────
+    const enrollable = Boolean(ahadiCanon) || isStudent;
+    const enrolled = enrollable ? await enrolMember(newUserId, req.user.id) : 0;
+
     if (email) {
       sendWelcomeEmail(email, {
         memberName:        full_name,
@@ -619,7 +601,6 @@ exports.adminCreateUser = async (req, res, next) => {
       }).catch(err => console.error('⚠️  Welcome email failed:', err.message));
     }
 
-    // ── Broadcast ─────────────────────────────────────────────
     broadcast('member_added_by_admin', {
       id: newUserId, full_name, email: email || null, role, addedBy: req.user.name,
     });
@@ -633,12 +614,14 @@ exports.adminCreateUser = async (req, res, next) => {
       message:           `${full_name} has been added successfully.`,
       userId:            newUserId,
       ahadi_number:      ahadiCanon,
-      ...(ahadiCanon ? { enrolled_campaigns: enrolled } : {}),
+      ...(isStudent
+        ? { is_student: true, pledge_holder_id: holderId, claimed_ahadi: claimed }
+        : {}),
+      ...(enrollable ? { enrolled_campaigns: enrolled } : {}),
       ...(roleResults.length ? { extra_roles: roleResults } : {}),
       temporaryPassword: isGenerated ? rawPassword : undefined,
     });
   } catch (err) {
-    // 1062 = duplicate key, e.g. two clerks adding the same member at once.
     if (err.errno === 1062) {
       return res.status(409).json({
         success: false,
@@ -649,11 +632,9 @@ exports.adminCreateUser = async (req, res, next) => {
   }
 };
 
-
 // ═══════════════════════════════════════════════════════════
-// POST /api/auth/admin-bulk-create  — pastor / elder only
+// POST /api/auth/admin-bulk-create
 // ═══════════════════════════════════════════════════════════
-
 exports.adminBulkCreateUsers = async (req, res, next) => {
   try {
     const { users } = req.body;
@@ -668,7 +649,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     const results    = [];
     const seenPhones = new Set();
     const seenEmails = new Set();
-    const seenAhadis = new Set();
+    const seenAhadis = new Set();   // adults only
     const seenNames  = new Set();
 
     for (let i = 0; i < users.length; i++) {
@@ -681,46 +662,46 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
       const { body: data, invalid: badDates } = normaliseDates(users[i]);
       if (badDates.length) { skip(`Invalid date: ${badDates.join(', ')}`); continue; }
 
-      // Only a Super Admin may assign a role above member.
       const assigned = resolveAssignedRole(req.user, data.role, data.department);
       if (assigned.error) { skip(assigned.error); continue; }
       const { role, department } = assigned;
 
-      const phone = String(data.phone ?? '').trim() || null;
-      const email = String(data.email ?? '').trim() || null;
+      const phone     = String(data.phone ?? '').trim() || null;
+      const email     = String(data.email ?? '').trim() || null;
+      const isStudent = isYes(data.is_student);
 
-      // '0421' and '421' are the same pledge, so compare the canonical form.
-      const ahadiRaw   = String(data.ahadi_number ?? '').trim();
-      const ahadiCanon = ahadiRaw === '' ? null : ahadi.canonical(ahadiRaw);
+      const ahadiRaw = String(data.ahadi_number ?? '').trim();
+      const canon    = ahadiRaw === '' ? null : ahadi.canonical(ahadiRaw);
+      const ownAhadi = isStudent ? null : canon;
 
-      if (ahadiRaw !== '' && !ahadiCanon) {
+      if (ahadiRaw !== '' && !canon) {
         skip(`Invalid ahadi_number "${ahadiRaw}": ${ahadi.INVALID_MESSAGE}`); continue;
       }
-      if (ahadiCanon && !can(req.user, MODULES.AHADI_NUMBER, 'write')) {
+      if (canon && !can(req.user, MODULES.AHADI_NUMBER, 'write')) {
         skip('You may not issue pledge numbers. Remove the ahadi number.'); continue;
       }
-      if (!phone && !email && !ahadiCanon) {
+      if (!phone && !email && !canon) {
         skip('Phone, email or ahadi_number is required.'); continue;
       }
 
       const nameKey  = name.toLowerCase();
       const emailKey = email?.toLowerCase();
 
-      if (phone && seenPhones.has(phone))           { skip(`Duplicate phone in batch: "${phone}".`); continue; }
-      if (emailKey && seenEmails.has(emailKey))     { skip(`Duplicate email in batch: "${email}".`); continue; }
-      if (ahadiCanon && seenAhadis.has(ahadiCanon)) { skip(`Duplicate ahadi_number in batch: "${ahadiCanon}".`); continue; }
-      if (seenNames.has(nameKey))                   { skip(`Duplicate full_name in batch: "${name}".`); continue; }
+      if (phone && seenPhones.has(phone))       { skip(`Duplicate phone in batch: "${phone}".`); continue; }
+      if (emailKey && seenEmails.has(emailKey)) { skip(`Duplicate email in batch: "${email}".`); continue; }
+      if (ownAhadi && seenAhadis.has(ownAhadi)) { skip(`Duplicate ahadi_number in batch: "${ownAhadi}".`); continue; }
+      if (seenNames.has(nameKey))               { skip(`Duplicate full_name in batch: "${name}".`); continue; }
 
-      if (phone)      seenPhones.add(phone);
-      if (emailKey)   seenEmails.add(emailKey);
-      if (ahadiCanon) seenAhadis.add(ahadiCanon);
+      if (phone)    seenPhones.add(phone);
+      if (emailKey) seenEmails.add(emailKey);
+      if (ownAhadi) seenAhadis.add(ownAhadi);
       seenNames.add(nameKey);
 
       try {
         const checks = [
-          [phone,      'phone',        'Phone'],
-          [email,      'email',        'Email'],
-          [ahadiCanon, 'ahadi_number', 'Ahadi number'],
+          [phone,    'phone',        'Phone'],
+          [email,    'email',        'Email'],
+          [ownAhadi, 'ahadi_number', 'Ahadi number'],
         ];
         let taken = null;
         for (const [value, column, label] of checks) {
@@ -735,6 +716,11 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         );
         if (dupName.length) { skip(`A member named "${name}" already exists in database.`); continue; }
 
+        // If the adult comes later in the file, the number waits in claimed_ahadi.
+        const { holderId, claimed } = isStudent
+          ? await placeStudent(canon)
+          : { holderId: null, claimed: null };
+
         const isGenerated = !data.password;
         const rawPassword = data.password || generateTempPassword();
 
@@ -742,7 +728,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           full_name:         name,
           email,
           phone,
-          ahadi_number:      ahadiCanon,
+          ahadi_number:      ownAhadi,
           namba_ya_usharika: data.namba_ya_usharika,
           gender:            data.gender,
           date_of_birth:     data.date_of_birth,
@@ -752,6 +738,11 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           spouse_phone:      data.spouse_phone,
           occupation:        data.occupation,
           jumuiya:           data.jumuiya,
+          is_student:        isStudent ? 1 : 0,
+          school_name:       data.school_name,
+          student_until:     data.student_until,
+          pledge_holder_id:  holderId,
+          claimed_ahadi:     claimed,
           role,
           department,
           group_id:          data.group_id,
@@ -760,19 +751,22 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           is_verified:       1,
         };
 
-        // Leave empty fields out so the database applies its own defaults.
         const columns = Object.keys(fields).filter(k => fields[k] != null && fields[k] !== '');
         const [result] = await db.execute(
           `INSERT INTO users (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
           columns.map(k => fields[k])
         );
 
+        if (ownAhadi) await adoptStudents(result.insertId, ownAhadi);
+
         results.push({
           row,
           status:            'created',
           name,
           phone,
-          ahadi_number:      ahadiCanon,
+          ahadi_number:      ownAhadi,
+          is_student:        isStudent,
+          student_ahadi:     isStudent ? canon : null,
           userId:            result.insertId,
           temporaryPassword: isGenerated ? rawPassword : undefined,
         });
@@ -786,10 +780,12 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     const skipped = results.filter(r => r.status === 'skipped');
     const errored = results.filter(r => r.status === 'error');
 
-    // Members with a pledge number join the church-wide campaigns.
-    const numberedIds = created.filter(r => r.ahadi_number).map(r => r.userId);
-    const enrolledCount = numberedIds.length
-      ? await enrolMembers(numberedIds, req.user.id)
+    // Numbered members and students join the church-wide campaigns.
+    const enrolIds = created
+      .filter(r => r.ahadi_number || r.is_student)
+      .map(r => r.userId);
+    const enrolledCount = enrolIds.length
+      ? await enrolMembers(enrolIds, req.user.id)
       : 0;
 
     if (created.length > 0) {
@@ -1047,6 +1043,7 @@ exports.me = async (req, res, next) => {
 // filters and aggregates ministries) but they must agree on who may see
 // what, or the stricter one is decoration.
 // ═══════════════════════════════════════════════════════════
+
 exports.getMembers = async (req, res, next) => {
   try {
     const view = memberView(req.user);
@@ -1054,23 +1051,20 @@ exports.getMembers = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
-    const memberCols = memberColumns(req.user);
+    const memberCols   = memberColumns(req.user);
+    const canSeeAhadi  = memberCols.includes('u.ahadi_number');
 
     const SORTABLE = new Set([
       'full_name', 'jumuiya', 'gender', 'marital_status',
       'occupation', 'created_at', 'member_since', 'date_of_birth',
     ]);
 
-    // Only sort by a column the caller can actually see. Sorting by
-    // marital_status on the basic tier would order the page by a field the
-    // response does not contain — and leaks its ordering.
+    // Only sort by a column the caller can actually see.
     const requestedSort = SORTABLE.has(req.query.sortBy) ? req.query.sortBy : 'full_name';
     const sortBy = memberCols.includes(`u.${requestedSort}`) ? requestedSort : 'full_name';
 
     const order  = req.query.order === 'desc' ? 'DESC' : 'ASC';
     const page   = Math.max(1, parseInt(req.query.page)  || 1);
-    // Capped at 200 to match the route validator. Rev 1 allowed 500 here,
-    // so the two disagreed about the maximum page size.
     const limit  = Math.min(200, Math.max(1, parseInt(req.query.limit) || 100));
     const offset = (page - 1) * limit;
 
@@ -1080,14 +1074,14 @@ exports.getMembers = async (req, res, next) => {
     const filterMarital      = req.query.marital_status      || null;
     const filterMemberStatus = req.query.member_status       || null;
     const filterGroupId      = parseInt(req.query.group_id)  || null;
+    const filterStudent      = ['0', '1'].includes(req.query.is_student)
+      ? req.query.is_student : null;
     const search             = req.query.search              || null;
 
     const conditions  = [];
     const whereParams = [];
 
     // ── Row scope — applied before any user-supplied filter ──
-    // A group-scoped caller is pinned to their own jumuiya and cannot widen
-    // it with ?group_id=. An own-scoped caller (member) sees one row.
     if (view.scope === 'own') {
       conditions.push('u.id = ?');
       whereParams.push(req.user.id);
@@ -1124,10 +1118,15 @@ exports.getMembers = async (req, res, next) => {
       conditions.push('u.group_id = ?');
       whereParams.push(filterGroupId);
     }
+    if (filterStudent === '1') {
+      conditions.push(
+        'u.is_student = 1 AND (u.student_until IS NULL OR u.student_until >= CURDATE())'
+      );
+    } else if (filterStudent === '0') {
+      conditions.push('u.is_student = 0');
+    }
     if (search) {
-      // Search only across columns the caller can see. Searching a hidden
-      // column is a read of it: ?search=someone@example.com on the basic
-      // tier would confirm an email address that the response omits.
+      // Search only across columns the caller can see.
       const SEARCHABLE = [
         'u.full_name', 'u.phone', 'u.ahadi_number',
         'u.namba_ya_usharika', 'u.email', 'u.occupation', 'u.jumuiya',
@@ -1135,17 +1134,25 @@ exports.getMembers = async (req, res, next) => {
       const visible = SEARCHABLE.filter(c =>
         c === 'u.full_name' || memberCols.includes(c)
       );
+      const like  = `%${search}%`;
+      const parts = visible.map(c => `${c} LIKE ?`);
+      const terms = visible.map(() => like);
 
-      conditions.push(`(${visible.map(c => `${c} LIKE ?`).join(' OR ')})`);
-      const like = `%${search}%`;
-      whereParams.push(...visible.map(() => like));
+      // A pledge number also finds the students waiting on it or under it.
+      if (canSeeAhadi) {
+        parts.push('u.claimed_ahadi LIKE ?');
+        parts.push('u.pledge_holder_id IN (SELECT id FROM users WHERE ahadi_number LIKE ?)');
+        terms.push(like, like);
+      }
+
+      conditions.push(`(${parts.join(' OR ')})`);
+      whereParams.push(...terms);
     }
 
     const whereClause = conditions.length
       ? `WHERE ${conditions.join(' AND ')}`
       : '';
 
-    // ── Filter by group/ministry membership (uses group_members, not member_ministries) ──
     const ministryJoin = filterMinistry
       ? `INNER JOIN group_members gm_filter
            ON  gm_filter.member_id = u.id
@@ -1158,7 +1165,7 @@ exports.getMembers = async (req, res, next) => {
       ...whereParams,
     ];
 
-    // ── COUNT ─────────────────────────────────────────────────────────────────
+    // ── COUNT ──
     const [[{ total }]] = await db.execute(
       `SELECT COUNT(DISTINCT u.id) AS total
        FROM users u
@@ -1167,17 +1174,19 @@ exports.getMembers = async (req, res, next) => {
       allParams
     );
 
-    // ── LIST ──────────────────────────────────────────────────────────────────
+    // ── LIST ──
     const safeLimit  = limit  | 0;
     const safeOffset = offset | 0;
 
-    // Columns come from the caller's field tier. Rev 1 hard-coded the full
-    // list here — including u.slp, which userController deliberately dropped
-    // per the BSS-KKKT-2026-001 review and which this endpoint kept serving.
+    const holderCols = canSeeAhadi
+      ? 'h.full_name AS holder_name, h.ahadi_number AS holder_ahadi,'
+      : 'h.full_name AS holder_name,';
+
     const listSql = `
       SELECT
         ${memberCols},
         g.name AS group_name,
+        ${holderCols}
         (
           SELECT COUNT(*)
           FROM member_dependants md
@@ -1199,6 +1208,7 @@ exports.getMembers = async (req, res, next) => {
         ) AS ministries
       FROM users u
       LEFT JOIN \`groups\` g ON g.id = u.group_id
+      LEFT JOIN users h ON h.id = u.pledge_holder_id
       ${ministryJoin}
       ${whereClause}
       GROUP BY u.id
@@ -1209,7 +1219,6 @@ exports.getMembers = async (req, res, next) => {
       ? await db.execute(listSql, allParams)
       : await db.query(listSql);
 
-    // ── Parse ministries JSON ─────────────────────────────────────────────────
     const parsed = members.map(m => ({
       ...m,
       ministries: m.ministries
@@ -1219,11 +1228,7 @@ exports.getMembers = async (req, res, next) => {
         : [],
     }));
 
-    // ── Jumuiya options ───────────────────────────────────────────────────────
-    // Scoped too. Rev 1 listed every jumuiya in the parish regardless of the
-    // caller's scope, which handed a group leader the full map of jumuiya
-    // names — a small leak, but it also populated a filter dropdown with
-    // options that return nothing for them.
+    // ── Jumuiya options, scoped ──
     const [jumuiyaRows] = view.scope === 'all'
       ? await db.execute(
           `SELECT DISTINCT jumuiya FROM users
@@ -1247,8 +1252,6 @@ exports.getMembers = async (req, res, next) => {
         pages:  Math.ceil(total / limit),
         sortBy,
         order,
-        // So the client can render the right columns and stop offering
-        // filters that the caller's tier cannot see.
         access: { fields: view.fields, scope: view.scope },
         filters: {
           jumuiya:        filterJumuiya,
@@ -1257,6 +1260,7 @@ exports.getMembers = async (req, res, next) => {
           marital_status: filterMarital,
           member_status:  filterMemberStatus,
           group_id:       filterGroupId,
+          is_student:     filterStudent,
           search,
         },
       },

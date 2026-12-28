@@ -153,6 +153,7 @@ const EMPTY_FORM = {
   // Step 0 – Account basics
   full_name: '', email: '', phone: '', role: 'member', department: '',
   namba_ya_usharika: '', ahadi_number: '',
+  is_student: false, school_name: '', student_until: '',
   // Step 1 – Personal
   gender: '', date_of_birth: '', place_of_birth: '',
   // Step 2 – Marital
@@ -307,6 +308,13 @@ const COL_MAP = {
   'namba ya simu':              'phone',
   'gander':                     'gender',
   'marital status':             'marital_status',
+    'student':                    'is_student',
+  'is student':                 'is_student',
+  'mwanafunzi':                 'is_student',
+  'school':                     'school_name',
+  'school name':                'school_name',
+  'shule':                      'school_name',
+  'student until':              'student_until',
   'kazi/ujuzi':                 'occupation',
   'kazi':                       'occupation',
   'ujuzi':                      'occupation',
@@ -394,13 +402,16 @@ const MARITAL_ALIASES = {
   'single':          'Hajaoa',
 };
 
+const STUDENT_YES = new Set(['yes', 'ndio', 'ndiyo', 'true', '1', 'student', 'mwanafunzi']);
+const STUDENT_NO  = new Set(['no', 'hapana', 'false']);
+
 // ── Bulk: download template ────────────────────────────────────────────────
 function downloadTemplate() {
   const headers = [
     'Full Name', 'Email', 'Phone', 'Ahadi Number', 'Role', 'Namba Ya Usharika', 'Password',
     'Gender', 'Date of Birth', 'Place of Birth',
     'Marital Status', 'Spouse Name', 'Spouse Phone',
-    'Occupation',
+    'Occupation', 'Student', 'School Name', 'Student Until',
     'Jumuiya',
   ];
 
@@ -410,9 +421,11 @@ function downloadTemplate() {
     'e.g. U-001', 'Leave blank to auto-generate',
     'Male | Female', 'YYYY-MM-DD', '',
     'Ameoa | Ameolewa | Hajaoa | Hajaolewa | Mjane | Mgane | Talikiwa | Tengana | Anaishi na mtu',
+    'Optional: Yes | No', 'Optional, students only', 'Optional YYYY-MM-DD',
     '', '',
     '',
     '',
+    
   ];
 
   const example = [
@@ -421,6 +434,7 @@ function downloadTemplate() {
     'Ameolewa', 'Joseph Mwangi', '+255700000002',
     'Teacher',
     'Jumuiya ya Upendo',
+    '', '', '',
   ];
 
   const ws = XLSX.utils.aoa_to_sheet([headers, hints, example]);
@@ -511,7 +525,12 @@ function parseWorkbook(arrayBuffer) {
             if (exact) val = exact;
           }
         }
-
+            if (field === 'is_student') {
+          const v = val.toLowerCase();
+          if (STUDENT_YES.has(v))     val = true;
+          else if (STUDENT_NO.has(v)) val = false;
+          else user._studentUnknown = true;   // reported by validateRows
+        }
         user[field] = val;
       }
 
@@ -574,10 +593,15 @@ function validateRows(rows, canAssignRoles) {
     else if (u.email && !/\S+@\S+\.\S+/.test(u.email))
       errs.push('Invalid email');
 
+    if (u._studentUnknown) {
+      errs.push(`Student "${u.is_student}" should be Yes or No`);
+    }
+
     if (u.ahadi_number) {
       if (!isValidAhadi(u.ahadi_number)) {
         errs.push(`Ahadi "${u.ahadi_number}" is not a plain number`);
-      } else {
+      } else if (u.is_student !== true) {
+        // Students share an adult's number, so only adults must be unique.
         const canon = String(u.ahadi_number).trim().replace(/^0+/, '');
         if (seenAhadi.has(canon)) {
           errs.push(`Ahadi ${canon} already used on row ${seenAhadi.get(canon)}`);
@@ -639,7 +663,10 @@ function BulkPreviewTable({ rows, onRemove }) {
                   <td className="text-[var(--text-tertiary)]">{u._row}</td>
                   <td className="text-[var(--text-tertiary)] text-xs whitespace-nowrap">{u._sheet || '—'}</td>
                   <td className="font-medium max-w-[140px] truncate">
-                    {u.full_name || <span className="text-[var(--danger)] italic">missing</span>}
+                             {u.full_name || <span className="text-[var(--danger)] italic">missing</span>}
+                    {u.is_student === true && (
+                      <span className="ml-1 text-xs text-[var(--text-tertiary)]">(student)</span>
+                    )}
                   </td>
                   <td className="text-[var(--text-secondary)]">{u.phone || '—'}</td>
                   <td className="text-[var(--text-secondary)]">{u.ahadi_number || '—'}</td>
@@ -1008,6 +1035,13 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
         department:        form.role === 'admin' ? form.department : undefined,
         namba_ya_usharika: form.namba_ya_usharika.trim() || undefined,
         ahadi_number:      form.ahadi_number.trim()      || undefined,
+         ...(form.is_student
+          ? {
+              is_student:    true,
+              school_name:   form.school_name.trim() || undefined,
+              student_until: form.student_until      || undefined,
+            }
+          : {}),
         gender:            form.gender                   || undefined,
         date_of_birth:     form.date_of_birth            || undefined,
         place_of_birth:    form.place_of_birth.trim()    || undefined,
@@ -1182,7 +1216,9 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
       // ⚠ _roleUnknown joins the other underscore-prefixed markers that must
       //   not reach the API. A row carrying it never gets this far — it is an
       //   error row — but stripping it here keeps the rule in one place.
-      const payload = validRows.map(({ _row, _errors, _sheet, _roleUnknown, ...u }) => u);
+        const payload = validRows.map(
+        ({ _row, _errors, _sheet, _roleUnknown, _studentUnknown, ...u }) => u
+      );
       const res = await authApi.adminBulkCreate({ users: payload });
       setBulkResult(res.data);
       onAdded?.();
@@ -1398,11 +1434,32 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
                   <div className="divider" />
                   <SectionLabel>Church records</SectionLabel>
+                   <label className="field-row cursor-pointer mb-1">
+                    <input type="checkbox" className="checkbox"
+                      checked={form.is_student}
+                      onChange={e => set('is_student', e.target.checked)} />
+                    <span>This member is a student (mwanafunzi)</span>
+                  </label>
+
+                  {form.is_student && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Field label="School name">
+                        <TextInput value={form.school_name}
+                          onChange={e => set('school_name', e.target.value)} />
+                      </Field>
+                      <Field label="Student until" hint="Leave blank if not known.">
+                        <TextInput type="date" value={form.student_until}
+                          onChange={e => set('student_until', e.target.value)} />
+                      </Field>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field
-                      label="Ahadi Number"
+                      <Field
+                      label={form.is_student ? "Parent or guardian's Ahadi Number" : 'Ahadi Number'}
                       error={errors.ahadi_number}
-                      hint="Plain number from the church register (e.g. 5, 421)">
+                      hint={form.is_student
+                        ? 'The number this student sits under. The adult can be added later.'
+                        : 'Plain number from the church register (e.g. 5, 421)'}>
                       <div className="relative">
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]">
                           <Icon path={ICONS.hash} size={13} />

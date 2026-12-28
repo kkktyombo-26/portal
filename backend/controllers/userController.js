@@ -227,59 +227,56 @@ const PROFILE_KEYS = [
   'takes_communion', 'member_since',
 ];
 
+
+
+// When an adult gives up a number, their students go back to waiting for it.
+async function parkStudentsOf(holderId, number) {
+  await db.execute(
+    `UPDATE users SET claimed_ahadi = ?, pledge_holder_id = NULL
+      WHERE pledge_holder_id = ?`,
+    [number, holderId]
+  );
+}
+
 exports.updateUser = async (req, res, next) => {
   try {
     const targetId = parseInt(req.params.id, 10);
-    if (Number.isNaN(targetId)){
-       console.log(`[updateUser] ${req.user.id} tried to update invalid user id: ${req.params.id}`);
+    if (Number.isNaN(targetId)) {
+      console.log(`[updateUser] ${req.user.id} tried to update invalid user id: ${req.params.id}`);
       return res.status(400).json({ success: false, message: 'Invalid user id.' });
     }
     const view   = memberView(req.user);
     const isSelf = Number(req.user.id) === targetId;
 
-    // ── Who may write the profile fields ───────────────────────────────────
-    // members.access in the matrix describes OTHER people's records. It must
-    // not lock a person out of their own profile: a Treasurer, an admin of any
-    // department or a parish worker holds members('read', ...) and used to
-    // have jumuiya, elder, ubatizo, kipaimara and marital status silently
-    // dropped on their own page (HTTP 200, nothing written).
-    //
-    // So: anyone may edit their own record, whatever their role — except an
-    // account that is read-only throughout (the Auditor).
+    // Anyone may edit their own record, except a read-only account.
     const canWriteProfile = view.canWrite || (isSelf && !isReadOnly(req.user));
 
-    // ── Who may write ahadi_number ─────────────────────────────────────────
-    // BSS-KKKT-2026-007. Two separate authorities:
-    //   holdsAhadi — the grant. May issue, correct or UN-ISSUE a number on any
-    //                member inside their row scope.
-    //   isSelf     — may fill in or correct their OWN number, never clear it.
+    // holdsAhadi may issue, correct or un-issue. A self-caller may fill in or
+    // correct their own number, never clear it.
     const holdsAhadi    = can(req.user, MODULES.AHADI_NUMBER, 'write');
     const canWriteAhadi = holdsAhadi || isSelf;
 
     if (!canWriteProfile && !canWriteAhadi) {
-      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but is not allowed`);  
+      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but is not allowed`);
       return denied(res);
     }
 
     const { ok, notFound } = await reachMember(req.user, targetId, 'read');
-    if (notFound){
+    if (notFound) {
       console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but it was not found`);
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
-    if (!ok){ 
-      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} but it was not found`);
+    if (!ok) {
+      console.log(`[updateUser] ${req.user.id} may not reach ${targetId}`);
       return denied(res);
     }
 
-    // ── Dates, before anything is built (BSS-KKKT-2026-016) ────────────────
     const { body, invalid: badDates } = normaliseDates(req.body);
-    if (badDates.length){ 
+    if (badDates.length) {
       console.log(`[updateUser] ${req.user.id} tried to write invalid dates on ${targetId}:`, badDates);
       return res.status(400).json(invalidDateResponse(badDates));
-
     }
-    // Say so, rather than answering 200 and writing nothing. This is the
-    // caller who may only write a pledge number but posted profile fields.
+
     if (!canWriteProfile && PROFILE_KEYS.some(k => body[k] !== undefined)) {
       console.log(`[updateUser] ${req.user.id} tried to write profile fields on ${targetId} without permission`);
       return res.status(403).json({
@@ -288,11 +285,24 @@ exports.updateUser = async (req, res, next) => {
       });
     }
 
-    const fields = [], params = [];
+    // ── Where the target stands now ────────────────────────────────────────
+    const [[current]] = await db.execute(
+      'SELECT is_student, ahadi_number FROM users WHERE id = ?', [targetId]
+    );
+    const wasStudent = Number(current?.is_student) === 1;
+    const owned      = current?.ahadi_number || null;
 
-    // Set when this request issues or corrects a pledge number, so the
-    // enrolment below runs only when one actually landed.
-    let issuedAhadi = null;
+    let flag = null;   // 1, 0, or null when the request does not say
+    if (canWriteProfile && body.is_student !== undefined) {
+      if ([true, 1, '1', 'true'].includes(body.is_student))        flag = 1;
+      else if ([false, 0, '0', 'false'].includes(body.is_student)) flag = 0;
+    }
+    const isStudent     = flag === null ? wasStudent : flag === 1;
+    const becameStudent = isStudent && !wasStudent;
+
+    const fields = [], params = [];
+    let issuedAhadi    = null;   // an adult received or corrected a number
+    let releasedNumber = null;   // an adult row gave its number up
 
     if (canWriteProfile) {
       push(fields, params, 'full_name', body.full_name);
@@ -328,40 +338,67 @@ exports.updateUser = async (req, res, next) => {
       push(fields, params, 'profile_photo_url',      body.profile_photo_url);
       push(fields, params, 'cv_url',                 body.cv_url);
 
-      // ── Sacraments (migration 002) — Ndio / Hapana plus optional date ──
+      // ── Student ──
+      if (flag !== null) push(fields, params, 'is_student', flag);
+      push(fields, params, 'school_name',   body.school_name);
+      push(fields, params, 'student_until',
+        body.student_until === '' ? null : body.student_until);
+
+      // ── Sacraments ──
       push(fields, params, 'is_baptized',       body.is_baptized);
       push(fields, params, 'baptism_date',      body.baptism_date);
       push(fields, params, 'is_confirmed',      body.is_confirmed);
       push(fields, params, 'confirmation_date', body.confirmation_date);
       push(fields, params, 'takes_communion',   body.takes_communion);
       push(fields, params, 'member_since',      body.member_since);
-    }   // end canWriteProfile
+    }
 
     // ── Pledge number ──────────────────────────────────────────────────────
-    if (canWriteAhadi) {
-      if (body.ahadi_number !== undefined) {
-        const raw = String(body.ahadi_number ?? '').trim();
-        if (raw === '') {
-          // A blank means "un-issue". Only the grant may do that. For a
-          // self-caller a blank is a NO-OP, because the profile screen posts
-          // ahadi_number on every essentials save.
-          if (holdsAhadi) push(fields, params, 'ahadi_number', null);
-        } else {
-          const canon = ahadi.canonical(raw);
-          if (!canon) {
-            console.log(`[updateUser] ${req.user.id} tried to set invalid pledge number: ${raw}`);
-            return res.status(400).json({
-              success: false, code: 'AHADI_INVALID', message: ahadi.INVALID_MESSAGE,
-            });
-          }
-          push(fields, params, 'ahadi_number', canon);
-          issuedAhadi = canon;
-        }
+    const posted = body.ahadi_number !== undefined;
+    const raw    = String(body.ahadi_number ?? '').trim();
+    let canon = null;
+
+    if (canWriteAhadi && raw !== '') {
+      canon = ahadi.canonical(raw);
+      if (!canon) {
+        console.log(`[updateUser] ${req.user.id} tried to set invalid pledge number: ${raw}`);
+        return res.status(400).json({
+          success: false, code: 'AHADI_INVALID', message: ahadi.INVALID_MESSAGE,
+        });
+      }
+    }
+
+    if (isStudent) {
+      // A student never owns a number. Taking one OFF a record needs the
+      // grant, so ticking "student" on your own profile cannot remove it.
+      const number = canon || (holdsAhadi ? owned : null);
+
+      if (canWriteAhadi && number && (!owned || holdsAhadi)) {
+        // If it is this row's own number, nobody else can hold it yet.
+        const { holderId, claimed } = number === owned
+          ? { holderId: null, claimed: number }
+          : await placeStudent(number);
+        push(fields, params, 'ahadi_number',     null);
+        push(fields, params, 'pledge_holder_id', holderId);
+        push(fields, params, 'claimed_ahadi',    claimed);
+        releasedNumber = owned;
+      }
+      // A blank from a student's form means nothing: they have no number.
+    } else {
+      if (wasStudent) {
+        push(fields, params, 'pledge_holder_id', null);
+        push(fields, params, 'claimed_ahadi',    null);
+      }
+      if (canon) {
+        push(fields, params, 'ahadi_number', canon);
+        issuedAhadi = canon;
+      } else if (canWriteAhadi && posted && raw === '' && holdsAhadi) {
+        push(fields, params, 'ahadi_number', null);
+        releasedNumber = owned;
       }
     }
 
     // ── Membership status — administrative, never self-service ─────────────
-    // isSuperAdmin() asks EVERY role the caller holds (BSS-KKKT-2026-027).
     if (can(req.user, MODULES.TEHAMA, 'manage') || isSuperAdmin(req.user)) {
       push(fields, params, 'is_active',     body.is_active);
       push(fields, params, 'member_status', body.member_status, ALLOWED.member_status);
@@ -380,7 +417,7 @@ exports.updateUser = async (req, res, next) => {
       if (body.department !== undefined &&
           body.department !== null &&
           !ALLOWED.department.has(body.department)) {
-            console.error(`[updateUser] ${req.user.id} tried to set invalid department: ${body.department}`);
+        console.error(`[updateUser] ${req.user.id} tried to set invalid department: ${body.department}`);
         return res.status(400).json({
           success: false,
           message: `Invalid department. Allowed: ${DEPARTMENT_LIST.join(', ')}`,
@@ -388,7 +425,7 @@ exports.updateUser = async (req, res, next) => {
       }
       const nextRole = body.role !== undefined ? body.role : null;
       if (nextRole === ROLES.ADMIN && !body.department) {
-        console.log(`[updateUser] super_admin ${req.user.id} tried to set admin role without department`);  
+        console.log(`[updateUser] super_admin ${req.user.id} tried to set admin role without department`);
         return res.status(400).json({
           success: false,
           message: "Role 'admin' requires a department.",
@@ -413,23 +450,29 @@ exports.updateUser = async (req, res, next) => {
       }
     }
 
-    if (fields.length === 0){
-      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} with no writable fields`); 
+    if (fields.length === 0) {
+      console.log(`[updateUser] ${req.user.id} tried to update ${targetId} with no writable fields`);
       return res.status(400).json({ success: false, message: 'No fields to update.' });
     }
     params.push(targetId);
     await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
 
-    // ── A pledge number subscribes the member (BSS-KKKT-2026-010) ──────────
-    // After the UPDATE, and unable to fail it.
-    if (issuedAhadi) {
+    // ── After the save. None of this may fail the request. ─────────────────
+    try {
+      if (releasedNumber) await parkStudentsOf(targetId, releasedNumber);
+      if (issuedAhadi)    await linkWaitingStudents(targetId, issuedAhadi);
+    } catch (linkErr) {
+      console.error(`[students] linking for ${targetId} failed:`, linkErr.message);
+    }
+
+    if (issuedAhadi || becameStudent) {
       const added = await enrolMember(targetId, req.user.id);
       if (added) {
         console.log(`[enrolment] member ${targetId} joined ${added} church-wide campaign(s)`);
       }
     }
 
-    // Echo back at the caller's own field tier, not the full profile.
+    // Echo back at the caller's own field tier.
     const columns = isSelf
       ? memberColumns({ ...req.user, role: ROLES.MEMBER, department: null })
       : memberColumns(req.user);
@@ -442,16 +485,17 @@ exports.updateUser = async (req, res, next) => {
     res.json({ success: true, data: rows[0], message: 'User updated.' });
   } catch (err) {
     console.error(`[updateUser] ${req.user.id} -> ${req.params.id} failed:`, err);
-    // 1062 = duplicate key — almost always a reused ahadi_number
     if (err.errno === 1062) {
       return res.status(409).json({
         success: false,
-        message: 'That pledge number (namba ya ahadi) is already in use.',
+        message: 'That phone, email or pledge number is already in use.',
       });
     }
     next(err);
   }
 };
+
+
 
 
 exports.deleteUser = async (req, res, next) => {

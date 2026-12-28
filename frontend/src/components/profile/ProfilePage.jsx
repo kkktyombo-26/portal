@@ -165,6 +165,13 @@ const LABELS = {
    */
   maritalMgane:   { sw: 'Mgane',   en: 'Widow' },
   maritalTengana: { sw: 'Tengana', en: 'Separated' },
+  isStudent:       { sw: 'Mimi ni mwanafunzi', en: 'I am a student' },
+  schoolName:      { sw: 'Shule / Chuo', en: 'School or college' },
+  studentUntil:    { sw: 'Mwanafunzi hadi (hiari)', en: 'Student until (optional)' },
+  studentParentNo: { sw: 'Namba ya Ahadi ya mzazi au mlezi', en: "Parent or guardian's pledge number" },
+  studentLinked:   { sw: 'Umeunganishwa na mzazi au mlezi wako.', en: 'You are linked to your parent or guardian.' },
+  studentWaiting:  { sw: 'Inasubiri mzazi au mlezi asajiliwe.', en: 'Waiting for your parent or guardian to be registered.' },
+  studentHint:     { sw: 'Weka namba ya ahadi ya mzazi au mlezi wako.', en: "Enter your parent or guardian's pledge number." },
 };
 
 // ── Primitives on the design system ───────────────────────────────────────
@@ -487,7 +494,10 @@ export default function ProfilePage() {
         setProfile(prev => {
           if (!prev) return prev;
           const next = { ...prev };
-          for (const k of Object.keys(payload)) {
+          const synced = 'ahadi_number' in payload
+            ? [...Object.keys(payload), 'claimed_ahadi', 'pledge_holder_id']
+            : Object.keys(payload);
+          for (const k of synced) {
             if (Object.prototype.hasOwnProperty.call(row, k)) next[k] = row[k];
           }
           return next;
@@ -601,7 +611,7 @@ const answer = (bool, date) => {
   );
 
   const essentials = profile ? [
-    !!profile.ahadi_number,
+    !!(profile.ahadi_number || profile.claimed_ahadi || profile.pledge_holder_id),
     !!profile.marital_status,
     !!profile.jumuiya,
     !!profile.elder_name,
@@ -634,6 +644,9 @@ const answer = (bool, date) => {
     setCommitNote(null);
 
     const ok = await saveSection('essentials', {
+      is_student:     Boolean(Number(profile.is_student)),
+      school_name:    Number(profile.is_student) ? (profile.school_name || null) : null,
+      student_until:  Number(profile.is_student) ? (profile.student_until?.split('T')[0] || null) : null,
       ahadi_number:   profile.ahadi_number   ?? null,
       marital_status: profile.marital_status ?? null,
       jumuiya:        profile.jumuiya        ?? null,
@@ -1027,6 +1040,26 @@ const answer = (bool, date) => {
             </div>
 
             <Grid>
+              <div className="field-row" style={{ gridColumn: '1 / -1' }}>
+                <input id="is_student" type="checkbox" className="checkbox"
+                  checked={Boolean(Number(profile.is_student))}
+                  onChange={e => setField('is_student', e.target.checked)} />
+                <label htmlFor="is_student">{L('isStudent')}</label>
+              </div>
+              {Boolean(Number(profile.is_student)) && (
+                <>
+                  <Field label={L('schoolName')} id="school_name">
+                    <Input id="school_name" value={profile.school_name ?? ''}
+                      onChange={e => setField('school_name', e.target.value)} />
+                  </Field>
+                  <Field label={L('studentUntil')} id="student_until">
+                    <Input id="student_until" type="date"
+                      value={profile.student_until?.split('T')[0] ?? ''}
+                      onChange={e => setField('student_until', e.target.value)} />
+                  </Field>
+                </>
+              )}
+
               {/* 1 — Namba ya Ahadi */}
               {/* ⚠ The pledge number is a PLAIN NUMBER and the server now
                   refuses anything else with 400 AHADI_INVALID — see
@@ -1041,10 +1074,15 @@ const answer = (bool, date) => {
                   Leading zeros are allowed through on purpose: someone
                   reading 0421 off a card should type what they see, and the
                   server canonicalises it to 421. */}
-              <Field label={L('pledgeNo')} hint={L('pledgeHint')} id="ahadi_number">
+              <Field id="ahadi_number"
+                label={Number(profile.is_student) ? L('studentParentNo') : L('pledgeNo')}
+                hint={!Number(profile.is_student) ? L('pledgeHint')
+                  : profile.pledge_holder_id ? L('studentLinked')
+                  : profile.claimed_ahadi ? L('studentWaiting')
+                  : L('studentHint')}>
                 <div className="input-group">
                   <Icon path={icons.tag} size={16} className="input-icon" />
-                  <Input id="ahadi_number" value={profile.ahadi_number ?? ''}
+                  <Input id="ahadi_number" value={profile.ahadi_number ?? (Number(profile.is_student) ? profile.claimed_ahadi : null) ?? ''}
                     onChange={e => setField('ahadi_number',
                       e.target.value.replace(/[^0-9]/g, '').slice(0, 32))}
                     placeholder="—" inputMode="numeric" pattern="[0-9]*" />
