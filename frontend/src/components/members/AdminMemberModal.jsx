@@ -421,11 +421,10 @@ function downloadTemplate() {
     'e.g. U-001', 'Leave blank to auto-generate',
     'Male | Female', 'YYYY-MM-DD', '',
     'Ameoa | Ameolewa | Hajaoa | Hajaolewa | Mjane | Mgane | Talikiwa | Tengana | Anaishi na mtu',
+    '', '',                                   // spouse name, spouse phone
+    '',                                       // occupation
     'Optional: Yes | No', 'Optional, students only', 'Optional YYYY-MM-DD',
-    '', '',
-    '',
-    '',
-    
+    '',                                       // jumuiya
   ];
 
   const example = [
@@ -433,8 +432,8 @@ function downloadTemplate() {
     'Female', '1990-05-15', 'Dar es Salaam',
     'Ameolewa', 'Joseph Mwangi', '+255700000002',
     'Teacher',
+    '', '', '',                               // student, school, until
     'Jumuiya ya Upendo',
-    '', '', '',
   ];
 
   const ws = XLSX.utils.aoa_to_sheet([headers, hints, example]);

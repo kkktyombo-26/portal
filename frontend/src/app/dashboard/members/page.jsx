@@ -111,6 +111,7 @@ const WRITABLE = new Set([
   'profile_photo_url', 'cv_url',
   'is_baptized', 'baptism_date', 'is_confirmed', 'confirmation_date',
   'takes_communion', 'member_since',
+  'is_student', 'school_name', 'student_until',
 ]);
 
 /* Administrative fields, each with its own server-side gate. */
@@ -542,6 +543,7 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
   // server wins and the save comes back 403.
   const isSelfRecord  = Number(user?.id) === Number(member?.id);
   const canWriteAhadi = access.can('ahadi_number', 'write') || isSelfRecord;
+  const isStudent     = Boolean(form.is_student);
 
   // Digits only. The server answers 400 AHADI_INVALID for anything else, and
   // because one save carries the whole tab, a single stray character would
@@ -690,6 +692,36 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
                     : <InfoRow label="Email" value={form.email} />}
                 </div>
               )}
+
+                            {shows('is_student') && (
+                <div style={{ marginTop: 14 }}>
+                  {editable('is_student')
+                    ? <FieldCheckbox
+                        label={lang === 'sw' ? 'Huyu ni mwanafunzi (mwanafunzi)' : 'This member is a student (mwanafunzi)'}
+                        checked={form.is_student}
+                        onChange={setCheck('is_student')}
+                      />
+                    : <InfoRow label="Student" value={form.is_student ? 'Ndio' : 'Hapana'} />}
+                </div>
+              )}
+
+              {isStudent && (shows('school_name') || shows('student_until')) && (
+                <div style={{ marginTop: 14 }}>
+                  <Grid2>
+                    <TierField name="school_name" label="School Name" shows={shows} editable={editable} value={form.school_name}>
+                      <FieldInput label="School Name" value={form.school_name} onChange={set('school_name')} />
+                    </TierField>
+                    <TierField name="student_until" label="Student Until" shows={shows} editable={editable} value={form.student_until}>
+                      <FieldInput
+                        label="Student Until" type="date"
+                        value={form.student_until} onChange={set('student_until')}
+                        hint={lang === 'sw' ? 'Acha wazi kama haijulikani.' : 'Leave blank if not known.'}
+                      />
+                    </TierField>
+                  </Grid2>
+                </div>
+              )}
+
               {shows('ahadi_number') && (
                 <div style={{ marginTop: 14 }}>
                   {/* BSS-KKKT-2026-007 made this editable. It was an InfoRow
@@ -700,20 +732,24 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
                       Still an InfoRow for anyone without the grant — an elder
                       sees the number because the lookup needs it, and must not
                       be able to repoint it. */}
-                  {canWriteAhadi
+                            {canWriteAhadi
                     ? <FieldInput
-                        label="Namba ya Ahadi"
+                        label={isStudent ? "Parent or guardian's Ahadi Number" : 'Namba ya Ahadi'}
                         value={form.ahadi_number ?? ''}
                         onChange={setAhadi}
                         inputMode="numeric"
                         placeholder="e.g. 421"
-                        hint={isSelfRecord
+                        hint={isStudent
                           ? (lang === 'sw'
-                              ? 'Namba kwenye kadi yako ya ahadi. Ukiiacha wazi haitabadilika.'
-                              : 'The number on your own pledge card. Leaving it blank changes nothing.')
-                          : (lang === 'sw'
-                              ? 'Namba tupu kutoka daftari. Kuifuta kunamtoa msharika kwenye orodha ya wazee.'
-                              : 'Plain number from the register. Clearing it removes the member from the elder lookup.')}
+                              ? 'Namba ya mzazi/mlezi anayemtunza. Kama tayari ana namba yake, haitaondolewa isipokuwa uweke namba nyingine hapa.'
+                              : "The adult's number this student sits under. If they already hold their own number, saving this does not clear it unless you type a different one.")
+                          : isSelfRecord
+                            ? (lang === 'sw'
+                                ? 'Namba kwenye kadi yako ya ahadi. Ukiiacha wazi haitabadilika.'
+                                : 'The number on your own pledge card. Leaving it blank changes nothing.')
+                            : (lang === 'sw'
+                                ? 'Namba tupu kutoka daftari. Kuifuta kunamtoa msharika kwenye orodha ya wazee.'
+                                : 'Plain number from the register. Clearing it removes the member from the elder lookup.')}
                       />
                     : <InfoRow label="Namba ya Ahadi" value={form.ahadi_number} />}
                 </div>
