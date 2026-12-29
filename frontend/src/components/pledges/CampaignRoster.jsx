@@ -38,19 +38,52 @@
  */
 
 import { useState, useEffect, useMemo } from 'react';
-import { pledgeApi, userApi } from '../../lib/api';
+import { pledgeApi, userApi, verificationApi } from '../../lib/api';
 import SendMessageModal from './SendMessageModal';
 
 const PAGE = 100;
-const SEND_MAX = 100; // same limit as the server
+const SEND_CHUNK = 100; // the server's limit per request
 
-/** Lets the members' send modal talk to the pledge endpoint. */
+/** Lets the send window talk to the pledge endpoint, 100 members at a time. */
 const pledgeSmsApi = (campaignId) => {
-  const call = (ids, { templateId, message }, confirm) =>
-    pledgeApi.bulkSms(ids, { template_id: templateId, message, campaign_id: campaignId, confirm });
+  const run = async (ids, { templateId, message }, confirm) => {
+    const all = { reachable: [], unreachable: [], failed: [] };
+    let first = null, parts = 0, longest = 0, sent = 0;
+    for (let i = 0; i < ids.length; i += SEND_CHUNK) {
+      let d;
+      try {
+        ({ data: d } = await pledgeApi.bulkSms(ids.slice(i, i + SEND_CHUNK),
+          { template_id: templateId, message, campaign_id: campaignId, confirm }));
+      } catch (err) {
+        // Nothing has gone if it is a preview, or the first batch was refused outright.
+        if (!confirm || (i === 0 && err.status >= 400 && err.status < 500)) throw err;
+        // Otherwise some may have gone, so report it instead of offering a resend.
+        all.failed.push({ id: 'rest', full_name: `${ids.length - i} members`,
+          reason: 'The request failed. Check what was sent before sending again.' });
+        break;
+      }
+      first = first ?? d;
+      all.reachable.push(...(d.reachable ?? []));
+      all.unreachable.push(...(d.unreachable ?? []));
+      all.failed.push(...(d.failed ?? []));
+      parts += d.billing?.parts ?? 0;
+      longest = Math.max(longest, d.billing?.longest ?? 0);
+      sent += d.sent ?? 0;
+    }
+    if (confirm) {
+      return { data: { message: `${sent} message(s) sent.`, failed: all.failed, unreachable: all.unreachable } };
+    }
+    return { data: {
+      ...first,
+      body: first.personal ? (all.reachable[0]?.text ?? '') : first.body,
+      reachable: all.reachable,
+      unreachable: all.unreachable,
+      billing: { ...first.billing, recipients: all.reachable.length, parts, longest },
+    } };
+  };
   return {
-    previewMemberSms: (ids, o) => call(ids, o, false),
-    sendMemberSms: (ids, o) => call(ids, o, true),
+    previewMemberSms: (ids, o) => run(ids, o, false),
+    sendMemberSms: (ids, o) => run(ids, o, true),
   };
 };
 
@@ -162,6 +195,45 @@ export default function CampaignRoster({
     return next;
   });
 
+  // Who has verified their phone, and who has pledged to anything this year.
+  const [verified, setVerified] = useState(null);       // null = not available
+  const [yearPledgers, setYearPledgers] = useState(null);
+  const year = campaigns.find((c) => Number(c.id) === activeId)?.pledge_year;
+  const yearIds = campaigns.filter((c) => c.pledge_year === year).map((c) => c.id).join(',');
+
+  useEffect(() => {
+    if (!canSend) return;
+    let cancelled = false;
+    (async () => {
+      const ids = new Set();
+      for (let offset = 0; ;) {
+        const res = await verificationApi.list({ status: 'verified', limit: 1000, offset });
+        const got = res.data?.data?.rows ?? [];
+        got.forEach((r) => ids.add(Number(r.id)));
+        offset += got.length;
+        if (!got.length || offset >= res.data.data.total) break;
+      }
+      if (!cancelled) setVerified(ids);
+    })().catch((err) => { if (!cancelled) setError(err.message); });
+    return () => { cancelled = true; };
+  }, [canSend]);
+
+  useEffect(() => {
+    if (!canSend || !yearIds) return;
+    let cancelled = false;
+    setYearPledgers(null);
+    Promise.all(yearIds.split(',').map((id) => pledgeApi.getCampaignPledges(id)))
+      .then((all) => {
+        const ids = new Set();
+        all.forEach((res) => (res.data?.data ?? []).forEach((p) => {
+          if (classify(p).kind !== 'none') ids.add(memberIdOf(p));
+        }));
+        if (!cancelled) setYearPledgers(ids);
+      })
+      .catch((err) => { if (!cancelled) setError(err.message); });
+    return () => { cancelled = true; };
+  }, [canSend, yearIds]);
+
   // This campaign's pledges, whenever the campaign changes.
   useEffect(() => {
     if (activeId === null) { setPledges([]); return; }
@@ -249,10 +321,17 @@ export default function CampaignRoster({
     };
   }, [rows]);
 
+  /** Phone verified, and no pledge in any campaign of this year. */
+  const toRemind = useMemo(() => (verified && yearPledgers
+    ? new Set((rows ?? [])
+        .filter((x) => x.kind === 'none' && verified.has(x.id) && !yearPledgers.has(x.id))
+        .map((x) => x.id))
+    : null), [rows, verified, yearPledgers]);
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = (rows ?? []).filter((x) => {
-      if (filter !== 'all' && x.kind !== filter) return false;
+      if (filter === 'remind' ? !toRemind?.has(x.id) : (filter !== 'all' && x.kind !== filter)) return false;
       if (!q) return true;
       return x.name.toLowerCase().includes(q)
           || String(x.phone).toLowerCase().includes(q)
@@ -269,7 +348,7 @@ export default function CampaignRoster({
       balance: (a, b) => (b.balance - a.balance) || byName(a, b),
     };
     return list.sort(sorters[sort] ?? byName);
-  }, [rows, filter, sort, search]);
+  }, [rows, filter, sort, search, toRemind]);
 
   if (campaigns.length === 0) {
     return <p className="form-hint" style={{ padding: '2rem 0' }}>{L('noCampaign')}</p>;
@@ -279,6 +358,7 @@ export default function CampaignRoster({
   const FILTERS = [
     { id: 'pledged',  label: L('pledged'),    count: stats.pledged },
     { id: 'none',     label: L('notPledged'), count: stats.none },
+    ...(toRemind ? [{ id: 'remind', label: lang === 'sw' ? 'Wamethibitisha, hawana ahadi' : 'Verified, no pledge', count: toRemind.size }] : []),
     ...(stats.awaiting > 0 ? [{ id: 'awaiting', label: L('awaiting'), count: stats.awaiting }] : []),
     { id: 'all',      label: L('all'),        count: stats.total },
   ];
@@ -362,6 +442,14 @@ export default function CampaignRoster({
         </div>
       </div>
 
+      {filter === 'remind' && (
+        <p className="form-hint" style={{ margin: 0 }}>
+          {lang === 'sw'
+            ? `Wamethibitisha simu lakini hawana ahadi kwenye kampeni yoyote ya ${year}.`
+            : `Phone verified, but no pledge in any ${year} campaign.`}
+        </p>
+      )}
+
       {canSend && !loading && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <label className="text-xs" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
@@ -377,15 +465,10 @@ export default function CampaignRoster({
               <span className="text-sm font-semibold">
                 {selected.size} {lang === 'sw' ? 'wamechaguliwa' : 'selected'}
               </span>
-              {selected.size > SEND_MAX && (
-                <span className="text-xs" style={{ color: 'var(--danger)' }}>
-                  {lang === 'sw' ? `Kikomo ni ${SEND_MAX} kwa mara moja.` : `At most ${SEND_MAX} per send.`}
-                </span>
-              )}
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set())}>
                 {lang === 'sw' ? 'Ondoa chaguo' : 'Clear'}
               </button>
-              <button type="button" className="btn btn-primary btn-sm" disabled={selected.size > SEND_MAX} onClick={() => setShowSend(true)}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowSend(true)}>
                 {lang === 'sw' ? 'Tuma ujumbe' : 'Send message'}
               </button>
             </div>
@@ -398,7 +481,7 @@ export default function CampaignRoster({
           memberIds={[...selected]}
           lang={lang}
           api={pledgeSmsApi(activeId)}
-          defaultTemplate="balance"
+          defaultTemplate={toRemind && [...selected].every((id) => toRemind.has(id)) ? 'remind' : 'balance'}
           onClose={() => setShowSend(false)}
           onSent={() => { setShowSend(false); setSelected(new Set()); }}
         />

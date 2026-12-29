@@ -333,7 +333,7 @@ exports.sendBulkSms = async (req, res, next) => {
     const ids        = [...new Set(raw.map(Number).filter(Number.isInteger))];
     const fail = (status, message) => res.status(status).json({ success: false, message });
 
-    if (!TEMPLATE_IDS.includes(templateId)) return fail(400, 'Unknown template.');
+    if (templateId !== 'remind' && !TEMPLATE_IDS.includes(templateId)) return fail(400, 'Unknown template.');
     if (!ids.length) return fail(400, 'Choose at least one member.');
     if (ids.length > BULK_MAX) return fail(400, `One send reaches at most ${BULK_MAX}.`);
 
@@ -344,10 +344,12 @@ exports.sendBulkSms = async (req, res, next) => {
       [ids]
     );
 
-    const own = templateId === 'blank';
+    const own = templateId === 'blank' || templateId === 'remind';
     const custom = typeof req.body?.message === 'string' && req.body.message.trim()
       ? req.body.message
-      : 'Habari {jina},\n\nKKKT DMP Yombo.';
+      : templateId === 'remind'
+        ? `Habari {jina},\nBado hujaweka ahadi yako ya mwaka ${campaign.pledge_year}. Tafadhali weka ahadi kupitia mfumo au wasiliana na Fedha na Mipango.\nKKKT DMP Yombo.`
+        : 'Habari {jina},\n\nKKKT DMP Yombo.';
 
     const reachable = [];
     const unreachable = [];
@@ -356,6 +358,11 @@ exports.sendBulkSms = async (req, res, next) => {
       if (m.member_status === 'amefariki') { skip('Amefariki'); continue; }
       const phone = canonicalPhone(m.phone);
       if (!m.phone || !looksLikeTzMobile(phone)) { skip('Hakuna namba sahihi ya simu'); continue; }
+      // Never tell someone who has pledged that they have not.
+      if (templateId === 'remind') {
+        const ctx = buildContext(await loadRows(m.id), { year: campaign.pledge_year });
+        if (ctx.lines.some((l) => l.pledged > 0 || l.staged > 0)) { skip('Tayari ana ahadi'); continue; }
+      }
       let text = own ? render(custom, m) : null;
       if (!own) {
         const ctx = buildContext(await loadRows(m.id), { year: campaign.pledge_year, campaignId });
@@ -375,10 +382,10 @@ exports.sendBulkSms = async (req, res, next) => {
         success: true,
         dry_run: true,
         personal: !own,
-        templates: TEMPLATE_IDS.map((id) => ({
+        templates: ['remind', ...TEMPLATE_IDS].map((id) => ({
           id, fields: [],
-          label_sw: { balance: 'Salio la ahadi', statement: 'Taarifa kamili', thanks: 'Shukrani kwa malipo', no_amount: 'Hujaweka kiasi', blank: 'Ujumbe wangu' }[id],
-          label_en: { balance: 'Outstanding balance', statement: 'Full statement', thanks: 'Thank you for payment', no_amount: 'No amount stated', blank: 'Write my own' }[id],
+          label_sw: { remind: 'Kumbusho la ahadi', balance: 'Salio la ahadi', statement: 'Taarifa kamili', thanks: 'Shukrani kwa malipo', no_amount: 'Hujaweka kiasi', blank: 'Ujumbe wangu' }[id],
+          label_en: { remind: 'Pledge reminder', balance: 'Outstanding balance', statement: 'Full statement', thanks: 'Thank you for payment', no_amount: 'No amount stated', blank: 'Write my own' }[id],
         })),
         body,
         reachable,
@@ -388,7 +395,6 @@ exports.sendBulkSms = async (req, res, next) => {
       });
     }
 
-    if (!reachable.length) return fail(422, 'Nobody selected can receive this message.');
     if (longest > MAX_SEGMENTS || custom.length > MAX_CHARS) return fail(400, 'The message is too long.');
 
     const failed = [];
@@ -417,6 +423,7 @@ exports.sendBulkSms = async (req, res, next) => {
       success: true,
       message: `${reachable.length - failed.length} message(s) sent` +
                (failed.length ? `, ${failed.length} failed` : '') + '.',
+      sent: reachable.length - failed.length,
       failed,
       unreachable,
     });
