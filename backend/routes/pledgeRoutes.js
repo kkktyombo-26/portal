@@ -578,6 +578,8 @@ router.get(
 //
 // blockReadOnly as well as the permission: an auditor key must not be able to
 // spend the parish's SMS credit even if it somehow held uwakili:delete.
+router.post('/sms', blockReadOnly, canSendMemberSms, sms.sendBulkSms);
+
 router.post(
   '/members/:userId/sms',
   blockReadOnly,

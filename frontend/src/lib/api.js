@@ -1167,6 +1167,9 @@ export const pledgeApi = {
   listMemberSms: (userId, { limit = 20 } = {}) =>
     api.get(`/pledges/members/${userId}/sms`, { params: { limit: Math.min(limit, 100) } }),
 
+  /** Message ticked members of one campaign. Sends only with confirm: true. */
+  bulkSms: (memberIds, data) => api.post('/pledges/sms', { member_ids: memberIds, ...data }),
+
   getReport: (params = {}) => api.get(`/pledges/report${qs(params)}`),
 };
 
@@ -1452,5 +1455,3 @@ export const commitmentApi = {
 };
 
 export default api;
-
-

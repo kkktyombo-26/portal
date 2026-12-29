@@ -39,8 +39,20 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { pledgeApi, userApi } from '../../lib/api';
+import SendMessageModal from './SendMessageModal';
 
 const PAGE = 100;
+const SEND_MAX = 100; // same limit as the server
+
+/** Lets the members' send modal talk to the pledge endpoint. */
+const pledgeSmsApi = (campaignId) => {
+  const call = (ids, { templateId, message }, confirm) =>
+    pledgeApi.bulkSms(ids, { template_id: templateId, message, campaign_id: campaignId, confirm });
+  return {
+    previewMemberSms: (ids, o) => call(ids, o, false),
+    sendMemberSms: (ids, o) => call(ids, o, true),
+  };
+};
 
 const T = {
   campaign:   { en: 'Campaign',          sw: 'Kampeni' },
@@ -103,7 +115,7 @@ function Figure({ label, value, tone }) {
 }
 
 export default function CampaignRoster({
-  campaigns = [], initialCampaignId = null, onOpenMember, fmtMoney, lang = 'en',
+  campaigns = [], initialCampaignId = null, onOpenMember, fmtMoney, lang = 'en', canSend = false,
 }) {
   const L = (k) => T[k][lang === 'sw' ? 'sw' : 'en'];
 
@@ -139,6 +151,16 @@ export default function CampaignRoster({
       });
     return () => { cancelled = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [selected, setSelected] = useState(() => new Set());
+  const [showSend, setShowSend] = useState(false);
+  // A tick belongs to one campaign's figures.
+  useEffect(() => { setSelected(new Set()); }, [activeId]);
+  const tick = (ids, on) => setSelected((prev) => {
+    const next = new Set(prev);
+    ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+    return next;
+  });
 
   // This campaign's pledges, whenever the campaign changes.
   useEffect(() => {
@@ -340,6 +362,48 @@ export default function CampaignRoster({
         </div>
       </div>
 
+      {canSend && !loading && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <label className="text-xs" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox" className="checkbox"
+              checked={visible.length > 0 && visible.every((x) => selected.has(x.id))}
+              onChange={(e) => tick(visible.map((x) => x.id), e.target.checked)}
+            />
+            {lang === 'sw' ? `Chagua wote (${visible.length})` : `Select all (${visible.length})`}
+          </label>
+          {selected.size > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+              <span className="text-sm font-semibold">
+                {selected.size} {lang === 'sw' ? 'wamechaguliwa' : 'selected'}
+              </span>
+              {selected.size > SEND_MAX && (
+                <span className="text-xs" style={{ color: 'var(--danger)' }}>
+                  {lang === 'sw' ? `Kikomo ni ${SEND_MAX} kwa mara moja.` : `At most ${SEND_MAX} per send.`}
+                </span>
+              )}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set())}>
+                {lang === 'sw' ? 'Ondoa chaguo' : 'Clear'}
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" disabled={selected.size > SEND_MAX} onClick={() => setShowSend(true)}>
+                {lang === 'sw' ? 'Tuma ujumbe' : 'Send message'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showSend && (
+        <SendMessageModal
+          memberIds={[...selected]}
+          lang={lang}
+          api={pledgeSmsApi(activeId)}
+          defaultTemplate="balance"
+          onClose={() => setShowSend(false)}
+          onSent={() => { setShowSend(false); setSelected(new Set()); }}
+        />
+      )}
+
       {/* ── The list ─────────────────────────────────────────────────── */}
       {loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -363,6 +427,14 @@ export default function CampaignRoster({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                {canSend && (
+                  <input
+                    type="checkbox" className="checkbox" style={{ flexShrink: 0 }}
+                    checked={selected.has(x.id)}
+                    onChange={(e) => tick([x.id], e.target.checked)}
+                    aria-label={x.name}
+                  />
+                )}
                 <span className="font-mono text-2xs" style={{
                   flexShrink: 0, minWidth: 38, textAlign: 'center',
                   padding: '2px 6px', borderRadius: 6,

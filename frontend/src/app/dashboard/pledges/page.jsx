@@ -643,6 +643,7 @@ const drillToPledges = (campaign) => {
     {perms.canManage && pledgesView === 'roster' ? (
       <CampaignRoster
         campaigns={visibleCampaigns}
+        canSend={perms.canSendSms}
         initialCampaignId={selectedCampaign?.id}
         fmtMoney={fmtMoney}
         lang={lang}
@@ -794,5 +795,3 @@ const drillToPledges = (campaign) => {
  * each on its merits; they become correct rather than merely harmless.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-
-

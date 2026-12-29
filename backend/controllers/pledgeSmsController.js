@@ -315,3 +315,110 @@ exports.listMemberSms = async (req, res, next) => {
     res.json({ success: true, data: rows });
   } catch (err) { next(err); }
 };
+
+/**
+ * POST /api/pledges/sms: message ticked members about one campaign.
+ * Same two calls as the members page: without confirm nothing is sent.
+ */
+const { render } = require('../config/memberMessages');
+// Sends run one at a time, so a large batch would outlast the proxy timeout.
+const BULK_MAX = 100;
+
+exports.sendBulkSms = async (req, res, next) => {
+  try {
+    const confirm    = req.body?.confirm === true;
+    const templateId = req.body?.template_id ?? 'balance';
+    const campaignId = Number(req.body?.campaign_id);
+    const raw        = Array.isArray(req.body?.member_ids) ? req.body.member_ids : [];
+    const ids        = [...new Set(raw.map(Number).filter(Number.isInteger))];
+    const fail = (status, message) => res.status(status).json({ success: false, message });
+
+    if (!TEMPLATE_IDS.includes(templateId)) return fail(400, 'Unknown template.');
+    if (!ids.length) return fail(400, 'Choose at least one member.');
+    if (ids.length > BULK_MAX) return fail(400, `One send reaches at most ${BULK_MAX}.`);
+
+    const [[campaign]] = await db.query('SELECT pledge_year FROM pledge_campaigns WHERE id = ?', [campaignId || 0]);
+    if (!campaign) return fail(404, 'Campaign not found.');
+    const [members] = await db.query(
+      'SELECT id, full_name, phone, jumuiya, ahadi_number, member_status FROM users WHERE id IN (?) ORDER BY full_name',
+      [ids]
+    );
+
+    const own = templateId === 'blank';
+    const custom = typeof req.body?.message === 'string' && req.body.message.trim()
+      ? req.body.message
+      : 'Habari {jina},\n\nKKKT DMP Yombo.';
+
+    const reachable = [];
+    const unreachable = [];
+    for (const m of members) {
+      const skip = (reason) => unreachable.push({ id: m.id, full_name: m.full_name, reason });
+      if (m.member_status === 'amefariki') { skip('Amefariki'); continue; }
+      const phone = canonicalPhone(m.phone);
+      if (!m.phone || !looksLikeTzMobile(phone)) { skip('Hakuna namba sahihi ya simu'); continue; }
+      let text = own ? render(custom, m) : null;
+      if (!own) {
+        const ctx = buildContext(await loadRows(m.id), { year: campaign.pledge_year, campaignId });
+        text = ctx.lines.length ? listTemplates(ctx).find((t) => t.id === templateId)?.text : null;
+      }
+      if (!text) { skip('Ujumbe huu haumhusu kwenye kampeni hii'); continue; }
+      reachable.push({ id: m.id, full_name: m.full_name, phone, text, segments: segmentsFor(text).segments });
+    }
+
+    const parts   = reachable.reduce((n, r) => n + r.segments, 0);
+    const longest = reachable.reduce((n, r) => Math.max(n, r.segments), 0);
+
+    if (!confirm) {
+      const body = own ? custom : (reachable[0]?.text ?? '');
+      const info = segmentsFor(body);
+      return res.json({
+        success: true,
+        dry_run: true,
+        personal: !own,
+        templates: TEMPLATE_IDS.map((id) => ({
+          id, fields: [],
+          label_sw: { balance: 'Salio la ahadi', statement: 'Taarifa kamili', thanks: 'Shukrani kwa malipo', no_amount: 'Hujaweka kiasi', blank: 'Ujumbe wangu' }[id],
+          label_en: { balance: 'Outstanding balance', statement: 'Full statement', thanks: 'Thank you for payment', no_amount: 'No amount stated', blank: 'Write my own' }[id],
+        })),
+        body,
+        reachable,
+        unreachable,
+        billing: { recipients: reachable.length, parts, longest, encoding: info.encoding, nonGsm: info.nonGsm },
+        limits: { max_segments: MAX_SEGMENTS },
+      });
+    }
+
+    if (!reachable.length) return fail(422, 'Nobody selected can receive this message.');
+    if (longest > MAX_SEGMENTS || custom.length > MAX_CHARS) return fail(400, 'The message is too long.');
+
+    const failed = [];
+    for (const r of reachable) {
+      let status = 'sent';
+      let why = null;
+      try { await sendSMS(r.phone, r.text); }
+      catch (err) {
+        status = 'failed';
+        why = String(err?.message ?? err).slice(0, 255);
+        failed.push({ id: r.id, full_name: r.full_name, reason: why });
+      }
+      try {
+        await db.execute(
+          `INSERT INTO pledge_member_sms
+             (member_id, sent_by, phone, template_id, edited, message, segments, campaign_id, pledge_year, status, reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [r.id, req.user.id, r.phone, templateId, own ? 1 : 0, r.text, r.segments, campaignId, campaign.pledge_year, status, why]
+        );
+      } catch (recErr) {
+        console.error(`[pledge-sms] could not record SMS to member ${r.id}:`, recErr.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      message: `${reachable.length - failed.length} message(s) sent` +
+               (failed.length ? `, ${failed.length} failed` : '') + '.',
+      failed,
+      unreachable,
+    });
+  } catch (err) { next(err); }
+};
