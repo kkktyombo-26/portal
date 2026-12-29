@@ -45,6 +45,11 @@ const MARRIAGE_TYPE_OPTIONS = [
   { value: 'Kikristo',      label: 'Kikristo (Christian)' },
   { value: 'Siya Kikristo', label: 'Siya Kikristo (Non-Christian)' },
 ];
+
+const nameCollator = new Intl.Collator('sw', { sensitivity: 'base', numeric: true });
+const byName = (a, b) =>
+  nameCollator.compare((a.full_name || '').trim(), (b.full_name || '').trim());
+
 /* ─── Roles and departments ───────────────────────────────────────────────────
  *
  * ⚠ WHAT WAS HERE, AND WHY IT BROKE
@@ -1554,8 +1559,9 @@ export default function MembersPage() {
       statusFilter === 'inactive' ? !m.is_active :
       m.member_status === statusFilter;
 
-    return matchSearch && matchStatus;
-  });
+  
+      return matchSearch && matchStatus;
+  }).sort(byName);
 
   // ── Selection ─────────────────────────────────────────────────────────────
   // usajili:write — super_admin, admin:katibu, admin:tehama. The same grant
