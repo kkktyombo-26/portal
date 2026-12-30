@@ -52,7 +52,7 @@
  *
  * Security:
  *   • OTP stored as bcrypt hash — never plain text
- *   • 5-minute OTP expiry
+ *   • 20-minute OTP expiry
  *   • Max 5 wrong attempts before OTP invalidated
  *   • Max 3 OTP requests per phone per 10 minutes (counted in SQL, below)
  *   ⚠ This list used to claim "IP-level rate limiting at the route layer
@@ -95,7 +95,7 @@ const ahadi = require('../config/ahadiNumber');
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const OTP_LENGTH            = 6;
-const OTP_TTL_MINUTES       = 15;
+const OTP_TTL_MINUTES       = 20;
 const VERIFIED_TOKEN_MINUTES = 15;   // how long the registration token is valid
 const MAX_ATTEMPTS          = 5;
 const MAX_REQUESTS          = 3;     // per phone per REQUEST_WINDOW minutes
