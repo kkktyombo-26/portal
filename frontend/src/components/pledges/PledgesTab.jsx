@@ -783,9 +783,11 @@ export default function PledgesTab({
     setEditingId(pledge.pledge_id);
     // A placeholder opens EMPTY, not at 0 — 0 is a stated pledge of nothing
     // and pre-filling it would invite someone to save it by accident.
-    setEditDraft(
-      Number(pledge.is_placeholder) === 1 ? '' : String(pledge.annual_amount ?? '')
-    );
+setEditDraft(
+  Number(pledge.is_placeholder) === 1
+    ? ''
+    : String(Math.round(Number(pledge.annual_amount ?? 0)))
+);
   };
 
   // ── Delete ──────────────────────────────────────────────────────────────────
@@ -1023,7 +1025,7 @@ const total = Number(pledge.annual_amount ?? 0);
                       id={`amt-${pledge.pledge_id}`}
                       className="input"
                       style={{ width: 130, textAlign: 'right' }}
-                      value={editDraft === '' ? '' : money(editDraft)}
+                      value={editDraft === '' ? '' : Number(editDraft).toLocaleString('en-US')}
                       onChange={e => setEditDraft(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
                       onKeyDown={e => {
                         if (e.key === 'Enter')  handleSaveAmount(pledge.pledge_id);
