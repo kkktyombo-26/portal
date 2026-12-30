@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTranslation } from '../../../lib/i18n';
-import { userApi, dependantApi, ministryApi } from '../../../lib/api';
+import { userApi, dependantApi, ministryApi, verificationApi } from '../../../lib/api';
 import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
 import Toast from '../../../components/ui/Toast';
@@ -1111,7 +1111,7 @@ function SendMessageModal({ memberIds, onClose, onSent, lang }) {
     setSending(true);
     setError('');
     try {
-      const r = await userApi.sendMemberSms(memberIds, { templateId, fields, message: body });
+      const r = await userApi.sendMemberSms(memberIds, { templateId, fields, message: touched ? body : undefined });
       setResult(r.data ?? null);
     } catch (e) {
       setError(e?.message ?? (sw ? 'Ujumbe haukutumwa.' : 'The message was not sent.'));
@@ -1309,7 +1309,7 @@ function SendMessageModal({ memberIds, onClose, onSent, lang }) {
 }
 
 // ─── Member Row Card ──────────────────────────────────────────────────────────
-function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selectable, selected, onSelect }) {
+function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selectable, selected, onSelect, verified }) {
   const [lightbox, setLightbox] = useState(false);
   const sc = statusColor(m.member_status);
   const canAdminister = access.can('tehama', 'manage') || access.isSuperAdmin;
@@ -1350,12 +1350,21 @@ function MemberCard({ m, user, access, lang, onEdit, onToggle, onDelete, selecta
           />
 
           <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <p
               className="text-sm font-semibold"
               style={{ margin: 0, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
             >
               {m.full_name}
             </p>
+            {verified !== undefined && (
+              <span className={`badge badge-${verified ? 'success' : 'warning'}`} style={{ flexShrink: 0 }}>
+                {verified
+                  ? (lang === 'sw' ? '✓ Simu imethibitishwa' : '✓ Phone verified')
+                  : (lang === 'sw' ? '✕ Haijathibitishwa' : '✕ Not verified')}
+              </span>
+            )}
+            </div>
             <div className="flex items-center gap-1" style={{ marginTop: 2, flexWrap: 'wrap' }}>
               <RoleBadge role={m.role} lang={lang} />
               {m.group_name && (
@@ -1446,6 +1455,31 @@ export default function MembersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
 
   const filters = useMemberFilters(members, ministries, lang);
+
+  // Member id → has verified by phone. null until loaded, and it stays null for
+  // a caller without the verification grant, so no badge is ever a guess.
+  const [phoneStatus, setPhoneStatus] = useState(null);
+  const canSeeVerification = access.loaded && access.can('uthibitisho', 'read');
+
+  useEffect(() => {
+    if (!canSeeVerification) return;
+    let cancelled = false;
+    (async () => {
+      const map = new Map();
+      for (let offset = 0; ;) {
+        const res = await verificationApi.list({ status: 'all', limit: 1000, offset });
+        const rows = res.data?.data?.rows ?? [];
+        rows.forEach(r => map.set(Number(r.id), Boolean(r.last_verified_at)));
+        offset += rows.length;
+        if (!rows.length || offset >= res.data.data.total) break;
+      }
+      if (!cancelled) setPhoneStatus(map);
+    })().catch((err) => { if (!cancelled) setToast({ msg: err.message, type: 'error' }); });
+    return () => { cancelled = true; };
+  }, [canSeeVerification]);
+
+  const isVerified  = (m) => phoneStatus?.get(Number(m.id));   // true | false | undefined
+  const notVerified = (m) => isVerified(m) === false && m.member_status !== 'amefariki';
 
   /**
    * Members ticked for a message. Ref: BSS-KKKT-2026-046.
@@ -1538,6 +1572,10 @@ export default function MembersPage() {
     { id: 'inactive',  label: 'Inactive',
       count: members.filter(m => !m.is_active).length,
       show: fieldAvailable('is_active') },
+    { id: 'verified', label: lang === 'sw' ? 'Simu imethibitishwa' : 'Phone verified',
+      count: members.filter(m => isVerified(m) === true).length, show: phoneStatus !== null },
+    { id: 'unverified', label: lang === 'sw' ? 'Haijathibitishwa' : 'Not verified',
+      count: members.filter(notVerified).length, show: phoneStatus !== null },
   ].filter(p => p.show);
 
   const displayed = filters.filtered.filter(m => {
@@ -1557,6 +1595,8 @@ export default function MembersPage() {
       statusFilter === 'all'      ? true :
       statusFilter === 'active'   ? (m.is_active && m.member_status !== 'amefariki') :
       statusFilter === 'inactive' ? !m.is_active :
+      statusFilter === 'verified'   ? isVerified(m) === true :
+      statusFilter === 'unverified' ? notVerified(m) :
       m.member_status === statusFilter;
 
   
@@ -1843,6 +1883,7 @@ export default function MembersPage() {
                   lang={lang}
                   selectable={canSend}
                   selected={selected.has(m.id)}
+                  verified={isVerified(m)}
                   onSelect={toggleOne}
                   onEdit={() => setEditUser({ ...m })}
                   onToggle={() => handleToggle(m)}

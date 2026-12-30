@@ -19,7 +19,7 @@ const router = express.Router();
 // The controller adds a tighter per-phone limit on top of this.
 const otpLimiter = rateLimit({
   windowMs:         15 * 60 * 1000,  // 15 minutes
-  max:              10,
+  max:              40,
   standardHeaders:  true,
   legacyHeaders:    false,
   message: {

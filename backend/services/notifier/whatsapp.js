@@ -102,14 +102,18 @@ async function sendWhatsApp(message, stream) {
 const components = [
   {
     type: "header",
-    parameters: [{
-      type: "image",
-      image: {
-        link: "https://images.unsplash.com/photo-1438232992991-995b671e4b8d?w=800&q=80"
-      }
-    }],
+    parameters: [{ type: "image", image: {
+      link: "https://images.unsplash.com/photo-1438232992991-995b671e4b8d?w=800&q=80",
+    } }],
   },
-]
+  {
+    type: "body",
+    parameters: [
+      { type: "text", text: stream?.title || "Ibada ya moja kwa moja" },
+      { type: "text", text: stream?.url || "https://youtube.com" },
+    ],
+  },
+];
 
   const results = await Promise.allSettled(
     RECIPIENTS.map((number) =>
@@ -148,6 +152,7 @@ const components = [
 async function testWhatsApp() {
   try {
     console.log("[WhatsApp] Sending test message...");
+    console.log("Using phone ID:", PHONE_NUM_ID);
 
     // hello_world has no variables and no header — send components: []
     const results = await Promise.allSettled(

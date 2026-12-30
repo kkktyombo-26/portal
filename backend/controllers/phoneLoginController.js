@@ -95,7 +95,7 @@ const ahadi = require('../config/ahadiNumber');
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const OTP_LENGTH            = 6;
-const OTP_TTL_MINUTES       = 5;
+const OTP_TTL_MINUTES       = 15;
 const VERIFIED_TOKEN_MINUTES = 15;   // how long the registration token is valid
 const MAX_ATTEMPTS          = 5;
 const MAX_REQUESTS          = 3;     // per phone per REQUEST_WINDOW minutes
