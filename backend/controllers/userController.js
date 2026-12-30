@@ -58,6 +58,7 @@ const { reachMember } = require('../config/memberReach');
 const { enrolMember } = require('../services/pledgeEnrolment');
 
 const { listExtraRolesFor, removeRole } = require('../services/userRoles');
+const { placeStudent, linkWaitingStudents } = require('../services/studentPledge');
 
 const bcrypt = require('bcryptjs');
 
