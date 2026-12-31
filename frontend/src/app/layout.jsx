@@ -44,6 +44,10 @@ export default function RootLayout({ children }) {
         />
         <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0b1437" />
+  <meta
+          name="facebook-domain-verification"
+          content="ktsfhp2j46rcm2a9e7teulghk3kqmq"
+        />
       </head>
       <body>
          <RegisterSW />
