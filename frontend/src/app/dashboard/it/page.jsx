@@ -197,22 +197,13 @@ function WhatsAppTab({ live, t }) {
   async function sendLiveNotification() {
     setSending(true);
     try {
-      const body = {
-        type: 'live',
-        stream: live?.isLive
-          ? { title: live.title, url: live.url, videoId: live.videoId }
-          : { title: customTitle || t('wa_default_title'), url: customUrl || 'https://youtube.com' },
-      };
-      const res  = await fetch(`${API}/whatsapp/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      addLog(t('wa_live_notif'), 'success', data.message || `${t('wa_sent_to')} ${data.sent ?? '?'} ${t('wa_recipients')}`);
+      const stream = live?.isLive
+        ? { title: live.title, url: live.url, videoId: live.videoId }
+        : { title: customTitle || t('wa_default_title'), url: customUrl || 'https://youtube.com' };
+      const { data } = await whatsappApi.sendLive(stream);
+      addLog(t('wa_live_notif'), 'success', data.message);
     } catch (err) {
-      addLog(t('wa_live_notif'), 'error', err.message);
+      addLog(t('wa_live_notif'), 'error', err.response?.data?.error || err.message);
     } finally {
       setSending(false);
     }

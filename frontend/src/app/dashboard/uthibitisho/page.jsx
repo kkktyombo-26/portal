@@ -53,7 +53,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTranslation } from '../../../lib/i18n';
-import { verificationApi, VERIFICATIONS_PAGE_DEFAULT } from '../../../lib/api';
+import { verificationApi, pledgeApi, VERIFICATIONS_PAGE_DEFAULT } from '../../../lib/api';
 
 const num = (n) => new Intl.NumberFormat('en-TZ').format(Number(n || 0));
 
@@ -84,6 +84,15 @@ const show = (row, key) => {
   return v === undefined || v === null || v === '' ? '—' : String(v);
 };
 
+/**
+ * Write a Tanzanian number as 0712 345 678. The spaces stop Excel treating it
+ * as a number and dropping the leading zero. Anything else is left as stored.
+ */
+const csvPhone = (v) => {
+  const m = String(v ?? '').replace(/[\s-]/g, '').match(/^(?:\+?255|0)?([67]\d{8})$/);
+  return m ? `0${m[1].slice(0, 3)} ${m[1].slice(3, 6)} ${m[1].slice(6)}` : v;
+};
+
 /** Turn rows into a CSV and hand it to the browser. cols = [[key, label]]. */
 const downloadCsv = (filename, cols, rows) => {
   const esc = (v) => {
@@ -91,7 +100,7 @@ const downloadCsv = (filename, cols, rows) => {
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const head = cols.map(([, label]) => esc(label)).join(',');
-  const body = rows.map((r) => cols.map(([k]) => esc(r[k])).join(','));
+  const body = rows.map((r) => cols.map(([k]) => esc(k === 'phone' ? csvPhone(r[k]) : r[k])).join(','));
   const csv = [head, ...body].join('\n');
 
   // A byte-order mark (written as an escape so it cannot be lost in an
@@ -106,6 +115,73 @@ const downloadCsv = (filename, cols, rows) => {
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** Same rule as the pledges screen: from October, next year's pledges. */
+const defaultPledgeYear = (now = new Date()) =>
+  now.getMonth() >= 9 ? now.getFullYear() + 1 : now.getFullYear();
+
+/**
+ * Pledge columns for one year's campaigns, matched to members by Namba ya Ahadi.
+ *
+ * One request per campaign, not one per member. Returns { cols, fill }.
+ * A blank cell means no pledge or no amount stated, which is not the same as 0.
+ * Totals leave out rejected and inactive pledges.
+ */
+const loadPledgeColumns = async (campaigns, sw) => {
+  const lists = await Promise.all(campaigns.map(async (c) => {
+    const res = await pledgeApi.getCampaignPledges(c.id);
+    const list = res.data?.data ?? res.data;
+    // Stop rather than write a file with silently empty pledge columns.
+    if (!Array.isArray(list) || (list.length &&
+        !['ahadi_number', 'annual_amount', 'total_paid'].every((k) => k in list[0]))) {
+      const got = Array.isArray(list) ? Object.keys(list[0]).join(', ') : typeof list;
+      throw new Error(`Unexpected pledge data for "${c.name}". Received: ${got}`);
+    }
+    return new Map(
+      list.filter((p) => p.ahadi_number)
+        .map((p) => [String(p.ahadi_number).trim(), p]),
+    );
+  }));
+
+  const cols = campaigns.flatMap((c) => [
+    [`p${c.id}_pledged`, `${c.name} - ${sw ? 'Ahadi'     : 'Pledged'}`],
+    [`p${c.id}_paid`,    `${c.name} - ${sw ? 'Imelipwa'  : 'Paid'}`],
+    [`p${c.id}_status`,  `${c.name} - ${sw ? 'Hali'      : 'Status'}`],
+  ]);
+  if (campaigns.length) {
+    cols.push(
+      ['total_pledged', sw ? 'Jumla ya Ahadi'    : 'Total Pledged'],
+      ['total_paid',    sw ? 'Jumla Iliyolipwa'  : 'Total Paid'],
+      ['total_balance', sw ? 'Jumla ya Salio'    : 'Total Balance'],
+    );
+  }
+
+  const fill = (row) => {
+    const out = { ...row };
+    const key = String(row.ahadi_number ?? '').trim();
+    let pledged = 0, paid = 0, balance = 0, found = false;
+    campaigns.forEach((c, i) => {
+      const p = key ? lists[i].get(key) : undefined;
+      if (!p) return;
+      const status = p.pledge_status ?? p.status ?? '';
+      const stated = Number(p.is_placeholder) !== 1;
+      const amount = stated ? Number(p.annual_amount || 0) : 0;
+      const given  = Number(p.total_paid || 0);
+      out[`p${c.id}_pledged`] = stated ? amount : '';
+      out[`p${c.id}_paid`]    = given;
+      out[`p${c.id}_status`]  = status;
+      if (status === 'rejected' || status === 'inactive') return;
+      found = true;
+      pledged += amount;
+      paid    += given;
+      balance += Math.max(0, amount - given);   // overpaying one does not clear another
+    });
+    if (found) Object.assign(out, { total_pledged: pledged, total_paid: paid, total_balance: balance });
+    return out;
+  };
+
+  return { cols, fill };
+};
 
 const TABS = [
   { key: 'all',      en: 'Everyone',       sw: 'Wote'              },
@@ -174,6 +250,34 @@ export default function VerificationRegisterPage() {
   const [showIncomplete, setShowIncomplete] = useState(false);
 
   const canRead = access.loaded && access.can('uthibitisho', 'read');
+  // The campaign subscriber lists need sadaka:write on the server.
+  const canPledges = access.loaded && Boolean(access.can('sadaka', 'write'));
+
+  const [campaigns, setCampaigns]   = useState(null);   // null = not loaded
+  const [yearChoice, setYearChoice] = useState(null);
+
+  useEffect(() => {
+    if (!canRead || !canPledges) return;
+    pledgeApi.getCampaigns()
+      .then((res) => setCampaigns(res.data?.data ?? []))
+      .catch((err) => setError(err?.message || 'Could not load the campaigns.'));
+  }, [canRead, canPledges]);
+
+  const years = useMemo(
+    () => [...new Set((campaigns ?? []).map((c) => Number(c.pledge_year)))].sort((a, b) => b - a),
+    [campaigns],
+  );
+  const pledgeYear = yearChoice
+    ?? (years.includes(defaultPledgeYear()) ? defaultPledgeYear() : years[0]);
+
+  const pledgeColumns = () =>
+    canPledges
+      ? loadPledgeColumns(
+          (campaigns ?? []).filter((c) => Number(c.pledge_year) === pledgeYear), sw)
+      : Promise.resolve({ cols: [], fill: (r) => r });
+
+  // Downloading before the campaigns arrive would drop the pledge columns.
+  const pledgesPending = canPledges && campaigns === null;
 
   // Typing should not fire a request per keystroke on a 1057-row register.
   useEffect(() => {
@@ -225,18 +329,31 @@ export default function VerificationRegisterPage() {
     ? Math.round((summary.verified / summary.members) * 100)
     : 0;
 
-  /**
-   * Download what is on screen.
-   *
-   * Client-side, from rows already fetched — so it carries the caller's own
-   * field tier and cannot widen it. It exports THIS PAGE, not the whole
-   * register, and the button says so: a file that silently holds 100 of 1057
-   * rows is worse than no file.
-   */
-  const exportCsv = () => {
-    if (!rows.length) return;
+  /** Every row for one filter, page by page. Throws rather than return a short list. */
+  const fetchAll = async (forStatus, q) => {
+    const all = [];
+    let expected = 0;
+    for (;;) {
+      const res = await verificationApi.list({
+        status: forStatus, q, limit: VERIFICATIONS_PAGE_DEFAULT, offset: all.length,
+      });
+      const page = res.data?.data;
+      const got = page?.rows ?? [];
+      expected = page?.total ?? 0;
+      all.push(...got);
+      if (!got.length || all.length >= expected) break;
+    }
+    if (all.length < expected) {
+      throw new Error(sw ? 'Orodha haikukamilika. Jaribu tena.' : 'The list was incomplete. Please try again.');
+    }
+    return all;
+  };
+
+  /** The register columns plus the pledge columns, written to a file. */
+  const writeRegisterCsv = async (filename, list) => {
+    const pledges = await pledgeColumns();
     downloadCsv(
-      `uthibitisho-${status}-${today()}.csv`,
+      filename,
       [
         ['ahadi_number',     sw ? 'Namba ya Ahadi' : 'Pledge No'],
         ['full_name',        sw ? 'Jina'           : 'Name'],
@@ -244,14 +361,41 @@ export default function VerificationRegisterPage() {
         ['jumuiya',          sw ? 'Jumuiya'        : 'Community'],
         ['last_verified_at', sw ? 'Mara ya Mwisho' : 'Last Verified'],
         ['verified_count',   sw ? 'Mara Ngapi'     : 'Times'],
+        ...pledges.cols,
       ],
-      rows.map((r) => ({
+      list.map((r) => pledges.fill({
         ...r,
         last_verified_at: stamp(r.last_verified_at),
         verified_count:   r.verified_count ?? 0,
       })),
     );
   };
+
+  const runExport = async (job) => {
+    setExporting(true);
+    setError('');
+    try {
+      await job();
+    } catch (err) {
+      setError(err?.message || (sw ? 'Imeshindwa kupakua orodha.' : 'Could not download the list.'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /** Only the rows on screen. */
+  const exportCsv = () => runExport(() =>
+    writeRegisterCsv(`uthibitisho-${status}-${today()}.csv`, rows));
+
+  /** Every member under the current filter and search, across all pages. */
+  const exportAllCsv = () => runExport(async () => {
+    const all = await fetchAll(status, query.trim());
+    if (!all.length) {
+      setError(sw ? 'Hakuna matokeo ya kupakua.' : 'There is nothing to download.');
+      return;
+    }
+    await writeRegisterCsv(`uthibitisho-${status}-wote-${today()}.csv`, all);
+  });
 
   /**
    * Download EVERY member who has never verified, whatever is on screen.
@@ -265,32 +409,26 @@ export default function VerificationRegisterPage() {
     setExporting(true);
     setError('');
     try {
-      const all = [];
-      for (;;) {
-        const res = await verificationApi.list({
-          status: 'never', q: '', limit: VERIFICATIONS_PAGE_DEFAULT, offset: all.length,
-        });
-        const page = res.data?.data;
-        const got = page?.rows ?? [];
-        all.push(...got);
-        if (!got.length || all.length >= page?.total) break;
-      }
+      const all = await fetchAll('never', '');
       if (!all.length) {
         setError(sw ? 'Hakuna anayesubiri kuthibitisha.' : 'No member is left to verify.');
         return;
       }
+      const pledges = await pledgeColumns();
       downloadCsv(
         `hawajathibitisha-${today()}.csv`,
         [
           ['ahadi_number', sw ? 'Namba ya Ahadi' : 'Pledge No'],
           ['full_name',    sw ? 'Jina'           : 'Name'],
           ['phone',        sw ? 'Simu'           : 'Phone'],
+          ['jumuiya',      sw ? 'Jumuiya'        : 'Community'],
+          ...pledges.cols,
         ],
-        all,
+        all.map(pledges.fill),
       );
     } catch (err) {
       setError(
-        err?.response?.data?.message ||
+        err?.message ||
         (sw ? 'Imeshindwa kupakua orodha.' : 'Could not download the list.')
       );
     } finally {
@@ -439,6 +577,22 @@ export default function VerificationRegisterPage() {
                   placeholder={sw ? 'Jina, simu au namba ya ahadi' : 'Name, phone or pledge number'}
                 />
               </div>
+
+              {canPledges && years.length > 0 && (
+                <div>
+                  <label className="form-label" htmlFor="vr-year">
+                    {sw ? 'Mwaka wa ahadi (CSV)' : 'Pledge year (CSV)'}
+                  </label>
+                  <select
+                    id="vr-year"
+                    className="form-select"
+                    value={pledgeYear}
+                    onChange={(e) => setYearChoice(Number(e.target.value))}
+                  >
+                    {years.map((y) => <option key={y} value={y}>{y}</option>)}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -446,16 +600,27 @@ export default function VerificationRegisterPage() {
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={exportCsv}
-                disabled={!rows.length}
+                disabled={!rows.length || loading || exporting || pledgesPending}
                 title={sw ? 'Hupakua safu zilizoonyeshwa hapa pekee' : 'Downloads only the rows shown on this page'}
               >
                 {sw ? 'Pakua ukurasa huu (CSV)' : 'Download this page (CSV)'}
               </button>
               <button
                 type="button"
+                className="btn btn-primary btn-sm"
+                onClick={exportAllCsv}
+                disabled={exporting || pledgesPending}
+                title={sw ? 'Hupakua kurasa zote za chujio na utafutaji huu' : 'Downloads every page for the current filter and search'}
+              >
+                {exporting
+                  ? (sw ? 'Inapakua…' : 'Downloading…')
+                  : (sw ? 'Pakua zote (CSV)' : 'Download all (CSV)')}
+              </button>
+              <button
+                type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={exportNeverCsv}
-                disabled={exporting}
+                disabled={exporting || pledgesPending}
                 title={sw ? 'Hupakua wote ambao hawajathibitisha' : 'Downloads every member who has never verified'}
               >
                 {exporting
