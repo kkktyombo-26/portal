@@ -2,6 +2,7 @@
 import { useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../../hooks/useAuth';
+import { whatsappApi } from '../../../lib/api';
 import { useTranslation } from '../../../lib/i18n';
 import { useYouTubeData, useLiveStatus, useWatchHours } from '../../../hooks/useYoutubeData';
 
@@ -220,15 +221,10 @@ function WhatsAppTab({ live, t }) {
   async function sendTest() {
     setTesting(true);
     try {
-      const res  = await fetch(`${API}/whatsapp/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      addLog(t('wa_test_msg'), 'success', data.message || t('wa_test_delivered'));
+      const { data } = await whatsappApi.sendTest();   // ← your line
+      addLog(t('wa_test_msg'), 'success', data.message);
     } catch (err) {
-      addLog(t('wa_test_msg'), 'error', err.message);
+      addLog(t('wa_test_msg'), 'error', err.response?.data?.error || err.message);
     } finally {
       setTesting(false);
     }

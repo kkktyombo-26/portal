@@ -109,8 +109,7 @@ const components = [
   {
     type: "body",
     parameters: [
-      { type: "text", text: stream?.title || "Ibada ya moja kwa moja" },
-      { type: "text", text: stream?.url || "https://youtube.com" },
+      { type: "text", text: stream?.title || "IBADA LIVE" },
     ],
   },
 ];
@@ -150,38 +149,10 @@ const components = [
  */
 
 async function testWhatsApp() {
-  try {
-    console.log("[WhatsApp] Sending test message...");
-    console.log("Using phone ID:", PHONE_NUM_ID);
-
-    // hello_world has no variables and no header — send components: []
-    const results = await Promise.allSettled(
-      RECIPIENTS.map((number) =>
-        graphPost(`${PHONE_NUM_ID}/messages`, {
-          messaging_product: "whatsapp",
-          to: number,
-          type: "template",
-          template: {
-            name: "hello_world",
-            language: { code: "en_US" },
-            components: [],
-          },
-        })
-      )
-    );
-
-    results.forEach((r, i) => {
-      if (r.status === "fulfilled") {
-        console.log(`[WhatsApp] ✅ Sent to ${RECIPIENTS[i]} — ID: ${r.value.messages?.[0]?.id}`);
-      } else {
-        console.error(`[WhatsApp] ❌ Failed for ${RECIPIENTS[i]}: ${r.reason?.message}`);
-      }
-    });
-
-    console.log("[WhatsApp] Test complete.");
-  } catch (error) {
-    console.log("[WhatsApp] Test failed:", error.message);
-  }
+  console.log("[WhatsApp] Testing church template, phone ID:", PHONE_NUM_ID);
+  await sendWhatsApp("", { title: "Jaribio", url: "https://youtube.com" });
 }
+
+module.exports = { sendWhatsApp, testWhatsApp };
 
 module.exports = { sendWhatsApp, testWhatsApp };

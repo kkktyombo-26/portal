@@ -61,6 +61,19 @@ app.use('/api/projects',projectsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/verifications', verifications);
 
+
+app.get("/webhook", (req, res) => {
+  if (req.query["hub.verify_token"] === process.env.WEBHOOK_VERIFY_TOKEN)
+    return res.send(req.query["hub.challenge"]);
+  res.sendStatus(403);
+});
+
+app.post("/webhook", express.json(), (req, res) => {
+  const statuses = req.body.entry?.[0]?.changes?.[0]?.value?.statuses;
+  if (statuses) console.log(JSON.stringify(statuses, null, 2));
+  res.sendStatus(200);
+});
+
 app.use((req, res) => res.status(404).json({ success: false, message: 'Route not found' }));
 app.use(errorHandler);
 

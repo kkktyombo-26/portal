@@ -1454,4 +1454,9 @@ export const commitmentApi = {
   save: (year, commitments) => api.put('/pledges/my-commitments', { year, commitments }),
 };
 
+export const whatsappApi = {
+  sendLive: (stream) => api.post('/whatsapp/send', { type: 'live', stream }),
+  sendTest: ()       => api.post('/whatsapp/test'),
+};
+
 export default api;
