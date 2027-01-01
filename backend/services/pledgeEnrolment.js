@@ -3,7 +3,8 @@
  * ───────────────────────────
  * Ref: BSS-KKKT-2026-010
  *
- * Every numbered member is subscribed to every church-wide campaign.
+ * Every numbered member and every student is subscribed to every church-wide
+ * campaign. Students never own an ahadi_number, so is_student admits them.
  *
  * WHAT A PLACEHOLDER IS
  * ─────────────────────
@@ -61,6 +62,9 @@ const db = require('../config/db');
 /** A member is enrolled only while they are a live member of this parish. */
 const MEMBER_IS_LIVE = "u.is_active = 1 AND u.member_status = 'hai'";
 
+/** Who gets pledge rows: numbered members, and students (who own no number). */
+const IS_ENROLLABLE = '(u.ahadi_number IS NOT NULL OR u.is_student = 1)';
+
 /**
  * Columns written for a placeholder. status is 'active' — the SUBSCRIPTION is
  * real and takes effect at once, which is what lets an elder record a payment
@@ -78,7 +82,7 @@ const PLACEHOLDER_SQL = `
     CROSS JOIN pledge_campaigns pc
    WHERE pc.is_active = 1
      AND pc.scope = 'church'
-     AND u.ahadi_number IS NOT NULL
+     AND ${IS_ENROLLABLE}
      AND ${MEMBER_IS_LIVE}
 `;
 
@@ -149,7 +153,7 @@ async function enrolMembers(memberIds, actorId = null) {
 }
 
 /**
- * Enrol every numbered member into ONE campaign.
+ * Enrol every numbered member and student into ONE campaign.
  * Called when a church-wide campaign is created, so the parish does not have
  * to be re-enrolled by hand each year.
  *
@@ -171,7 +175,7 @@ async function enrolCampaign(campaignId, actorId = null) {
          FROM pledge_campaigns pc
          CROSS JOIN users u
         WHERE pc.id = ?
-          AND u.ahadi_number IS NOT NULL
+          AND ${IS_ENROLLABLE}
           AND ${MEMBER_IS_LIVE}${NO_OP_ON_DUPLICATE}`,   // qualified — pc has a member_id too
       [actorId, id]
     );
@@ -199,7 +203,7 @@ async function listMissing() {
              ON mp.member_id = u.id AND mp.campaign_id = pc.id
      WHERE pc.is_active = 1
        AND pc.scope = 'church'
-       AND u.ahadi_number IS NOT NULL
+       AND ${IS_ENROLLABLE}
        AND ${MEMBER_IS_LIVE}
        AND mp.id IS NULL
   `);
