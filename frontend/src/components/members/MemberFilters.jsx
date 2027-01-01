@@ -31,6 +31,10 @@ const GROUPS = [
     ['m', 'Male', 'Mwanaume', is('gender', 'Male')],
     ['f', 'Female', 'Mwanamke', is('gender', 'Female')],
   ] },
+  { key: 'is_student', en: 'Student', sw: 'Mwanafunzi', options: [
+  ['yes', 'Students', 'Wanafunzi', (m) => yes(m.is_student)],
+  ['no', 'Non-students', 'Si wanafunzi', (m) => !yes(m.is_student)],
+] },
   { key: 'jumuiya', en: 'Jumuiya', sw: 'Jumuiya', select: true },
   { key: 'ministries', en: 'Ministry', sw: 'Huduma', select: true },
   { key: 'occupation', en: 'Occupation', sw: 'Kazi', select: true },
