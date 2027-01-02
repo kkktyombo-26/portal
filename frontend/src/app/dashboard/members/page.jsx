@@ -2,11 +2,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTranslation } from '../../../lib/i18n';
-import { userApi, dependantApi, ministryApi, verificationApi } from '../../../lib/api';
+import { userApi, dependantApi, ministryApi, verificationApi, pledgeApi } from '../../../lib/api';
 import PageHeader from '../../../components/ui/PageHeader';
 import Modal from '../../../components/ui/Modal';
 import Toast from '../../../components/ui/Toast';
 import { JUMUIYA_LIST } from '../../../lib/constants';
+import PledgesTab from '../../../components/pledges/PledgesTab';
+import { fmtMoney, fmtDate, pctBar } from '../../../lib/pledgeUtils';
 import RoleBadge from '../../../components/ui/RoleBadge';
 import AdminAddMemberModal from '../../../components/members/AdminMemberModal';
 import MemberPledges from '../../../components/members/MemberPledges';
@@ -673,8 +675,14 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
           ))}
         </div>
 
+        {tab === 'pledges' && (
+  <div style={{ flex: 1, overflowY: 'auto', padding: '0 24px 20px' }}>
+    <MemberPledgesEditor member={member} access={access} lang={lang} addToast={showToast} />
+  </div>
+)}
+
         {/* Tab Body */}
-        <form onSubmit={handleSave} style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
+      <form onSubmit={handleSave} style={{ display: tab === 'pledges' ? 'none' : undefined, flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
 
           {/* ── OVERVIEW ── */}
           {tab === 'overview' && (
@@ -810,7 +818,7 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
               )}
             </div>
           )}
-          {tab === 'pledges' && <MemberPledges memberId={form.id} lang={lang} />}
+
 
           {/* ── PERSONAL ── */}
           {tab === 'personal' && (
@@ -1030,6 +1038,40 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
         )}
       </div>
     </div>
+  );
+}
+
+function MemberPledgesEditor({ member, access, lang, addToast }) {
+  const [campaigns, setCampaigns] = useState([]);
+
+  useEffect(() => {
+    pledgeApi.getCampaigns()
+      .then(r => setCampaigns(r.data?.data ?? []))
+      .catch(e => addToast(e.message, 'danger'));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const canWrite  = access.can('sadaka', 'write');
+  const canDelete = access.can('sadaka', 'delete');
+
+  return (
+    <PledgesTab
+      lockMember
+      selectedMember={{ id: member.id, name: member.full_name }}
+      onSelectMember={() => {}}
+      campaigns={campaigns}
+      perms={{
+        canEditPledge:    canWrite,
+        canApprovePledge: canDelete,
+        canDeletePledge:  canDelete,
+        isSelfOnly:       !canWrite,
+        canSendSms:       access.can('uwakili', 'delete'),
+      }}
+      fmtMoney={fmtMoney}
+      fmtDate={fmtDate}
+      pctBar={pctBar}
+      addToast={addToast}
+      lang={lang}
+    />
   );
 }
 

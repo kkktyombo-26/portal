@@ -636,6 +636,7 @@ export default function PledgesTab({
   onDrillPayments,
   addToast,
   lang,
+  lockMember = false
 }) {
   const { t } = useTranslation(lang);
 
@@ -871,7 +872,7 @@ setEditDraft(
         )}
 
         {/* Change member — only once there is one to change. */}
-        {selectedMember && canManage && (
+      {selectedMember && canManage && !lockMember && (
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => onSelectMember(null)}

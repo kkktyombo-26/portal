@@ -5,6 +5,8 @@
  * Elder screen — record pledge clearances for authorisation.
  * Ref: BSS-KKKT-2026-004
  *
+ * Exception: when students share a number, first names are shown.
+ *
  * ⚠ THIS SCREEN SHOWS NO MEMBER DETAILS. THAT IS THE REQUIREMENT, NOT AN
  *   OVERSIGHT.
  *
@@ -141,6 +143,7 @@ export default function ClearanceEntryPage() {
           .filter((p) => !prev.some((b) => b.pledge_id === p.pledge_id))
           .map((p) => ({
             pledge_id:      p.pledge_id,
+            payer:          p.payer,
             ahadi_number:   data.ahadi_number,
             campaign_name:  p.campaign_name,
             pledge_year:    p.pledge_year,
@@ -296,8 +299,8 @@ export default function ClearanceEntryPage() {
         {/* ── why there are no names on this screen ─────────────────────── */}
         <div className="banner banner-info">
           {sw
-            ? 'Kwa taratibu za usharika, skrini hii inaonyesha namba ya ahadi pekee — hakuna jina, simu wala mtaa.'
-            : 'By parish rule this screen shows the ahadi number only — no name, phone or address.'}
+            ? 'Skrini hii inaonyesha namba ya ahadi. Jina la kwanza linaonekana tu pale wanafunzi wanapotumia namba hiyo.'
+            : 'This screen shows the ahadi number. A first name appears only when students share that number.'}
         </div>
 
         {/* ── lookup ────────────────────────────────────────────────────── */}
@@ -377,6 +380,13 @@ export default function ClearanceEntryPage() {
                     <tr key={b.pledge_id}>
                       <td className="font-mono cl-ahadi-cell" style={{ fontVariantNumeric: 'tabular-nums' }}>
                         {b.ahadi_number}
+                        {b.payer && (
+                          <div className="text-muted font-sans" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                            {b.payer.first_name} · {b.payer.is_student
+                              ? (sw ? 'Mwanafunzi' : 'Student')
+                              : (sw ? 'Mzazi' : 'Parent')}
+                          </div>
+                        )}
                       </td>
                       <td>
                         {b.campaign_name}
@@ -419,7 +429,7 @@ export default function ClearanceEntryPage() {
                           inputMode="decimal"
                           value={b.amount}
                           onChange={(e) => setField(b.pledge_id, 'amount', e.target.value)}
-                          aria-label={`${sw ? 'Kiasi' : 'Amount'} ${b.ahadi_number} ${b.campaign_name}`}
+                          aria-label={`${sw ? 'Kiasi' : 'Amount'} ${b.ahadi_number} ${b.payer?.first_name ?? ''} ${b.campaign_name}`}
                         />
                       </td>
                       <td>
