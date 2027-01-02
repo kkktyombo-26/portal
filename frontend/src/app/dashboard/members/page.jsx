@@ -1,3 +1,5 @@
+
+
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
@@ -745,26 +747,22 @@ function ProfileModal({ member, user, access, lang, onClose, onSaved }) {
                       Still an InfoRow for anyone without the grant — an elder
                       sees the number because the lookup needs it, and must not
                       be able to repoint it. */}
-                            {canWriteAhadi
-                    ? <FieldInput
-                        label={isStudent ? "Parent or guardian's Ahadi Number" : 'Namba ya Ahadi'}
-                        value={form.ahadi_number ?? ''}
-                        onChange={setAhadi}
-                        inputMode="numeric"
-                        placeholder="e.g. 421"
-                        hint={isStudent
-                          ? (lang === 'sw'
-                              ? 'Namba ya mzazi/mlezi anayemtunza. Kama tayari ana namba yake, haitaondolewa isipokuwa uweke namba nyingine hapa.'
-                              : "The adult's number this student sits under. If they already hold their own number, saving this does not clear it unless you type a different one.")
-                          : isSelfRecord
-                            ? (lang === 'sw'
-                                ? 'Namba kwenye kadi yako ya ahadi. Ukiiacha wazi haitabadilika.'
-                                : 'The number on your own pledge card. Leaving it blank changes nothing.')
-                            : (lang === 'sw'
-                                ? 'Namba tupu kutoka daftari. Kuifuta kunamtoa msharika kwenye orodha ya wazee.'
-                                : 'Plain number from the register. Clearing it removes the member from the elder lookup.')}
-                      />
-                    : <InfoRow label="Namba ya Ahadi" value={form.ahadi_number} />}
+{canWriteAhadi
+  ? <FieldInput
+      label="Namba ya Ahadi"
+      value={form.ahadi_number ?? ''}
+      onChange={setAhadi}
+      inputMode="numeric"
+      placeholder="e.g. 421"
+      hint={isSelfRecord
+        ? (lang === 'sw'
+            ? 'Namba kwenye kadi yako ya ahadi. Ukiiacha wazi haitabadilika.'
+            : 'The number on your own pledge card. Leaving it blank changes nothing.')
+        : (lang === 'sw'
+            ? 'Namba tupu kutoka daftari. Kuifuta kunamtoa msharika kwenye orodha ya wazee.'
+            : 'Plain number from the register. Clearing it removes the member from the elder lookup.')}
+    />
+  : <InfoRow label="Namba ya Ahadi" value={form.ahadi_number} />}
                 </div>
               )}
 
@@ -1956,17 +1954,14 @@ export default function MembersPage() {
         />
       )}
 
-      {/* Add Member Modal */}
-      {showAddMember && (
-        <AdminAddMemberModal
-          onClose={() => setShowAddMember(false)}
-          onAdded={() => {
-            setShowAddMember(false);
-            fetchMembers();
-            showToast('Member added successfully');
-          }}
-        />
-      )}
+     
+  {/* Add Member Modal */}
+{showAddMember && (
+  <AdminAddMemberModal
+    onClose={() => setShowAddMember(false)}
+    onAdded={() => { fetchMembers(); showToast('Member added successfully'); }}
+  />
+)}
 
       {/* Send Message Modal */}
       {showSend && selected.size > 0 && (

@@ -106,20 +106,6 @@ async function memberScopeClause(user) {
   return { clause: `(${parts.join(' OR ')})`, params };
 }
 
-/** The number a person pays under: their own, or for a student the parent's. */
-const NUMBER_SQL = `COALESCE(u.ahadi_number,
-  (SELECT h.ahadi_number FROM users h WHERE h.id = u.pledge_holder_id),
-  u.claimed_ahadi)`;
-
-/** The caller's scope, plus students whose parent is inside it. */
-async function payerScope(user) {
-  const { clause, params } = await memberScopeClause(user);
-  return {
-    clause: `(${clause} OR u.pledge_holder_id IN (SELECT u.id FROM users u WHERE ${clause}))`,
-    params: [...params, ...params],
-  };
-}
-
 /**
  * Recalculate is_fulfilled for a set of pledges, counting CONFIRMED payments
  * only — matching addPayment, updatePayment and deletePayment in
@@ -148,8 +134,6 @@ async function recalcFulfilment(pledgeIds) {
 // ═══════════════════════════════════════════════════════════════════════════
 //
 // ⚠ THE RESPONSE CONTAINS NO PERSONAL DETAILS. BY DESIGN.
-// One exception: when students share a number, first names are sent so the
-// payment lands on the right person.
 //
 // The parish was explicit: an elder recording a pledge payment is not
 // entitled to the member's name, phone, address or jumuiya. So this returns
@@ -181,7 +165,7 @@ exports.lookupByAhadi = async (req, res, next) => {
       });
     }
 
-    const { clause, params } = await payerScope(req.user);
+    const { clause, params } = await memberScopeClause(req.user);
 
     // ── Step 1: resolve the member, and ONLY the member ────────────────────
     //
@@ -201,14 +185,14 @@ exports.lookupByAhadi = async (req, res, next) => {
     // step 2 answers "are there any to clear?". Only step 1's failure stays
     // deliberately vague — see below.
     const [found] = await db.execute(
-      `SELECT u.id, u.full_name, u.is_student
+      `SELECT u.id, u.ahadi_number
          FROM users u
-        WHERE (u.ahadi_number = ? OR u.claimed_ahadi = ?
-               OR u.pledge_holder_id IN (SELECT id FROM users WHERE ahadi_number = ?))
+        WHERE u.ahadi_number = ?
           AND u.is_active = 1
           AND u.member_status = 'hai'
-          AND (${clause})`,
-      [raw, raw, raw, ...params]
+          AND (${clause})
+        LIMIT 1`,
+      [raw, ...params]
     );
 
     if (!found.length) {
@@ -228,19 +212,12 @@ exports.lookupByAhadi = async (req, res, next) => {
       });
     }
 
-    // Several people can pay under one number. Only then are first names sent,
-    // so the elder can tell who paid.
-    const ids = found.map(f => f.id);
-    const shared = found.some(f => Number(f.is_student) === 1);
-    const payers = new Map(found.map(f => [f.id, {
-      first_name: String(f.full_name || '').trim().split(/\s+/)[0],
-      is_student: Number(f.is_student) === 1,
-    }]));
+    const memberId = found[0].id;
 
     // ── Step 2: the pledges there are to clear ─────────────────────────────
     const [rows] = await db.execute(
       `SELECT
-         u.id               AS member_id,
+         u.ahadi_number,
          mp.id              AS pledge_id,
          mp.pledge_year,
          mp.status          AS pledge_status,
@@ -282,10 +259,10 @@ exports.lookupByAhadi = async (req, res, next) => {
        -- pledge with no campaign is a data problem to see, not to hide.
        LEFT JOIN pledge_campaigns pc ON pc.id = mp.campaign_id
        LEFT JOIN pledge_types     pt ON pt.id = mp.pledge_type_id
-       WHERE u.id IN (${ids.map(() => '?').join(', ')})
+       WHERE u.id = ?
          AND mp.status = 'active'
-       ORDER BY u.is_student, u.full_name, mp.pledge_year DESC, pc.name IS NULL, pc.name ASC`,
-      ids
+       ORDER BY mp.pledge_year DESC, pc.name IS NULL, pc.name ASC`,
+      [memberId]
     );
 
     if (!rows.length) {
@@ -300,7 +277,7 @@ exports.lookupByAhadi = async (req, res, next) => {
       return res.status(404).json({
         success: false,
         code:    'NO_ACTIVE_PLEDGE',
-        ahadi_number: raw,
+        ahadi_number: found[0].ahadi_number,
         message: 'Namba hii haina ahadi hai ya kulipia. ' +
                  '/ This number has no active pledge to record against.',
       });
@@ -309,10 +286,9 @@ exports.lookupByAhadi = async (req, res, next) => {
     res.json({
       success: true,
       data: {
-        ahadi_number: raw,
+        ahadi_number: rows[0].ahadi_number,
         pledges: rows.map(r => ({
           pledge_id:        r.pledge_id,
-          payer:            shared ? payers.get(r.member_id) : null,
           campaign_id:      r.campaign_id,
           campaign_name:    r.campaign_name ?? '(Ahadi bila kampeni)',
           pledge_type_name: r.pledge_type_name,
@@ -357,11 +333,11 @@ exports.submitClearances = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Each entry needs a pledge_id.' });
     }
 
-    const { clause, params } = await payerScope(req.user);
+    const { clause, params } = await memberScopeClause(req.user);
     const ph = ids.map(() => '?').join(', ');
 
     const [reachable] = await db.execute(
-      `SELECT mp.id, mp.member_id, ${NUMBER_SQL} AS ahadi_number
+      `SELECT mp.id, mp.member_id, u.ahadi_number
          FROM member_pledges mp
          JOIN users u ON u.id = mp.member_id
         WHERE mp.id IN (${ph})
@@ -469,7 +445,7 @@ exports.myClearances = async (req, res, next) => {
       `SELECT pp.id, pp.amount, pp.payment_date, pp.payment_method,
               pp.receipt_number, pp.status, pp.created_at,
               pp.confirmed_at, pp.rejection_reason,
-              ${NUMBER_SQL} AS ahadi_number,
+              u.ahadi_number,
               pc.name AS campaign_name, mp.pledge_year
          FROM pledge_payments pp
          JOIN member_pledges   mp ON mp.id = pp.pledge_id
@@ -512,7 +488,7 @@ exports.pendingClearances = async (req, res, next) => {
       `SELECT pp.id, pp.amount, pp.payment_date, pp.payment_method,
               pp.receipt_number, pp.notes, pp.created_at,
               pp.pledge_id,
-              ${NUMBER_SQL} AS ahadi_number, u.full_name AS member_name, u.jumuiya,
+              u.ahadi_number, u.full_name AS member_name, u.jumuiya,
               rec.full_name AS recorded_by_name, pp.recorded_by,
               pc.id   AS campaign_id,
               pc.name AS campaign_name,

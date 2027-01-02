@@ -58,7 +58,6 @@ const { reachMember } = require('../config/memberReach');
 const { enrolMember } = require('../services/pledgeEnrolment');
 
 const { listExtraRolesFor, removeRole } = require('../services/userRoles');
-const { placeStudent, linkWaitingStudents } = require('../services/studentPledge');
 
 const bcrypt = require('bcryptjs');
 
@@ -230,15 +229,6 @@ const PROFILE_KEYS = [
 
 
 
-// When an adult gives up a number, their students go back to waiting for it.
-async function parkStudentsOf(holderId, number) {
-  await db.execute(
-    `UPDATE users SET claimed_ahadi = ?, pledge_holder_id = NULL
-      WHERE pledge_holder_id = ?`,
-    [number, holderId]
-  );
-}
-
 exports.updateUser = async (req, res, next) => {
   try {
     const targetId = parseInt(req.params.id, 10);
@@ -286,24 +276,14 @@ exports.updateUser = async (req, res, next) => {
       });
     }
 
-    // ── Where the target stands now ────────────────────────────────────────
-    const [[current]] = await db.execute(
-      'SELECT is_student, ahadi_number FROM users WHERE id = ?', [targetId]
-    );
-    const wasStudent = Number(current?.is_student) === 1;
-    const owned      = current?.ahadi_number || null;
-
     let flag = null;   // 1, 0, or null when the request does not say
     if (canWriteProfile && body.is_student !== undefined) {
       if ([true, 1, '1', 'true'].includes(body.is_student))        flag = 1;
       else if ([false, 0, '0', 'false'].includes(body.is_student)) flag = 0;
     }
-    const isStudent     = flag === null ? wasStudent : flag === 1;
-    const becameStudent = isStudent && !wasStudent;
 
     const fields = [], params = [];
-    let issuedAhadi    = null;   // an adult received or corrected a number
-    let releasedNumber = null;   // an adult row gave its number up
+    let issuedAhadi = null;   // a number was issued or corrected
 
     if (canWriteProfile) {
       push(fields, params, 'full_name', body.full_name);
@@ -369,34 +349,11 @@ exports.updateUser = async (req, res, next) => {
       }
     }
 
-    if (isStudent) {
-      // A student never owns a number. Taking one OFF a record needs the
-      // grant, so ticking "student" on your own profile cannot remove it.
-      const number = canon || (holdsAhadi ? owned : null);
-
-      if (canWriteAhadi && number && (!owned || holdsAhadi)) {
-        // If it is this row's own number, nobody else can hold it yet.
-        const { holderId, claimed } = number === owned
-          ? { holderId: null, claimed: number }
-          : await placeStudent(number);
-        push(fields, params, 'ahadi_number',     null);
-        push(fields, params, 'pledge_holder_id', holderId);
-        push(fields, params, 'claimed_ahadi',    claimed);
-        releasedNumber = owned;
-      }
-      // A blank from a student's form means nothing: they have no number.
-    } else {
-      if (wasStudent) {
-        push(fields, params, 'pledge_holder_id', null);
-        push(fields, params, 'claimed_ahadi',    null);
-      }
-      if (canon) {
-        push(fields, params, 'ahadi_number', canon);
-        issuedAhadi = canon;
-      } else if (canWriteAhadi && posted && raw === '' && holdsAhadi) {
-        push(fields, params, 'ahadi_number', null);
-        releasedNumber = owned;
-      }
+    if (canon) {
+      push(fields, params, 'ahadi_number', canon);
+      issuedAhadi = canon;
+    } else if (canWriteAhadi && posted && raw === '' && holdsAhadi) {
+      push(fields, params, 'ahadi_number', null);
     }
 
     // ── Membership status — administrative, never self-service ─────────────
@@ -458,15 +415,8 @@ exports.updateUser = async (req, res, next) => {
     params.push(targetId);
     await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
 
-    // ── After the save. None of this may fail the request. ─────────────────
-    try {
-      if (releasedNumber) await parkStudentsOf(targetId, releasedNumber);
-      if (issuedAhadi)    await linkWaitingStudents(targetId, issuedAhadi);
-    } catch (linkErr) {
-      console.error(`[students] linking for ${targetId} failed:`, linkErr.message);
-    }
-
-    if (issuedAhadi || becameStudent) {
+    // Enrolment never fails the request.
+    if (issuedAhadi) {
       const added = await enrolMember(targetId, req.user.id);
       if (added) {
         console.log(`[enrolment] member ${targetId} joined ${added} church-wide campaign(s)`);

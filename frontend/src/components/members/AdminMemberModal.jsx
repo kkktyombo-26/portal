@@ -1,11 +1,15 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { authApi, groupApi } from '../../lib/api';
+
 import * as XLSX from 'xlsx';
 import { JUMUIYA_LIST } from '../../lib/constants';
 import { useAuth } from '../../hooks/useAuth';
+import { authApi, groupApi, userApi } from '../../lib/api';
+
 import { ROLE_LABELS, DEPARTMENT_LABELS } from '../../lib/permissions';
+
+import MemberEssentials, { AdditionalHeader } from './MemberEssentials';
 
 /* ─── Visual language (BSS-KKKT-2026-064) ─────────────────────────────────────
  * Carried across from the landing page (059), the dashboard (060), the sidebar
@@ -153,6 +157,7 @@ const EMPTY_FORM = {
   // Step 0 – Account basics
   full_name: '', email: '', phone: '', role: 'member', department: '',
   namba_ya_usharika: '', ahadi_number: '',
+  elder_name: '', elder_phone: '', is_baptized: '', is_confirmed: '',
   is_student: false, school_name: '', student_until: '',
   // Step 1 – Personal
   gender: '', date_of_birth: '', place_of_birth: '',
@@ -596,19 +601,19 @@ function validateRows(rows, canAssignRoles) {
       errs.push(`Student "${u.is_student}" should be Yes or No`);
     }
 
-    if (u.ahadi_number) {
-      if (!isValidAhadi(u.ahadi_number)) {
-        errs.push(`Ahadi "${u.ahadi_number}" is not a plain number`);
-      } else if (u.is_student !== true) {
-        // Students share an adult's number, so only adults must be unique.
-        const canon = String(u.ahadi_number).trim().replace(/^0+/, '');
-        if (seenAhadi.has(canon)) {
-          errs.push(`Ahadi ${canon} already used on row ${seenAhadi.get(canon)}`);
-        } else {
-          seenAhadi.set(canon, u._row);
-        }
-      }
+if (u.ahadi_number) {
+  if (!isValidAhadi(u.ahadi_number)) {
+    errs.push(`Ahadi "${u.ahadi_number}" is not a plain number`);
+  } else {
+    // Every member, students included, has a unique number.
+    const canon = String(u.ahadi_number).trim().replace(/^0+/, '');
+    if (seenAhadi.has(canon)) {
+      errs.push(`Ahadi ${canon} already used on row ${seenAhadi.get(canon)}`);
+    } else {
+      seenAhadi.set(canon, u._row);
     }
+  }
+}
 
     if (u.marital_status && !MARITAL_VALUES.has(u.marital_status)) {
       errs.push(`Marital status "${u.marital_status}" is not recognised`);
@@ -804,8 +809,9 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
   const [tab, setTab] = useState('single');
 
+
   // ── Single – wizard state ────────────────────────────────────────────────
-  const [step, setStep]             = useState(0);
+  const [step, setStep]             = useState(-1);
   const [form, setForm]             = useState(EMPTY_FORM);
   const [dependants, setDependants] = useState([]);
   const [extraRoles, setExtraRoles] = useState([]);
@@ -945,14 +951,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     return e;
   };
 
-  const goNext = () => {
-    const e = validateStep(step);
-    if (Object.keys(e).length) { setErrors(e); return; }
-    setErrors({});
-    setStep(s => Math.min(s + 1, LAST_STEP));
-  };
-  const goBack = () => { setErrors({}); setStep(s => Math.max(s - 1, 0)); };
-
   // ── Dependants helpers ────────────────────────────────────────────────────
   const addDependant    = ()        => setDependants(d => [...d, { ...EMPTY_DEPENDANT }]);
   const removeDependant = (i)       => setDependants(d => d.filter((_, idx) => idx !== i));
@@ -1022,8 +1020,10 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
   };
 
   const handleSingleSubmit = async () => {
-    const e = validateStep(STEP.password);
-    if (Object.keys(e).length) { setErrors(e); return; }
+  for (const s of [STEP.account, STEP.groups, STEP.password]) {
+  const e = validateStep(s);
+  if (Object.keys(e).length) { setErrors(e); setStep(s); return; }
+}
     setSaving(true);
     try {
       const payload = {
@@ -1078,6 +1078,18 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
       const res  = await authApi.adminCreate(payload);
       const data = res.data;
       const groupResults = await assignGroups(data.userId);
+      const extra = {};
+if (form.elder_name.trim())  extra.elder_name   = form.elder_name.trim();
+if (form.elder_phone.trim()) extra.elder_phone  = form.elder_phone.trim();
+if (form.is_baptized)        extra.is_baptized  = form.is_baptized === 'yes';
+if (form.is_confirmed)       extra.is_confirmed = form.is_confirmed === 'yes';
+if (Object.keys(extra).length) {
+  try {
+    await userApi.update(data.userId, extra);
+  } catch (err) {
+    groupResults.push({ name: 'Elder / baptism / confirmation', office: 'not saved', ok: false, reason: err.message });
+  }
+}
       setResult({
         name:              form.full_name,
         email:             form.email,
@@ -1091,13 +1103,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
     } finally {
       setSaving(false);
     }
-  };
-
-    // ADD: save from the first step with only the basics
-  const handleQuickAdd = () => {
-    const e = validateStep(STEP.account);
-    if (Object.keys(e).length) { setErrors(e); return; }
-    handleSingleSubmit();
   };
 
   /**
@@ -1321,7 +1326,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
           <div className="flex gap-2">
             <button
-              onClick={() => { setForm(EMPTY_FORM); setDependants([]); setExtraRoles([]); setGroups([]); setResult(null); setStep(0); }}
+              onClick={() => { setForm(EMPTY_FORM); setDependants([]); setExtraRoles([]); setGroups([]); setResult(null); setStep(-1); }}
               className="btn btn-secondary flex-1">
               Add another
             </button>
@@ -1372,18 +1377,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
         {/* ── SINGLE TAB ──────────────────────────────────────────────────── */}
         {tab === 'single' && (
           <>
-            <StepBar steps={WIZARD_STEPS} current={step} />
-
-            <div className="px-6 pt-4 pb-1 flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-[var(--navy-50)] flex items-center justify-center flex-shrink-0">
-                <Icon path={WIZARD_STEPS[step].icon} size={14} className="text-[var(--navy)]" />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">{WIZARD_STEPS[step].label}</h3>
-                <p className="text-xs text-[var(--text-tertiary)]">Step {step + 1} of {WIZARD_STEPS.length}</p>
-              </div>
-            </div>
-
             <div className="modal-body space-y-4">
 
               {errors._global && (
@@ -1393,28 +1386,19 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                 </div>
               )}
 
+              <MemberEssentials form={form} set={set} errors={errors} lang={lang} />
+
+<AdditionalHeader
+  lang={lang}
+  open={step >= 0}
+  onToggle={() => setStep(s => (s < 0 ? STEP.account : -1))}
+  tabs={WIZARD_STEPS.filter(s => s.key !== 'residence')}
+  active={WIZARD_STEPS[step]?.key}
+  onSelect={key => setStep(STEP[key])}
+/>
               {/* ── Step 0: Account basics ─────────────────────────────── */}
               {step === STEP.account && (
                 <>
-                  <SectionLabel>Required</SectionLabel>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Full name *" error={errors.full_name}>
-                      <TextInput
-                        value={form.full_name}
-                        onChange={e => set('full_name', e.target.value)}
-                        placeholder="Maria Joseph"
-                      />
-                    </Field>
-                    <Field label="Phone" error={!form.email.trim() && !form.phone.trim() && !form.ahadi_number.trim() ? errors.email : undefined}>
-                      <TextInput
-                        type="tel"
-                        value={form.phone}
-                        onChange={e => set('phone', e.target.value)}
-                        placeholder="+255 700 000 000"
-                      />
-                    </Field>
-                  </div>
-
                   <Field
                     label="Email"
                     error={form.email.trim() ? errors.email : undefined}
@@ -1433,46 +1417,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
 
                   <div className="divider" />
                   <SectionLabel>Church records</SectionLabel>
-                   <label className="field-row cursor-pointer mb-1">
-                    <input type="checkbox" className="checkbox"
-                      checked={form.is_student}
-                      onChange={e => set('is_student', e.target.checked)} />
-                    <span>This member is a student (mwanafunzi)</span>
-                  </label>
-
-                  {form.is_student && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <Field label="School name">
-                        <TextInput value={form.school_name}
-                          onChange={e => set('school_name', e.target.value)} />
-                      </Field>
-                      <Field label="Student until" hint="Leave blank if not known.">
-                        <TextInput type="date" value={form.student_until}
-                          onChange={e => set('student_until', e.target.value)} />
-                      </Field>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <Field
-                      label={form.is_student ? "Parent or guardian's Ahadi Number" : 'Ahadi Number'}
-                      error={errors.ahadi_number}
-                      hint={form.is_student
-                        ? 'The number this student sits under. The adult can be added later.'
-                        : 'Plain number from the church register (e.g. 5, 421)'}>
-                      <div className="relative">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]">
-                          <Icon path={ICONS.hash} size={13} />
-                        </span>
-                        <TextInput
-                          value={form.ahadi_number}
-                          onChange={e => set('ahadi_number', e.target.value.replace(/[^0-9]/g, '').slice(0, 32))}
-                          placeholder="e.g. 421"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          className="pl-7"
-                        />
-                      </div>
-                    </Field>
+                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="Namba ya usharika">
                       <TextInput
                         value={form.namba_ya_usharika}
@@ -1618,20 +1563,7 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               {/* ── Step 2: Marital ───────────────────────────────────── */}
               {step === STEP.marital && (
                 <>
-                  <Field label="Marital status">
-                    <SelectInput value={form.marital_status} onChange={e => set('marital_status', e.target.value)}>
-                      <option value="">— Select —</option>
-                      <option value="Ameoa">Ameoa (Married — Male)</option>
-                      <option value="Ameolewa">Ameolewa (Married — Female)</option>
-                      <option value="Hajaoa">Hajaoa (Single — Male)</option>
-                      <option value="Hajaolewa">Hajaolewa (Single — Female)</option>
-                      <option value="Mjane">Mjane (Widower — Male)</option>
-                      <option value="Mgane">Mgane (Widow — Female)</option>
-                      <option value="Talikiwa">Talikiwa (Divorced)</option>
-                      <option value="Tengana">Tengana (Separated)</option>
-                      <option value="Anaishi na mtu">Anaishi na mtu (Cohabiting)</option>
-                    </SelectInput>
-                  </Field>
+                  
 
                   {(isMarried || isCohabiting) && (
                     <>
@@ -1660,21 +1592,6 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
                   <TextInput value={form.occupation}
                     onChange={e => set('occupation', e.target.value)}
                     placeholder="e.g. Teacher" />
-                </Field>
-              )}
-
-              {/* ── Step 4: Residence ─────────────────────────────────── */}
-              {step === STEP.residence && (
-                <Field label="Jumuiya">
-                  <TextInput
-                    list="jumuiya-options"
-                    value={form.jumuiya}
-                    onChange={e => set('jumuiya', e.target.value)}
-                    placeholder="Select or type jumuiya…"
-                  />
-                  <datalist id="jumuiya-options">
-                    {JUMUIYA_LIST.map(j => <option key={j} value={j} />)}
-                  </datalist>
                 </Field>
               )}
 
@@ -1890,40 +1807,11 @@ export default function AdminAddMemberModal({ onClose, onAdded }) {
               )}
             </div>
 
-            {/* Wizard footer */}
             <div className="modal-footer">
-              {step > 0 && (
-                <button onClick={goBack} className="btn btn-ghost mr-auto">
-                  <Icon path={ICONS.chevronL} size={14} />
-                  Back
-                </button>
-              )}
               <button onClick={onClose} className="btn btn-secondary">Cancel</button>
-                {/* ADD */}
-              {step === STEP.account && (
-                <button onClick={handleQuickAdd} disabled={saving} className="btn btn-secondary">
-                  {saving ? 'Adding…' : 'Add now'}
-                </button>
-              )}
-             
-              {step < LAST_STEP ? (
-                <button onClick={goNext} className="btn btn-primary">
-                  Next
-                  <Icon path={ICONS.chevronR} size={14} />
-                </button>
-              ) : (
-                <button onClick={handleSingleSubmit} disabled={saving} className="btn btn-primary">
-                  {saving && (
-                    <span className="w-3.5 h-3.5 rounded-full animate-spin" style={{
-                      // ⚠ was border-white/40 border-t-white — a literal white
-                      //   on a button whose own colour comes from a token.
-                      border: '2px solid rgba(255,255,255,.4)',
-                      borderTopColor: 'var(--text-inverse)',
-                    }} />
-                  )}
-                  {saving ? 'Adding…' : 'Add member'}
-                </button>
-              )}
+              <button onClick={handleSingleSubmit} disabled={saving} className="btn btn-primary">
+                {saving ? 'Adding…' : 'Add member'}
+              </button>
             </div>
           </>
         )}

@@ -1,7 +1,6 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
-const { placeStudent, linkWaitingStudents } = require('../services/studentPledge');
 const { broadcast, notifyUser } = require('../socket/index');
 const { sendNotification, sendWelcomeEmail } = require('../services/emailService');
 const { requestPhoneOTP, verifyPhoneOTP } =
@@ -373,15 +372,6 @@ function isYes(val) {
     .includes(String(val ?? '').trim().toLowerCase());
 }
 
-// Linking must never turn a saved member into a reported failure.
-async function adoptStudents(holderId, canon) {
-  try {
-    await linkWaitingStudents(holderId, canon);
-  } catch (err) {
-    console.error(`[students] linking to holder ${holderId} failed:`, err.message);
-  }
-}
-
 // ═══════════════════════════════════════════════════════════
 // POST /api/auth/admin-create
 // ═══════════════════════════════════════════════════════════
@@ -462,12 +452,10 @@ exports.adminCreateUser = async (req, res, next) => {
     }
 
     // ── Pledge number ─────────────────────────────────────────
-    // An adult OWNS the number. A student only points at whoever holds it.
+    // Every member, students included, owns a unique number.
     const isStudent = isYes(is_student);
     const ahadiRaw  = String(ahadi_number ?? '').trim();
     let ahadiCanon = null;   // stored on this row (adults only)
-    let holderId   = null;   // student: the adult they sit under
-    let claimed    = null;   // student: number still waiting for its adult
 
     if (ahadiRaw !== '') {
       if (!can(req.user, MODULES.AHADI_NUMBER, 'write')) {
@@ -485,21 +473,17 @@ exports.adminCreateUser = async (req, res, next) => {
         });
       }
 
-      if (isStudent) {
-        ({ holderId, claimed } = await placeStudent(canon));
-      } else {
-        const [dupAhadi] = await db.execute(
-          'SELECT id, full_name FROM users WHERE ahadi_number = ?', [canon]
-        );
-        if (dupAhadi.length > 0) {
-          return res.status(409).json({
-            success: false,
-            message: `Pledge number ${canon} is already issued to ` +
-                     `${dupAhadi[0].full_name}.`,
-          });
-        }
-        ahadiCanon = canon;
+      const [dupAhadi] = await db.execute(
+        'SELECT id, full_name FROM users WHERE ahadi_number = ?', [canon]
+      );
+      if (dupAhadi.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: `Pledge number ${canon} is already issued to ` +
+                   `${dupAhadi[0].full_name}.`,
+        });
       }
+      ahadiCanon = canon;
     }
 
     // ── Password ──────────────────────────────────────────────
@@ -522,8 +506,6 @@ exports.adminCreateUser = async (req, res, next) => {
 
       is_student: isStudent ? 1 : 0,
       school_name, student_until,
-      pledge_holder_id: holderId,
-      claimed_ahadi: claimed,
 
       street, district, region, postal_code, area_name, block_no, jumuiya, slp,
       previous_church, neighbour_member_name, neighbour_member_phone,
@@ -586,10 +568,9 @@ exports.adminCreateUser = async (req, res, next) => {
       }
     }
 
-    // ── Students waiting on this number, then campaigns ───────
-    if (ahadiCanon) await adoptStudents(newUserId, ahadiCanon);
+    // ── Campaigns ─────────────────────────────────────────────
 
-    const enrollable = Boolean(ahadiCanon) || isStudent;
+    const enrollable = Boolean(ahadiCanon);
     const enrolled = enrollable ? await enrolMember(newUserId, req.user.id) : 0;
 
     if (email) {
@@ -615,7 +596,7 @@ exports.adminCreateUser = async (req, res, next) => {
       userId:            newUserId,
       ahadi_number:      ahadiCanon,
       ...(isStudent
-        ? { is_student: true, pledge_holder_id: holderId, claimed_ahadi: claimed }
+        ? { is_student: true }
         : {}),
       ...(enrollable ? { enrolled_campaigns: enrolled } : {}),
       ...(roleResults.length ? { extra_roles: roleResults } : {}),
@@ -649,7 +630,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     const results    = [];
     const seenPhones = new Set();
     const seenEmails = new Set();
-    const seenAhadis = new Set();   // adults only
+    const seenAhadis = new Set();
     const seenNames  = new Set();
 
     for (let i = 0; i < users.length; i++) {
@@ -672,7 +653,7 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
 
       const ahadiRaw = String(data.ahadi_number ?? '').trim();
       const canon    = ahadiRaw === '' ? null : ahadi.canonical(ahadiRaw);
-      const ownAhadi = isStudent ? null : canon;
+      const ownAhadi = canon;
 
       if (ahadiRaw !== '' && !canon) {
         skip(`Invalid ahadi_number "${ahadiRaw}": ${ahadi.INVALID_MESSAGE}`); continue;
@@ -716,11 +697,6 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
         );
         if (dupName.length) { skip(`A member named "${name}" already exists in database.`); continue; }
 
-        // If the adult comes later in the file, the number waits in claimed_ahadi.
-        const { holderId, claimed } = isStudent
-          ? await placeStudent(canon)
-          : { holderId: null, claimed: null };
-
         const isGenerated = !data.password;
         const rawPassword = data.password || generateTempPassword();
 
@@ -741,8 +717,6 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           is_student:        isStudent ? 1 : 0,
           school_name:       data.school_name,
           student_until:     data.student_until,
-          pledge_holder_id:  holderId,
-          claimed_ahadi:     claimed,
           role,
           department,
           group_id:          data.group_id,
@@ -757,8 +731,6 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           columns.map(k => fields[k])
         );
 
-        if (ownAhadi) await adoptStudents(result.insertId, ownAhadi);
-
         results.push({
           row,
           status:            'created',
@@ -766,7 +738,6 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
           phone,
           ahadi_number:      ownAhadi,
           is_student:        isStudent,
-          student_ahadi:     isStudent ? canon : null,
           userId:            result.insertId,
           temporaryPassword: isGenerated ? rawPassword : undefined,
         });
@@ -780,9 +751,9 @@ exports.adminBulkCreateUsers = async (req, res, next) => {
     const skipped = results.filter(r => r.status === 'skipped');
     const errored = results.filter(r => r.status === 'error');
 
-    // Numbered members and students join the church-wide campaigns.
+    // Numbered members join the church-wide campaigns.
     const enrolIds = created
-      .filter(r => r.ahadi_number || r.is_student)
+      .filter(r => r.ahadi_number)
       .map(r => r.userId);
     const enrolledCount = enrolIds.length
       ? await enrolMembers(enrolIds, req.user.id)
